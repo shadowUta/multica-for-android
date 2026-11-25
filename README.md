@@ -15,7 +15,7 @@
 ## 构建与回归
 
 - Node 24.19.0、npm 11.17.0、Expo 57.0.26、React Native 0.86.3。
-- 使用 JDK 21、Android SDK Platform 36、Build Tools 36.0.0、NDK 27.1.12297006 和 CMake 3.22.1。Expo 生成的 Gradle wrapper 固定为 9.3.1。
+- 使用 JDK 21、Android SDK Platform 36、Build Tools 35.0.0 和 36.0.0、NDK 27.1.12297006 与 CMake 3.22.1。Expo 生成的 Gradle wrapper 固定为 9.3.1。
 - 将 `JAVA_HOME` 指向 JDK，将 `ANDROID_HOME` 指向 Android SDK。使用以下命令生成 APK。
 
 ```sh
@@ -28,6 +28,8 @@ cd android
 ```
 
 Windows 可在 `android` 中运行 `.\gradlew.bat :app:assembleRelease`。生成物在 `android/app/build/outputs/apk/release/app-release.apk`。Expo 模板为这一预览的 release 变体使用测试签名，并嵌入 Hermes JS bundle。
+
+Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` 指向较短的缓存目录后重跑。
 
 自动化测试通过注入 mock transport 和内存存储核对 OTP 请求、失效凭据、网络重试、续签、登出、重定向和源地址隔离。验收记录在 AETHERA-14。把真实邮箱和 OTP 交给获授权的测试部署，在测试记录中省略凭据。
 
