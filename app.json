@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Multica 登录预览",
+    "slug": "multica-android-preview",
+    "version": "0.1.0",
+    "platforms": ["android"],
+    "android": {
+      "package": "io.github.shadowuta.multica.preview",
+      "versionCode": 1,
+      "allowBackup": false,
+      "predictiveBackGestureEnabled": true,
+      "softwareKeyboardLayoutMode": "resize",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "usesCleartextTraffic": false,
+            "buildArchs": ["arm64-v8a", "x86_64"]
+          }
+        }
+      ]
+    ]
+  }
+}
