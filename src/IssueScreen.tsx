@@ -1,5 +1,5 @@
 import { useCallback, useContext, useRef, useState } from 'react';
-import { AppState, Keyboard, Text, TextInput, View } from 'react-native';
+import { AppState, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, ThemeContext } from './controls';
 import {
@@ -37,15 +37,31 @@ export function IssueList({ workspace, connection, onOpen, invalidation, query, 
   }
   return (
     <View style={styles.form}>
-      <Text accessibilityRole="header" style={styles.name}>{workspace.name} · 议题</Text>
-      <TextInput accessibilityLabel="搜索议题" placeholder="搜索编号或标题" placeholderTextColor={colors.muted}
-        style={styles.input} value={draft} onChangeText={setDraft} onSubmitEditing={search}
-        maxLength={120} returnKeyType="search" autoCorrect={false} />
-      <Button title="搜索" secondary onPress={search} />
-      <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
-      {snapshot.data?.issues.map((issue) => <Button key={issue.id} secondary
-        title={`${issue.identifier} · ${issue.title} · ${statusName(issue.status)}`}
-        onPress={() => onOpen(issue.id)} disabled={!!snapshot.error} />)}
+      <View style={styles.searchRow}>
+        <TextInput accessibilityLabel="搜索议题" placeholder="搜索编号或标题" placeholderTextColor={colors.muted}
+          style={[styles.input, styles.searchInput]} value={draft} onChangeText={setDraft} onSubmitEditing={search}
+          maxLength={120} returnKeyType="search" autoCorrect={false} />
+        <Button title="搜索" secondary onPress={search} />
+      </View>
+      <ReadStatus {...snapshot} compact onRefresh={() => void snapshot.refresh()} />
+      {!!snapshot.data?.issues.length && <View style={styles.rowGroup}>
+        {snapshot.data.issues.map((issue) => (
+          <Pressable key={issue.id} accessibilityRole="button"
+            accessibilityLabel={`${issue.identifier} · ${issue.title} · ${statusName(issue.status)}`}
+            accessibilityState={{ disabled: !!snapshot.error }} disabled={!!snapshot.error} onPress={() => onOpen(issue.id)}
+            style={({ pressed }) => [styles.listRow, pressed && styles.pressed, !!snapshot.error && styles.disabled]}>
+            <Text style={styles.rowTitle}>{issue.title}</Text>
+            <View style={styles.rowMeta}>
+              <Text style={styles.rowCaption}>{issue.identifier}</Text>
+              <Text style={[styles.rowCaption, issue.status === 'done' && styles.positiveStatus,
+                issue.status === 'blocked' && styles.errorStatus,
+                (issue.status === 'in_progress' || issue.status === 'in_review') && styles.activeStatus]}>
+                {statusName(issue.status)}
+              </Text>
+            </View>
+          </Pressable>
+        ))}
+      </View>}
       {snapshot.data?.issues.length === 0 && <Text style={styles.body}>这一页没有匹配的议题。</Text>}
       {!!snapshot.data && (page > 0 || snapshot.data.total > issuePageSize) && (
         <View style={styles.actions}>

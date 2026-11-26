@@ -239,6 +239,20 @@ function Preview() {
     if (await session.changeOrigin(value)) setEditing(false);
   }
 
+  if (!showServiceForm && phase === 'account' && user && browsing) {
+    return (
+      <SafeAreaView testID="preview-root" style={styles.root}>
+        <StatusBar barStyle={theme === previewTheme.dark ? 'light-content' : 'dark-content'} />
+        {notice && notice !== 'address' && (
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
+            {messages[notice]}
+          </Text>
+        )}
+        <AccountWorkspaces key={origin + ':' + user.id} origin={origin} userId={user.id} onClose={closeWorkspaces} />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView testID="preview-root" style={styles.root}>
       <StatusBar barStyle={theme === previewTheme.dark ? 'light-content' : 'dark-content'} />
@@ -276,8 +290,6 @@ function Preview() {
           ) : phase === 'login' ? (
             <LoginForm key={origin} busy={busy} />
           ) : phase === 'account' && user ? (
-            browsing ? <AccountWorkspaces key={origin + ':' + user.id} origin={origin} userId={user.id}
-              onClose={closeWorkspaces} /> :
             <View style={styles.form}>
               <View style={styles.account}>
                 <Text style={styles.name}>{user.name || user.email}</Text>

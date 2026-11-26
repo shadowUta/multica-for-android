@@ -25,8 +25,8 @@ export function Button({ title, onPress, disabled, secondary, testID }: {
   );
 }
 
-export function ReadStatus({ error, loading, updated, onRefresh }: {
-  error?: string; loading: boolean; updated: number; onRefresh: () => void;
+export function ReadStatus({ error, loading, updated, onRefresh, compact }: {
+  error?: string; loading: boolean; updated: number; onRefresh: () => void; compact?: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
   const accessLost = error === 'forbidden' || error === 'missing';
@@ -37,8 +37,10 @@ export function ReadStatus({ error, loading, updated, onRefresh }: {
           error === 'network' ? '手机无法连接服务。' : '无法读取数据，请检查服务或稍后重试。'}
         {updated ? ' 下方为上次获取的数据。' : ''}
       </Text>}
-      {updated > 0 && <Text style={styles.body}>上次同步 {new Date(updated).toLocaleTimeString()}</Text>}
-      <Button title={loading ? '正在刷新…' : '刷新'} secondary disabled={loading} onPress={onRefresh} />
+      <View style={compact ? styles.syncRow : styles.field}>
+        {updated > 0 && <Text style={styles.body}>上次同步 {new Date(updated).toLocaleTimeString()}</Text>}
+        <Button title={loading ? '正在刷新…' : '刷新'} secondary disabled={loading} onPress={onRefresh} />
+      </View>
     </View>
   );
 }

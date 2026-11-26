@@ -15,6 +15,7 @@ type Palette = {
   errorText: string;
   errorBorder: string;
   errorSurface: string;
+  positive: string;
 };
 
 // Neutral surfaces and inverse primary actions reference Multica Mobile's theme.
@@ -34,6 +35,7 @@ const light: Palette = {
   errorText: '#9f2028',
   errorBorder: '#e3a3a8',
   errorSurface: '#fff5f5',
+  positive: '#237849',
 };
 
 const dark: Palette = {
@@ -51,6 +53,7 @@ const dark: Palette = {
   errorText: '#ffb1b9',
   errorBorder: '#84424b',
   errorSurface: '#2b171b',
+  positive: '#75d2a1',
 };
 
 function makeTheme(colors: Palette) {
@@ -106,6 +109,42 @@ function makeTheme(colors: Palette) {
         padding: 15, gap: 5,
       },
       name: { color: colors.text, fontSize: 19, fontWeight: '600' },
+      workspaceFrame: { flex: 1, minWidth: 0 },
+      workspaceHeader: {
+        flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6,
+        borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth,
+      },
+      headerText: { flex: 1, minWidth: 0 },
+      workspaceTitle: { color: colors.text, fontSize: 18, fontWeight: '600' },
+      iconButton: {
+        minHeight: 48, minWidth: 48, padding: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 8,
+      },
+      iconText: { color: colors.text, fontSize: 22, fontWeight: '500' },
+      paneContent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 12 },
+      hiddenPane: { display: 'none' },
+      scrim: { ...StyleSheet.absoluteFill, backgroundColor: '#0008' },
+      drawer: {
+        backgroundColor: colors.surface, width: '84%', maxWidth: 320, flex: 1,
+        borderEndColor: colors.border, borderEndWidth: StyleSheet.hairlineWidth,
+      },
+      drawerContent: { paddingHorizontal: 12, paddingVertical: 12, gap: 4 },
+      drawerGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 8 },
+      rowGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth },
+      listRow: {
+        borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth,
+        minHeight: 48, paddingHorizontal: 8, paddingVertical: 8, gap: 4, justifyContent: 'center',
+      },
+      selectedRow: { backgroundColor: colors.secondary, borderStartColor: colors.focus, borderStartWidth: 2, paddingStart: 6 },
+      rowTitle: { color: colors.text, fontWeight: '600', fontSize: 15 },
+      rowMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+      rowCaption: { color: colors.muted, fontSize: 13 },
+      positiveStatus: { color: colors.positive },
+      activeStatus: { color: colors.focus },
+      errorStatus: { color: colors.errorText },
+      rowDetails: { backgroundColor: colors.surface, paddingHorizontal: 12, paddingVertical: 8, gap: 4 },
+      syncRow: { flexDirection: 'row', flexWrap: 'wrap-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+      searchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+      searchInput: { flexGrow: 1, flexShrink: 1, flexBasis: 145 },
     }),
   };
 }

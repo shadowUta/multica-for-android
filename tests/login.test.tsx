@@ -167,6 +167,8 @@ test('opens scoped Runtime and agent data and clears it when access is revoked',
   fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
   expect(await screen.findByText('Runner')).toBeOnTheScreen();
   expect(screen.getByText('在线')).toBeOnTheScreen();
+  fireEvent.press(screen.getByRole('button', { name: 'Desktop · 在线 · Runner' }));
+  expect(screen.getByText('Runtime ID rt-1')).toBeOnTheScreen();
   expect(fetchMock).toHaveBeenCalledWith(origin + '/api/runtimes', expect.objectContaining({
     headers: expect.objectContaining({ Authorization: 'Bearer device-token', 'X-Workspace-Slug': workspace.slug }),
   }));
@@ -245,6 +247,16 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
     socket.onmessage?.({ data: '{"type":"auth_ack"}' } as MessageEvent);
   });
   expect(socket.send).toHaveBeenCalledWith('{"type":"auth","payload":{"token":"test-token"}}');
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  fireEvent.press(screen.getByTestId('workspace-scrim', { includeHiddenElements: true }));
+  expect(screen.queryByRole('button', { name: '账号与设置' })).not.toBeOnTheScreen();
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  fireEvent.press(await screen.findByRole('button', { name: '关闭导航' }));
+  expect(screen.queryByRole('button', { name: '账号与设置' })).not.toBeOnTheScreen();
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  fireEvent(screen.getByTestId('workspace-drawer'), 'requestClose');
+  expect(screen.queryByRole('button', { name: '账号与设置' })).not.toBeOnTheScreen();
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
   fireEvent.press(await screen.findByRole('button', { name: '议题' }));
   fireEvent.press(await screen.findByRole('button', { name: /TEST-5 · Preview task/ }));
   fireEvent.press(await screen.findByRole('button', { name: 'Desktop A · 在线' }));
