@@ -5,21 +5,23 @@ import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
+export type BoardPosition = { groupKey: string; pages: Array<string | null> };
+
 type BoardProps = {
   workspace: Workspace; connection: WorkspaceConnection; projectId: string; invalidation: number;
   disabled: boolean; onIssue: (id: string) => void; onResetScroll: () => void;
+  position?: BoardPosition; onPosition: (position: BoardPosition) => void;
 };
 
 export function ProjectBoard(props: BoardProps) {
-  const { workspace, connection, projectId, invalidation, disabled, onResetScroll } = props;
+  const { workspace, connection, projectId, invalidation, disabled, onResetScroll, position, onPosition } = props;
   const { styles } = useContext(ThemeContext);
-  const [selection, setSelection] = useState('');
   const [chooserOpen, setChooserOpen] = useState(false);
   const read = useCallback(() => readProjectBoard(connection, workspace, projectId), [connection, workspace, projectId]);
   const snapshot = useRead(read, 20_000, invalidation);
   const data = snapshot.error ? undefined : snapshot.data;
   const groups = data?.groups ?? [];
-  const active = groups.find((group) => group.key === selection) ?? groups[0];
+  const active = groups.find((group) => group.key === position?.groupKey) ?? groups[0];
   return <View style={styles.form}>
     <ReadStatus error={snapshot.error} loading={snapshot.loading} updated={data ? snapshot.updated : 0}
       label="看板" onRefresh={() => void snapshot.refresh()} />
@@ -31,7 +33,7 @@ export function ProjectBoard(props: BoardProps) {
         {groups.map((group) => <Pressable key={group.key} accessibilityRole="button"
           accessibilityLabel={`${group.name}，${group.count} 项议题`}
           accessibilityState={{ selected: group === active, disabled }} disabled={disabled}
-          onPress={() => { setSelection(group.key); setChooserOpen(false); onResetScroll(); }}
+          onPress={() => { onPosition({ groupKey: group.key, pages: [null] }); setChooserOpen(false); onResetScroll(); }}
           style={({ pressed }) => [styles.listRow, group === active && styles.selectedRow, pressed && styles.pressed]}>
           <Text style={styles.rowTitle}>{group.name}</Text>
           <Text style={styles.rowCaption}>{group.count} 项议题</Text>
@@ -43,12 +45,16 @@ export function ProjectBoard(props: BoardProps) {
   </View>;
 }
 
-function BoardBranch({ workspace, connection, projectId, group, invalidation, disabled, onIssue, onResetScroll }:
+function BoardBranch({ workspace, connection, projectId, group, invalidation, disabled, onIssue, onResetScroll, position, onPosition }:
   BoardProps & { group: { key: string; status: string; count: number } }) {
   const { styles } = useContext(ThemeContext);
   const { key, status, count } = group;
-  const [pages, setPages] = useState<Array<string | null>>([null]);
+  const pages = position?.groupKey === key ? position.pages : [null];
   const cursor = pages[pages.length - 1];
+  const changePage = (next: Array<string | null>) => {
+    onResetScroll();
+    onPosition({ groupKey: key, pages: next });
+  };
   const read = useCallback(() => count > 0 || cursor
     ? readBoardRows(connection, workspace, projectId, { key, status }, cursor)
     : Promise.resolve({ issues: [], nextCursor: null }), [count, cursor, connection, workspace, projectId, key, status]);
@@ -72,9 +78,9 @@ function BoardBranch({ workspace, connection, projectId, group, invalidation, di
     </>}
     {(pages.length > 1 || (data && data.nextCursor)) && <View style={styles.actions}>
       {pages.length > 1 && <Button title="上一页状态组" secondary disabled={disabled}
-        onPress={() => { onResetScroll(); setPages(pages.slice(0, -1)); }} />}
+        onPress={() => changePage(pages.slice(0, -1))} />}
       {nextCursor && !pages.includes(nextCursor) && <Button title="下一页状态组" secondary disabled={disabled}
-        onPress={() => { onResetScroll(); setPages([...pages, nextCursor]); }} />}
+        onPress={() => changePage([...pages, nextCursor])} />}
     </View>}
   </View>;
 }

@@ -9,7 +9,10 @@ type Options = {
   body?: string;
 };
 type ReadHeaders = (headers: Pick<Headers, 'get'> | undefined) => void;
-type Reply = { status: number; ok: boolean; text(): Promise<string>; headers?: Pick<Headers, 'get'> };
+type Reply = {
+  status: number; ok: boolean; text(): Promise<string>; headers?: Pick<Headers, 'get'>;
+  body?: ReadableStream<Uint8Array> | null;
+};
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
   'forbidden' | 'missing' | 'conflict' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
@@ -66,7 +69,55 @@ function readToken(value: unknown): string {
   return value;
 }
 
+export const attachmentSizeLimit = 20 * 1024 * 1024;
+
+function httpFailure(status: number): Failure {
+  return status === 401 ? 'signedOut' : status === 403 ? 'forbidden' :
+    status === 404 ? 'missing' : status === 409 ? 'conflict' :
+    status === 429 ? 'rateLimit' : status >= 500 ? 'server' : 'request';
+}
+
+async function readAttachmentBytes(response: Reply, size: number) {
+  const reader = response.body?.getReader();
+  if (!reader && size) throw new AuthError('protocol');
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  try {
+    while (reader) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (offset + chunk.value.length > size) throw new AuthError('protocol');
+      bytes.set(chunk.value, offset);
+      offset += chunk.value.length;
+    }
+    if (offset !== size) throw new AuthError('protocol');
+    return bytes;
+  } catch (error) {
+    void reader?.cancel().catch(() => {});
+    throw error instanceof AuthError ? error : new AuthError('network');
+  } finally {
+    reader?.releaseLock();
+  }
+}
+
 export function makeApi(transport: Transport, version: string) {
+  function clientHeaders() {
+    return {
+      'X-Client-Platform': 'mobile',
+      'X-Client-OS': 'android',
+      'X-Client-Version': version,
+      'X-Client-Capabilities': 'workspace-guests-v1',
+    };
+  }
+
+  async function send(url: string, options: Omit<Options, 'credentials' | 'redirect'>) {
+    try {
+      return await transport(url, { ...options, credentials: 'omit', redirect: 'manual' });
+    } catch {
+      throw new AuthError('network');
+    }
+  }
+
   async function request(
     origin: string,
     path: string,
@@ -77,10 +128,7 @@ export function makeApi(transport: Transport, version: string) {
     const headers: Record<string, string> = {
       'Accept': 'application/json',
       'Content-Type': 'application/json',
-      'X-Client-Platform': 'mobile',
-      'X-Client-OS': 'android',
-      'X-Client-Version': version,
-      'X-Client-Capabilities': 'workspace-guests-v1',
+      ...clientHeaders(),
     };
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
     if (options.slug) {
@@ -91,19 +139,9 @@ export function makeApi(transport: Transport, version: string) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
-      let response: Reply;
-      try {
-        response = await transport(url, {
-          method,
-          headers,
-          credentials: 'omit',
-          redirect: 'manual',
-          signal: controller.signal,
-          body: options.body && JSON.stringify(options.body),
-        });
-      } catch {
-        throw new AuthError('network');
-      }
+      const response = await send(url, {
+        method, headers, signal: controller.signal, body: options.body && JSON.stringify(options.body),
+      });
 
       if (response.status >= 300 && response.status < 400) throw new AuthError('redirect');
       if ((response.status === 400 || response.status === 401) && path === '/auth/verify-code') {
@@ -111,9 +149,7 @@ export function makeApi(transport: Transport, version: string) {
       }
       if (!response.ok) {
         const { status } = response;
-        const kind = status === 401 ? 'signedOut' : status === 403 ? 'forbidden' :
-          status === 404 ? 'missing' : status === 409 ? 'conflict' :
-          status === 429 ? 'rateLimit' : status >= 500 ? 'server' : 'request';
+        const kind = httpFailure(status);
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
         if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || threadNotFound) &&
@@ -152,6 +188,39 @@ export function makeApi(transport: Transport, version: string) {
       origin: string, token: string, path: string, method: Method, slug?: string, body?: object, readHeaders?: ReadHeaders,
     ) {
       return request(origin, path, method, { token, slug, body, readHeaders });
+    },
+    async downloadAttachment(
+      origin: string, token: string, slug: string, id: string, size: number, verifySession: () => void,
+    ) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(id) || !/^[a-zA-Z0-9_-]+$/.test(slug) ||
+          !Number.isSafeInteger(size) || size < 0 || size > attachmentSizeLimit) throw new AuthError('protocol');
+      const url = httpsOrigin(origin) + '/api/attachments/' + id + '/download';
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const initial = await send(url, {
+          method: 'GET', signal: controller.signal,
+          headers: { ...clientHeaders(), Authorization: `Bearer ${token}`, 'X-Workspace-Slug': slug },
+        });
+        if (initial.ok) return await readAttachmentBytes(initial, size);
+        if (![301, 302, 303, 307, 308].includes(initial.status)) throw new AuthError(httpFailure(initial.status));
+        const location = initial.headers?.get('location');
+        if (!location || /[\s\\]/.test(location)) throw new AuthError('redirect');
+        let target: URL;
+        try { target = new URL(location, url); } catch { throw new AuthError('redirect'); }
+        if (target.protocol !== 'https:' || !target.hostname || target.username || target.password || target.hash) {
+          throw new AuthError('redirect');
+        }
+        verifySession();
+        // Storage or a CDN receives the signed URL alone, even on the same origin.
+        const redirected = await send(target.href, { method: 'GET', headers: {}, signal: controller.signal });
+        if (redirected.status >= 300 && redirected.status < 400) throw new AuthError('redirect');
+        if (!redirected.ok) throw new AuthError(redirected.status === 401 ? 'forbidden' : httpFailure(redirected.status));
+        return await readAttachmentBytes(redirected, size);
+      } finally {
+        controller.abort();
+        clearTimeout(timeout);
+      }
     },
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));

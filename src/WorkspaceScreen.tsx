@@ -9,7 +9,7 @@ import { dispatchKey } from './dispatch';
 import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
-import { ProjectBoard } from './ProjectBoard';
+import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
 import { getProject } from './projects';
 import { useWorkspaceRealtime } from './realtime';
@@ -23,6 +23,8 @@ import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type Worksp
 type DeviceSnapshot = ReturnType<typeof useRead<Awaited<ReturnType<typeof loadDevices>>>>;
 type StorageFactory = (key: string) => SessionStorage;
 type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search';
+type IssueScope = { projectId: string | null };
+type RelatedBack = { id: string; scope?: IssueScope; y: number };
 export type WorkspaceNavigation = {
   selected?: string;
   detail?: {
@@ -38,8 +40,13 @@ export type WorkspaceNavigation = {
     runId: string;
     search?: SearchPosition;
     fromSearch?: boolean;
-    issueScope?: { projectId: string | null };
+    issueScope?: IssueScope;
+    relatedBack?: RelatedBack[];
+    resourcesOpen?: boolean;
     board?: boolean;
+    boardPosition?: BoardPosition;
+    listY?: number;
+    searchY?: number;
   };
 };
 const sidebarWidth = 240;
@@ -162,7 +169,11 @@ function WorkspaceHub({
   const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
   const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
   const [issueScope, setIssueScope] = useState(restored?.issueScope);
+  const [relatedBack, setRelatedBack] = useState(restored?.relatedBack ?? []);
+  const [resourcesOpen, setResourcesOpen] = useState(restored?.resourcesOpen ?? false);
+  const [returnOffset, setReturnOffset] = useState(0);
   const [board, setBoard] = useState(restored?.board ?? false);
+  const [boardPosition, setBoardPosition] = useState(restored?.boardPosition);
   const [dispatching, setDispatching] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
@@ -170,9 +181,9 @@ function WorkspaceHub({
   const sidebar = useRef<View>(null);
   const closeButton = useRef<View>(null);
   const listScroll = useRef<ScrollView>(null);
-  const listOffset = useRef(0);
+  const listOffset = useRef(restored?.listY ?? 0);
   const searchScroll = useRef<ScrollView>(null);
-  const searchOffset = useRef(0);
+  const searchOffset = useRef(restored?.searchY ?? 0);
   const detailScroll = useRef<IssueDetailScroll>(null);
   const listVisible = tab === 'issues' && (split || !issueId);
   const searchVisible = tab === 'search' && !issueId;
@@ -194,16 +205,20 @@ function WorkspaceHub({
     if (!projectLost) return;
     setIssueId('');
     setRunId('');
+    setRelatedBack([]);
+    setResourcesOpen(false);
   }, [projectLost]);
 
   useLayoutEffect(() => {
     if (navigation) {
       navigation.detail = {
         workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
-        page, issueId, runId, search, fromSearch, issueScope, board,
+        page, issueId, runId, search, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen,
+        listY: listOffset.current, searchY: searchOffset.current,
       };
     }
-  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search, fromSearch, issueScope, board]);
+  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search,
+    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -255,13 +270,23 @@ function WorkspaceHub({
       setRunId('');
       detailScroll.current?.scrollToTop();
     }
-    else if (issueId) {
+    else if (relatedBack.length) {
+      const previous = relatedBack[relatedBack.length - 1];
+      setRelatedBack(relatedBack.slice(0, -1));
+      setIssueId(previous.id);
+      setIssueScope(previous.scope);
+      setResourcesOpen(true);
+      setReturnOffset(previous.y);
+    } else if (issueId) {
       setIssueScope(undefined);
       setIssueId('');
+      setResourcesOpen(false);
+      setReturnOffset(0);
     }
     else if (projectId) {
       setProjectId('');
       setBoard(false);
+      setBoardPosition(undefined);
       setQuery('');
       setStatus('');
       setPage(0);
@@ -269,7 +294,7 @@ function WorkspaceHub({
       setFromSearch(false);
       listOffset.current = 0;
     } else onSwitch();
-  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, fromSearch, onSwitch]);
+  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, fromSearch, relatedBack, onSwitch]);
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
@@ -282,8 +307,12 @@ function WorkspaceHub({
     setTab('issues');
     setProjectId(nextProjectId);
     setBoard(false);
+    setBoardPosition(undefined);
     setFromSearch(returnToSearch);
     setIssueScope(undefined);
+    setRelatedBack([]);
+    setResourcesOpen(false);
+    setReturnOffset(0);
     setIssueId('');
     setRunId('');
     setQuery('');
@@ -297,11 +326,15 @@ function WorkspaceHub({
       setTab(next);
       setFromSearch(false);
       setIssueScope(undefined);
+      setRelatedBack([]);
+      setResourcesOpen(false);
+      setReturnOffset(0);
       setIssueId('');
       setRunId('');
       if (projectId) {
         setProjectId('');
         setBoard(false);
+        setBoardPosition(undefined);
         setQuery('');
         setStatus('');
         changePage(0);
@@ -314,9 +347,30 @@ function WorkspaceHub({
     if (dispatching || project.error || id === issueId) return;
     Keyboard.dismiss();
     setIssueScope(expectedProjectId === undefined ? undefined : { projectId: expectedProjectId });
+    setRelatedBack([]);
+    setResourcesOpen(false);
+    setReturnOffset(0);
     setRunId('');
     setIssueId(id);
     detailScroll.current?.scrollToTop();
+  }
+
+  function openRelated(id: string, expectedProjectId: string | null) {
+    if (dispatching || project.error || !issueId || id === issueId) return;
+    Keyboard.dismiss();
+    const ancestor = relatedBack.findIndex((entry) => entry.id === id && entry.scope?.projectId === expectedProjectId);
+    if (ancestor >= 0) {
+      setRelatedBack(relatedBack.slice(0, ancestor));
+      setResourcesOpen(true);
+      setReturnOffset(relatedBack[ancestor].y);
+    } else {
+      setRelatedBack([...relatedBack, { id: issueId, scope: issueScope, y: detailScroll.current?.getOffset() ?? 0 }]);
+      setResourcesOpen(false);
+      setReturnOffset(0);
+    }
+    setIssueScope({ projectId: expectedProjectId });
+    setIssueId(id);
+    setRunId('');
   }
 
   function openRun(id: string) {
@@ -349,7 +403,8 @@ function WorkspaceHub({
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'devices' ? '运行设备' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
-  const backLabel = runId ? '返回议题' : tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
+  const backLabel = runId ? '返回议题' : relatedBack.length ? '返回原议题' :
+    tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
   const navigationLinks = <NavigationLinks tab={tab} disabled={dispatching} onNavigate={navigate}
     onSwitch={onSwitch} onClose={onClose} />;
@@ -389,7 +444,7 @@ function WorkspaceHub({
             <View style={styles.addIconVertical} />
           </View>
         </Pressable>}
-        {!creating && ((!!issueId && (!split || !!runId)) || (!issueId && fromSearch)) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+        {!creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) || (!issueId && fromSearch)) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
           accessibilityState={{ disabled: dispatching }} disabled={dispatching} onPress={back}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
           <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
@@ -410,7 +465,10 @@ function WorkspaceHub({
           style={[styles.workspaceFrame, !searchVisible && styles.hiddenPane]}
           contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
-            if (searchVisible) searchOffset.current = nativeEvent.contentOffset.y;
+            if (searchVisible) {
+              searchOffset.current = nativeEvent.contentOffset.y;
+              if (navigation?.detail) navigation.detail.searchY = searchOffset.current;
+            }
           }}>
           <WorkspaceSearch workspace={workspace} connection={connection} position={search}
             onSearch={(position) => {
@@ -426,7 +484,10 @@ function WorkspaceHub({
             style={[split ? [styles.splitList, { width: listWidth }] : styles.workspaceFrame, !listVisible && styles.hiddenPane]}
             contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
-              if (listVisible) listOffset.current = nativeEvent.contentOffset.y;
+              if (listVisible) {
+                listOffset.current = nativeEvent.contentOffset.y;
+                if (navigation?.detail) navigation.detail.listY = listOffset.current;
+              }
             }}>
             {projectId !== '' && <View style={styles.form}>
               <Button title="全部议题" secondary disabled={dispatching} onPress={() => browseIssues('')} />
@@ -436,6 +497,7 @@ function WorkspaceHub({
             </View>}
             {projectAvailable && board && projectId !== '' && <ProjectBoard key={projectId}
               workspace={workspace} connection={connection} projectId={projectId} invalidation={invalidation}
+              position={boardPosition} onPosition={setBoardPosition}
               disabled={dispatching || !!project.error} onIssue={openIssue} onResetScroll={resetListScroll} />}
             {projectAvailable && !board && <IssueList workspace={workspace} connection={connection} projectId={projectId}
               onOpen={openIssue} invalidation={invalidation} selectedId={issueId}
@@ -446,13 +508,15 @@ function WorkspaceHub({
           </ScrollView>
         )}
         {issueId && projectAvailable && (
-          <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale}
+          <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale} returnOffset={returnOffset}
             style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
               runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
-              setDispatching={setDispatching} onInvalidate={onInvalidate} />
+              setDispatching={setDispatching} onInvalidate={onInvalidate}
+              resources={{ open: resourcesOpen, disabled: dispatching, onIssue: openRelated,
+                toggle: () => setResourcesOpen(!resourcesOpen) }} />
           </IssueDetailScroll>
         )}
         {split && !issueId && projectAvailable && <View style={styles.emptyDetail}>

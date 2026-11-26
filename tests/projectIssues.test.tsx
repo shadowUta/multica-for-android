@@ -44,7 +44,7 @@ test('workspace search replaces delayed results and returns from typed targets t
   const app = render(<SafeAreaProvider initialMetrics={{
     frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
   }}>
-    <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+    <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }}
       userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
   </SafeAreaProvider>);
   async function press(name: string) {
@@ -115,7 +115,7 @@ test('project board uses workflow order, server counts and cursors, retaining it
   const app = render(<SafeAreaProvider initialMetrics={{
     frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
   }}>
-    <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+    <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }}
       userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
   </SafeAreaProvider>);
   async function press(name: string) {
@@ -142,6 +142,55 @@ test('project board uses workflow order, server counts and cursors, retaining it
   await press('刷新看板');
   await app.findByRole('alert');
   expect(app.queryByText('第二页议题')).toBeNull();
+});
+
+test('related issues recheck the edge and target, then return to the expanded source', async () => {
+  let removed = false;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+    if (path === '/api/workspaces') return [workspace];
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path === '/api/issue-statuses') return { statuses: [] };
+    if (path.startsWith('/api/issues?')) return { issues: [issue('1', 'a')], total: 1 };
+    if (path === '/api/issues/1') return issue('1', 'a');
+    if (path === '/api/issues/2') return { ...issue('2', 'b'), parent_issue_id: '1' };
+    if (path === '/api/issues/1/children') return { issues: [{ ...issue('2', 'b'), parent_issue_id: '1' }] };
+    if (path === '/api/issues/1/duplicates') return { duplicate_of: null, duplicates: removed ? [] : [issue('3', 'b')] };
+    if (path === '/api/issues/1/attachments') return [{
+      id: 'att', issue_id: '1', workspace_id: 'ws', filename: 'notes.txt', size_bytes: 4, content_type: 'text/plain',
+    }];
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs') || path.includes('/comments?')) return [];
+    throw new Error(path);
+  });
+  const downloadAttachment = jest.fn<WorkspaceConnection['downloadAttachment']>(async () => new Uint8Array([110, 111, 116, 101]));
+  const app = render(<SafeAreaProvider initialMetrics={{
+    frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  }}>
+    <WorkspaceScreen connection={{ request, downloadAttachment, authenticateSocket: jest.fn() }}
+      userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
+  </SafeAreaProvider>);
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => { fireEvent.press(button); });
+  }
+  await press(workspace.name);
+  await press('打开导航');
+  await press('议题');
+  await press('DEMO-1 · a issue · 待办');
+  await press('附件与关联');
+  await press('打开附件 notes.txt');
+  await app.findByText('note');
+  expect(downloadAttachment.mock.calls).toEqual([[workspace.slug, 'att', 4]]);
+  await press('关闭附件预览');
+  await press('打开子议题 DEMO-2 b issue');
+  await press('返回原议题');
+  await app.findByRole('button', { name: '收起附件与关联' });
+  await app.findByRole('button', { name: '打开重复项 DEMO-3 b issue' });
+  removed = true;
+  await press('打开重复项 DEMO-3 b issue');
+  await app.findByText('当前账号无权打开，或资源已移除。');
+  await app.findByText('暂无重复关联。');
+  expect(request.mock.calls.some(([path]) => path === '/api/issues/3')).toBe(false);
 });
 
 test('project pages and issue filters use server scope, ignoring an earlier project response', async () => {
@@ -175,7 +224,7 @@ test('project pages and issue filters use server scope, ignoring an earlier proj
   const app = render(<SafeAreaProvider initialMetrics={{
     frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
   }}>
-    <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+    <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }}
       userId="member" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
   </SafeAreaProvider>);
   async function press(name: string) {
@@ -244,7 +293,7 @@ test('a guest can read and page discussions while run access is denied', async (
     }
     throw new Error(path);
   });
-  const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+  const app = render(<IssueScreen workspace={workspace} connection={{ request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }}
     userId="guest" issueId="1" projectId="a" runId="" onRun={jest.fn()} invalidation={0}
     dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
   await app.findByText('Visible reply');
@@ -285,7 +334,7 @@ test.each([false, true])('a move suppresses fresh discussion and run data with r
     throw new Error(path);
   });
   const props = {
-    workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1',
+    workspace, connection: { request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }, userId: 'member', issueId: '1',
     projectId: 'a', runId: runOpen ? runId : '', onRun: jest.fn(), dispatchStorage: storage, storageKey: 'fixture',
     devicesFresh: true, setDispatching: jest.fn(), onInvalidate: jest.fn(),
   };
@@ -344,7 +393,7 @@ test.each(['forbidden', 'missing'] as const)(
       throw new Error(path);
     });
     const onRun = jest.fn();
-    const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+    const app = render(<IssueScreen workspace={workspace} connection={{ request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }}
       userId="member" issueId="1" projectId="a" runId="" onRun={onRun} invalidation={0}
       dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
     await app.findByText('Allowed discussion');
@@ -391,7 +440,7 @@ test.each(['history-denied', 'output-denied', 'record-removed'] as const)(
     });
     const onRun = jest.fn();
     const props = {
-      workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
+      workspace, connection: { request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
       onRun, invalidation: 0, dispatchStorage: storage, storageKey: 'fixture', devicesFresh: true,
       setDispatching: jest.fn(), onInvalidate: jest.fn(),
     };
@@ -428,7 +477,7 @@ test('an output already in flight is discarded if the issue moves before it retu
     });
     throw new Error(path);
   });
-  const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+  const app = render(<IssueScreen workspace={workspace} connection={{ request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }}
     userId="member" issueId="1" projectId="a" runId="run" onRun={jest.fn()} invalidation={0}
     dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
   await waitFor(() => expect(finishOutput).toBeDefined());
@@ -467,7 +516,7 @@ test.each([
   });
   const onRun = jest.fn();
   const props = {
-    workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
+    workspace, connection: { request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
     onRun, invalidation: 0, dispatchStorage: storage, storageKey: 'fixture', devicesFresh: true,
     setDispatching: jest.fn(), onInvalidate: jest.fn(),
   };
@@ -518,7 +567,7 @@ test('Android back restores the project directory page and switching workspaces 
     const app = render(<SafeAreaProvider initialMetrics={{
       frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
     }}>
-      <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+      <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() }}
         userId="member" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
     </SafeAreaProvider>);
     async function press(name: string) {

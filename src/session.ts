@@ -117,25 +117,28 @@ export class PreviewSession {
           !session?.token || session.token === this.rejectedToken) throw new AuthError('signedOut');
       return session;
     };
+    const withSession = async <T>(action: (session: ReturnType<typeof currentSession>) => Promise<T>) => {
+      const session = currentSession();
+      try {
+        const result = await action(session);
+        currentSession();
+        return result;
+      } catch (error) {
+        if (error instanceof AuthError && error.kind === 'signedOut' &&
+            generation === this.generation && this.saved?.token === session.token) {
+          this.rejectedToken = session.token;
+          if (!this.current.busy) await this.run(async () => {});
+        }
+        throw error;
+      }
+    };
     return {
-      request: async (
+      request: (
         path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object,
         readHeaders?: Parameters<Api['workspaceRequest']>[6],
-      ) => {
-        const { origin, token } = currentSession();
-        try {
-          const response = await this.api.workspaceRequest(origin, token, path, method, slug, body, readHeaders);
-          currentSession();
-          return response;
-        } catch (error) {
-          if (error instanceof AuthError && error.kind === 'signedOut' &&
-              generation === this.generation && this.saved?.token === token) {
-            this.rejectedToken = token;
-            if (!this.current.busy) await this.run(async () => {});
-          }
-          throw error;
-        }
-      },
+      ) => withSession(({ origin, token }) => this.api.workspaceRequest(origin, token, path, method, slug, body, readHeaders)),
+      downloadAttachment: (slug: string, id: string, size: number) => withSession(({ origin, token }) =>
+        this.api.downloadAttachment(origin, token, slug, id, size, currentSession)),
       authenticateSocket: (send: (payload: string) => void) => {
         send(JSON.stringify({ type: 'auth', payload: { token: currentSession().token } }));
       },

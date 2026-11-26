@@ -59,7 +59,7 @@ function setup(role = 'member') {
     if (path === '/api/issues/preview-trigger') return { total_count: 1, triggers: [{ issue_id: issue.id, agent_id: 'new-handler' }] };
     throw new Error(path);
   });
-  const connection = { request, authenticateSocket: jest.fn() };
+  const connection = { request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() };
   const props: ComponentProps<typeof IssueScreen> = {
     workspace, connection, userId: 'viewer', issueId: 'issue', projectId: 'project', runId: '',
     onRun: jest.fn(), invalidation: 0, dispatchStorage: { read: async () => null, write: async () => {} },

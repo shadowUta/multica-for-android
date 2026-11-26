@@ -28,7 +28,7 @@ test('confirmation stays actionable during a background detail read and does its
     if (path === '/api/issues/preview-trigger') return { total_count: 0, triggers: [] };
     throw new Error('Unexpected request: ' + path);
   });
-  const connection: WorkspaceConnection = { request, authenticateSocket: jest.fn() };
+  const connection: WorkspaceConnection = { request, downloadAttachment: async () => new Uint8Array(0), authenticateSocket: jest.fn() };
   const props = {
     workspace, connection, userId: 'member-1', issueId: issue.id, runId: '', onRun: jest.fn(),
     dispatchStorage: { read: async () => null, write: jest.fn(async () => {}) },
