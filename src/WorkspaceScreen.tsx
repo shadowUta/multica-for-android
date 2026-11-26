@@ -9,6 +9,7 @@ import { dispatchKey } from './dispatch';
 import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
+import { ProjectBoard } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
 import { getProject } from './projects';
 import { useWorkspaceRealtime } from './realtime';
@@ -38,6 +39,7 @@ export type WorkspaceNavigation = {
     search?: SearchPosition;
     fromSearch?: boolean;
     issueScope?: { projectId: string | null };
+    board?: boolean;
   };
 };
 const sidebarWidth = 240;
@@ -160,6 +162,7 @@ function WorkspaceHub({
   const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
   const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
   const [issueScope, setIssueScope] = useState(restored?.issueScope);
+  const [board, setBoard] = useState(restored?.board ?? false);
   const [dispatching, setDispatching] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
@@ -197,10 +200,10 @@ function WorkspaceHub({
     if (navigation) {
       navigation.detail = {
         workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
-        page, issueId, runId, search, fromSearch, issueScope,
+        page, issueId, runId, search, fromSearch, issueScope, board,
       };
     }
-  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search, fromSearch, issueScope]);
+  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search, fromSearch, issueScope, board]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -258,6 +261,7 @@ function WorkspaceHub({
     }
     else if (projectId) {
       setProjectId('');
+      setBoard(false);
       setQuery('');
       setStatus('');
       setPage(0);
@@ -277,6 +281,7 @@ function WorkspaceHub({
     Keyboard.dismiss();
     setTab('issues');
     setProjectId(nextProjectId);
+    setBoard(false);
     setFromSearch(returnToSearch);
     setIssueScope(undefined);
     setIssueId('');
@@ -296,6 +301,7 @@ function WorkspaceHub({
       setRunId('');
       if (projectId) {
         setProjectId('');
+        setBoard(false);
         setQuery('');
         setStatus('');
         changePage(0);
@@ -319,9 +325,13 @@ function WorkspaceHub({
     detailScroll.current?.scrollToTop();
   }
 
-  function changePage(next: number) {
+  function resetListScroll() {
     listOffset.current = 0;
     listScroll.current?.scrollTo({ y: 0, animated: false });
+  }
+
+  function changePage(next: number) {
+    resetListScroll();
     setPage(next);
   }
 
@@ -337,7 +347,7 @@ function WorkspaceHub({
 
   const pageTitle = creating ? '新建议题' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
-    tab === 'devices' ? '运行设备' : split || !issueId ? projectId ? '项目议题' : '议题' :
+    tab === 'devices' ? '运行设备' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
   const backLabel = runId ? '返回议题' : tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
@@ -421,8 +431,13 @@ function WorkspaceHub({
             {projectId !== '' && <View style={styles.form}>
               <Button title="全部议题" secondary disabled={dispatching} onPress={() => browseIssues('')} />
               <ReadStatus {...project} label="项目" onRefresh={() => void project.refresh()} />
+              {projectAvailable && <Button title={board ? '切换到列表' : '切换到看板'} secondary disabled={dispatching || !!project.error}
+                onPress={() => { Keyboard.dismiss(); resetListScroll(); setBoard(!board); }} />}
             </View>}
-            {projectAvailable && <IssueList workspace={workspace} connection={connection} projectId={projectId}
+            {projectAvailable && board && projectId !== '' && <ProjectBoard key={projectId}
+              workspace={workspace} connection={connection} projectId={projectId} invalidation={invalidation}
+              disabled={dispatching || !!project.error} onIssue={openIssue} onResetScroll={resetListScroll} />}
+            {projectAvailable && !board && <IssueList workspace={workspace} connection={connection} projectId={projectId}
               onOpen={openIssue} invalidation={invalidation} selectedId={issueId}
               navigationLocked={dispatching || !!project.error}
               query={query} page={page} status={status} onPage={changePage}

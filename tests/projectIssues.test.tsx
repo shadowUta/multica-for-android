@@ -77,6 +77,73 @@ test('workspace search replaces delayed results and returns from typed targets t
   expect(app.queryByRole('button', { name: '项目 Shared title' })).toBeNull();
 });
 
+test('project board uses workflow order, server counts and cursors, retaining its page after a detail', async () => {
+  let allowed = true;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path, method, _slug, body) => {
+    if (path === '/api/workspaces') return [workspace];
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path.startsWith('/api/projects?')) return { projects: [projects[1]], total: 1, has_more: false };
+    if (path === '/api/projects/b') {
+      if (!allowed) throw new AuthError('forbidden');
+      return { ...projects[1], workflow_id: 'workflow' };
+    }
+    if (path.startsWith('/api/issues?')) return { issues: [], total: 0 };
+    if (path === '/api/issue-statuses') return { statuses: [{ key: 'gate', name: '签核' }, { key: 'done', name: '完成' }] };
+    if (path === '/api/issue-workflows') return { workflows: [{
+      id: 'workflow', name: '自定工作流', project_ids: ['b'], workspace_id: workspace.id,
+      steps: [{ status_key: 'done' }, { status_key: 'gate' }],
+    }] };
+    if (path === '/api/issues/table/groups') {
+      expect(method).toBe('POST');
+      expect(body).toMatchObject({ query: { scope: { kind: 'project', project_id: 'b' } }, group: { kind: 'status' } });
+      return { groups: [{ key: 'status:gate', value: { kind: 'status', status: 'gate' }, count: 21 }], next_cursor: null };
+    }
+    if (path === '/api/issues/table/rows') {
+      expect(body).toMatchObject({ group_key: 'status:gate', hierarchy: { enabled: false } });
+      const { page } = body as { page: { cursor: string | null } };
+      const last = page.cursor === 'server-cursor';
+      const result = last ? [{ ...issue('21', 'b'), title: '第二页议题', status: 'gate' }] :
+        Array.from({ length: 20 }, (_, index) => ({ ...issue(String(index + 1), 'b'), status: 'gate' }));
+      return { group_key: 'status:gate', parent_id: null, branch_total: result.length,
+        rows: result.map((issue) => ({ issue })), next_cursor: last ? null : 'server-cursor' };
+    }
+    if (path === '/api/issues/21') return { ...issue('21', 'b'), title: '第二页议题', status: 'gate' };
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs') || path.includes('/comments?')) return [];
+    throw new Error(path);
+  });
+  const app = render(<SafeAreaProvider initialMetrics={{
+    frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  }}>
+    <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+      userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
+  </SafeAreaProvider>);
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => { fireEvent.press(button); });
+  }
+  await press(workspace.name);
+  await press('打开导航');
+  await press('项目');
+  await press('Shared title · 项目 · b');
+  await press('切换到看板');
+  await app.findByText('工作流 · 自定工作流');
+  await app.findByText('此状态组没有议题。');
+  await press('状态组 · 完成 · 0');
+  await press('签核，21 项议题');
+  await press('下一页状态组');
+  await press('DEMO-21 · 第二页议题');
+  await app.findByText('Readable body');
+  await press('返回议题列表');
+  await app.findByRole('button', { name: 'DEMO-21 · 第二页议题' });
+  await app.findByRole('button', { name: '上一页状态组' });
+  expect(app.getByRole('button', { name: '状态组 · 签核 · 21' })).toBeVisible();
+  allowed = false;
+  await press('刷新看板');
+  await app.findByRole('alert');
+  expect(app.queryByText('第二页议题')).toBeNull();
+});
+
 test('project pages and issue filters use server scope, ignoring an earlier project response', async () => {
   let finishA: ((value: unknown) => void) | undefined;
   let revoked = false;
