@@ -7,6 +7,7 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
   const [error, setError] = useState<AuthError['kind']>();
   const [updated, setUpdated] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [source, setSource] = useState(() => read);
   const latest = useRef<(queue: boolean) => Promise<void>>(async () => {});
   const refresh = useCallback(() => latest.current(true), []);
   const seenInvalidation = useRef(invalidation);
@@ -48,6 +49,7 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
       }
     }
     latest.current = fetchSnapshot;
+    setSource(() => read);
     setData(undefined);
     setError(undefined);
     setUpdated(0);
@@ -70,5 +72,6 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
     seenInvalidation.current = invalidation;
     void refresh();
   }, [invalidation, refresh]);
-  return { data, error, loading, updated, refresh };
+  return source === read ? { data, error, loading, updated, refresh } :
+    { data: undefined, error: undefined, loading: true, updated: 0, refresh };
 }

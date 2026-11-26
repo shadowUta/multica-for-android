@@ -151,8 +151,8 @@ export async function closeDispatchAttempt({
         intent.agentId !== expected.agentId || intent.runtimeId !== expected.runtimeId) {
       throw new DispatchError('unresolved');
     }
-    const evidence = await loadIssueRuns(connection, workspace, issue.id);
-    const latest = await getIssue(connection, workspace, issue.id);
+    const evidence = await loadIssueRuns(connection, workspace, issue.id, issue.projectId);
+    const latest = await getIssue(connection, workspace, issue.id, issue.projectId);
     if (latest.revision !== issue.revision || evidence.issue.revision !== latest.revision ||
         dispatchRecovery(intent, { ...evidence, issue: latest }) !== 'finish') {
       throw new DispatchError('unresolved');
@@ -194,7 +194,7 @@ export async function dispatchIssue({
   return withDispatchLock(key, async () => {
     if (!foreground()) throw new DispatchError('offline');
     const prior = await readIntent(storage);
-    const snapshot = await loadIssueRuns(connection, workspace, issue.id);
+    const snapshot = await loadIssueRuns(connection, workspace, issue.id, issue.projectId);
     const closed = prior?.outcome === 'closed' ? prior : undefined;
     if (prior && prior.outcome !== 'rejected' && (!closed || dispatchRecovery(closed, snapshot) !== 'resume')) {
       throw new DispatchError('unresolved');
@@ -217,7 +217,7 @@ export async function dispatchIssue({
     const [devices, agentResponse, evidence] = await Promise.all([
       loadDevices(connection, workspace, userId),
       connection.request('/api/agents/' + encodeURIComponent(target.agentId), 'GET', workspace.slug),
-      closed ? loadIssueRuns(connection, workspace, issue.id) : Promise.resolve(undefined),
+      closed ? loadIssueRuns(connection, workspace, issue.id, issue.projectId) : Promise.resolve(undefined),
     ]);
     const runtime = devices.runtimes.find((item) => item.id === target.runtimeId);
     const agent = devices.agents.find((item) => item.id === target.agentId);
@@ -230,7 +230,7 @@ export async function dispatchIssue({
     if (closed && (!evidence || evidence.issue.revision !== revision || dispatchRecovery(closed, evidence) !== 'resume')) {
       throw new DispatchError('unresolved');
     }
-    const currentIssue = await getIssue(connection, workspace, issue.id);
+    const currentIssue = await getIssue(connection, workspace, issue.id, issue.projectId);
     if (!unassigned(currentIssue) || currentIssue.revision !== revision) throw new DispatchError('issueChanged');
     if (!foreground()) throw new DispatchError('offline');
 

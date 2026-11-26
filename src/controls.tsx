@@ -43,8 +43,9 @@ export function Button({ title, onPress, disabled, secondary, testID }: {
   );
 }
 
-export function ReadStatus({ error, loading, updated, onRefresh }: {
+export function ReadStatus({ error, loading, updated, onRefresh, label }: {
   error?: string; loading: boolean; updated: number; onRefresh: () => void;
+  label?: string;
 }) {
   const { styles } = useContext(ThemeContext);
   const accessLost = error === 'forbidden' || error === 'missing';
@@ -57,7 +58,8 @@ export function ReadStatus({ error, loading, updated, onRefresh }: {
       </Text>}
       <View style={styles.syncRow}>
         {updated > 0 && <Text style={styles.body}>上次同步 {new Date(updated).toLocaleTimeString()}</Text>}
-        <Button title={loading ? '正在刷新…' : '刷新'} secondary disabled={loading} onPress={onRefresh} />
+        <Button title={loading ? `正在刷新${label ?? ''}…` : `刷新${label ?? ''}`}
+          secondary disabled={loading} onPress={onRefresh} />
       </View>
     </View>
   );

@@ -8,7 +8,8 @@ type Options = {
   signal: AbortSignal;
   body?: string;
 };
-type Reply = { status: number; ok: boolean; text(): Promise<string> };
+type ReadHeaders = (headers: Pick<Headers, 'get'> | undefined) => void;
+type Reply = { status: number; ok: boolean; text(): Promise<string>; headers?: Pick<Headers, 'get'> };
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
   'forbidden' | 'missing' | 'conflict' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
@@ -70,7 +71,7 @@ export function makeApi(transport: Transport, version: string) {
     origin: string,
     path: string,
     method: Method,
-    options: { token?: string; slug?: string; body?: object } = {},
+    options: { token?: string; slug?: string; body?: object; readHeaders?: ReadHeaders } = {},
   ): Promise<unknown> {
     const url = httpsOrigin(origin) + path;
     const headers: Record<string, string> = {
@@ -133,7 +134,9 @@ export function makeApi(transport: Transport, version: string) {
         throw new AuthError('network');
       }
       try {
-        return JSON.parse(body);
+        const data: unknown = JSON.parse(body);
+        options.readHeaders?.(response.headers);
+        return data;
       } catch {
         throw new AuthError('protocol');
       }
@@ -143,8 +146,10 @@ export function makeApi(transport: Transport, version: string) {
   }
 
   return {
-    workspaceRequest(origin: string, token: string, path: string, method: Method, slug?: string, body?: object) {
-      return request(origin, path, method, { token, slug, body });
+    workspaceRequest(
+      origin: string, token: string, path: string, method: Method, slug?: string, body?: object, readHeaders?: ReadHeaders,
+    ) {
+      return request(origin, path, method, { token, slug, body, readHeaders });
     },
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));

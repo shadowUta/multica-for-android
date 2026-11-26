@@ -5,6 +5,7 @@ import {
 
 export type Issue = {
   id: string;
+  projectId?: string;
   identifier: string;
   title: string;
   description?: string;
@@ -48,6 +49,7 @@ export function readIssue(row: Record<string, unknown>, workspace: Workspace): I
   assertWorkspace(row, workspace);
   return {
     id: requiredString(row.id),
+    projectId: textField(row.project_id) || undefined,
     identifier: requiredString(row.identifier),
     title: requiredString(row.title),
     description: textField(row.description),
@@ -69,24 +71,28 @@ export function issuePath(issueId: string) {
 }
 
 export async function listIssues(
-  connection: WorkspaceConnection, workspace: Workspace, query: string, page: number, status = '',
+  connection: WorkspaceConnection, workspace: Workspace, query: string, page: number, status = '', projectId = '',
 ) {
   const search = query ? '&q=' + encodeURIComponent(query) : '';
   const filter = status ? '&statuses=' + encodeURIComponent(status) : '';
+  const project = projectId ? '&project_id=' + encodeURIComponent(projectId) : '';
   const data = object(await connection.request(
-    `/api/issues?limit=${issuePageSize}&offset=${page * issuePageSize}${search}${filter}`, 'GET', workspace.slug,
+    `/api/issues?limit=${issuePageSize}&offset=${page * issuePageSize}${search}${filter}${project}`, 'GET', workspace.slug,
   ));
   if (typeof data.total !== 'number' || !Number.isSafeInteger(data.total) || data.total < 0) {
     throw new AuthError('protocol');
   }
   const issues = rows(data.issues).map((row) => readIssue(row, workspace));
-  if (status && issues.some((issue) => issue.status !== status)) throw new AuthError('protocol');
+  if (issues.some((issue) => (status && issue.status !== status) || (projectId && issue.projectId !== projectId))) {
+    throw new AuthError('protocol');
+  }
   return { total: data.total, issues };
 }
 
-export async function getIssue(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {
+export async function getIssue(connection: WorkspaceConnection, workspace: Workspace, issueId: string, projectId = '') {
   const issue = readIssue(object(await connection.request(issuePath(issueId), 'GET', workspace.slug)), workspace);
   if (issue.id !== issueId) throw new AuthError('protocol');
+  if (projectId && issue.projectId !== projectId) throw new AuthError('missing');
   return issue;
 }
 
@@ -127,8 +133,7 @@ function readRun(row: Record<string, unknown>, workspace: Workspace, issueId: st
   };
 }
 
-export async function loadIssueRuns(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {
-  const issue = await getIssue(connection, workspace, issueId);
+export async function readIssueRuns(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {
   const path = issuePath(issueId);
   const [activeResponse, historyResponse] = await Promise.all([
     connection.request(path + '/active-task', 'GET', workspace.slug),
@@ -137,7 +142,14 @@ export async function loadIssueRuns(connection: WorkspaceConnection, workspace: 
   const active = rows(object(activeResponse).tasks).map((row) => readRun(row, workspace, issueId));
   const history = rows(historyResponse).map((row) => readRun(row, workspace, issueId));
   const runs = new Map([...active, ...history].map((run) => [run.id, run]));
-  return { issue, active, runs: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
+  return { active, runs: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
+}
+
+export async function loadIssueRuns(
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, projectId = '',
+) {
+  const issue = await getIssue(connection, workspace, issueId, projectId);
+  return { issue, ...await readIssueRuns(connection, workspace, issueId) };
 }
 
 export async function loadRunMessages(
