@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, Text, useWindowDimensions, View,
 } from 'react-native';
@@ -8,6 +8,7 @@ import { dispatchKey } from './dispatch';
 import { IssueList, IssueScreen } from './IssueScreen';
 import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
+import { handOffSidebarFocus } from './sidebarFocus';
 import { useRead } from './useRead';
 import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
 
@@ -106,7 +107,9 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarPreference, setSidebarPreference] = useState<boolean>();
   const docked = canDock && (sidebarPreference ?? usableWidth >= splitWidth + sidebarWidth);
-  const contentWidth = usableWidth - (docked ? sidebarWidth : 0);
+  const [keepSidebar, setKeepSidebar] = useState(docked);
+  const sidebarVisible = docked || keepSidebar;
+  const contentWidth = usableWidth - (sidebarVisible ? sidebarWidth : 0);
   const split = tab === 'issues' && contentWidth >= splitWidth;
   const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
   const [query, setQuery] = useState('');
@@ -115,6 +118,7 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
   const [runId, setRunId] = useState('');
   const [dispatching, setDispatching] = useState(false);
   const menuButton = useRef<View>(null);
+  const sidebar = useRef<View>(null);
   const closeButton = useRef<View>(null);
   const listScroll = useRef<ScrollView>(null);
   const listOffset = useRef(0);
@@ -124,6 +128,23 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
   const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
   const devices = useRead(read, 20_000, invalidation);
+
+  useLayoutEffect(() => {
+    if (docked) {
+      setKeepSidebar(true);
+      return;
+    }
+    if (!keepSidebar) return;
+
+    // Both focus checks need the real sidebar subtree before React removes it.
+    let current = true;
+    const removeSidebar = () => { if (current) setKeepSidebar(false); };
+    const handoff = sidebar.current && menuButton.current && handOffSidebarFocus(sidebar.current, menuButton.current);
+    if (handoff) void handoff.then(removeSidebar, removeSidebar);
+    else removeSidebar();
+    return () => { current = false; };
+  }, [docked, keepSidebar]);
+
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
     requestAnimationFrame(() => {
@@ -194,12 +215,14 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
   return (
     <View style={styles.workspaceFrame} testID="workspace-hub">
       <View style={styles.workspaceHeader}>
-        <Pressable ref={menuButton} accessibilityRole="button" accessibilityLabel={menuLabel}
+        <Pressable ref={menuButton} testID="workspace-menu" accessibilityRole="button" accessibilityLabel={menuLabel}
           accessibilityState={{ expanded: drawerOpen || docked, disabled: dispatching }} disabled={dispatching}
           onPress={() => {
-            Keyboard.dismiss();
             if (canDock) setSidebarPreference(!docked);
-            else setDrawerOpen(true);
+            else {
+              Keyboard.dismiss();
+              setDrawerOpen(true);
+            }
           }}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
           <Text style={styles.iconText}>☰</Text>
@@ -215,7 +238,8 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
         </Pressable>}
       </View>
       <View style={styles.workspaceBody}>
-        {docked && <View testID="workspace-sidebar" style={[styles.sidebar, { width: sidebarWidth }]}>
+        {sidebarVisible && <View ref={sidebar} collapsable={false} testID="workspace-sidebar"
+          style={[styles.sidebar, { width: sidebarWidth }]}>
           {navigationLinks}
         </View>}
         {tab === 'issues' && (

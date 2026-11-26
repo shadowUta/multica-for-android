@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["io.github.shadowuta.multica.preview.focus.SidebarFocusModule"]
+  }
+}

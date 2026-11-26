@@ -20,6 +20,7 @@
     },
     "plugins": [
       "./plugins/withSafeWebSocket.cjs",
+      "./plugins/withAndroidFontScale.cjs",
       "expo-secure-store",
       [
         "expo-build-properties",

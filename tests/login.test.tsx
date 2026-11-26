@@ -3,11 +3,12 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import React from 'react';
-import { AppState, BackHandler, Dimensions, useColorScheme } from 'react-native';
+import { AppState, BackHandler, Dimensions, useColorScheme, type View } from 'react-native';
 import App from '../src/App';
 import config from '../app.json';
 import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
+import * as sidebarFocus from '../src/sidebarFocus';
 import { WorkspaceScreen } from '../src/WorkspaceScreen';
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
@@ -344,6 +345,78 @@ test('keeps the selected issue and run, search and page across viewport changes'
     expect(screen.getByLabelText('搜索议题')).toHaveProp('value', 'layout');
     expect(screen.getByRole('button', { name: '上一页' })).toBeEnabled();
     expect(screen.getByRole('button', { name: /LAYOUT-33/ })).toBeOnTheScreen();
+  } finally {
+    app.unmount();
+    resize(window.width, window.fontScale);
+  }
+});
+
+test('returns only sidebar focus to the menu across width, font and repeated collapse changes', async () => {
+  const window = Dimensions.get('window');
+  const resize = (width: number, fontScale = 1) => act(() => {
+    Dimensions.set({ window: { ...window, width, fontScale } });
+  });
+  const workspace = { id: 'ws-focus', slug: 'focus', name: 'Focus Workspace' };
+  const second = { id: 'ws-focus-other', slug: 'focus-other', name: 'Other Workspace' };
+  const request = jest.fn(async (path: string) => {
+    if (path === '/api/workspaces') return [workspace, second];
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    throw new Error('Unexpected focus mock request ' + path);
+  });
+  const inside = {};
+  const outside = {};
+  const ownerDocument = { activeElement: outside };
+  const menu = { focus: jest.fn(() => { ownerDocument.activeElement = menu; }) };
+  const sidebar = { ownerDocument, contains: (element: object) => element === inside };
+  const handOff = sidebarFocus.handOffSidebarFocus;
+  jest.spyOn(sidebarFocus, 'handOffSidebarFocus').mockImplementation(() =>
+    handOff(sidebar as unknown as View, menu as unknown as View),
+  );
+  resize(1040);
+  const app = render(<WorkspaceScreen connection={{ request, authenticateSocket: () => {} }}
+    userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
+    onClose={() => {}} />);
+  try {
+    fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+    expect(screen.getByTestId('workspace-sidebar')).toBeOnTheScreen();
+
+    ownerDocument.activeElement = inside;
+    resize(390);
+    expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
+    expect(ownerDocument.activeElement).toBe(menu);
+    expect(menu.focus).toHaveBeenCalledTimes(1);
+
+    resize(1040);
+    ownerDocument.activeElement = outside;
+    resize(390);
+    expect(ownerDocument.activeElement).toBe(outside);
+    expect(menu.focus).toHaveBeenCalledTimes(1);
+
+    resize(1040);
+    ownerDocument.activeElement = inside;
+    resize(1040, 2);
+    expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
+    expect(ownerDocument.activeElement).toBe(menu);
+    expect(menu.focus).toHaveBeenCalledTimes(2);
+
+    resize(1040);
+    for (let i = 0; i < 2; i++) {
+      ownerDocument.activeElement = inside;
+      fireEvent.press(screen.getByRole('button', { name: '收起侧栏' }));
+      expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
+      expect(ownerDocument.activeElement).toBe(menu);
+      fireEvent.press(screen.getByRole('button', { name: '展开侧栏' }));
+      expect(screen.getByTestId('workspace-sidebar')).toBeOnTheScreen();
+    }
+    expect(menu.focus).toHaveBeenCalledTimes(4);
+
+    fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
+    fireEvent.press(await screen.findByRole('button', { name: second.name }));
+    expect(screen.getByText(second.name)).toBeOnTheScreen();
+    ownerDocument.activeElement = outside;
+    resize(390);
+    expect(ownerDocument.activeElement).toBe(outside);
+    expect(menu.focus).toHaveBeenCalledTimes(4);
   } finally {
     app.unmount();
     resize(window.width, window.fontScale);
