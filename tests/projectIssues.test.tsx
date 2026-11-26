@@ -178,9 +178,9 @@ test.each([false, true])('a move suppresses fresh discussion and run data with r
   await waitFor(() => {
     expect(releaseIssue).toBeDefined();
     expect(request.mock.calls.some(([path]) => path.endsWith('/task-runs'))).toBe(true);
-    expect(request.mock.calls.some(([path]) => runOpen ? path.endsWith('/messages') : path.includes('/comments?')))
-      .toBe(true);
+    if (!runOpen) expect(request.mock.calls.some(([path]) => path.includes('/comments?'))).toBe(true);
   });
+  if (runOpen) expect(request.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(false);
   expect(app.queryByText(runOpen ? 'B output' : 'B comment')).toBeNull();
   expect(app.queryByRole('button', { name: '成功 · moved-run' })).toBeNull();
   expect(props.onRun).not.toHaveBeenCalled();
@@ -197,6 +197,123 @@ test.each([false, true])('a move suppresses fresh discussion and run data with r
   expect(props.onRun).not.toHaveBeenCalled();
   expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true);
   if (releaseIssue) await act(async () => { releaseIssue?.(issue('1', 'b')); });
+});
+
+test.each(['forbidden', 'missing'] as const)(
+  'a pending open is canceled as soon as history returns %s, before the issue recheck', async (kind) => {
+    const run = { id: 'prior-run', workspace_id: workspace.id, issue_id: '1', status: 'completed', result: 'Cached result' };
+    let denied = false;
+    let holdIssue = false;
+    const pending: Array<(row: ReturnType<typeof issue>) => void> = [];
+    const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+      if (path === '/api/issues/1') {
+        if (holdIssue) return new Promise((resolve) => { pending.push(resolve); });
+        return issue('1', 'a');
+      }
+      if (path.endsWith('/active-task')) return { tasks: [] };
+      if (path.endsWith('/task-runs')) {
+        if (denied) throw new AuthError(kind);
+        return [run];
+      }
+      if (path.includes('/comments?')) return [{ id: 'thread', issue_id: '1', content: 'Allowed discussion' }];
+      if (path.endsWith('/messages')) return [];
+      throw new Error(path);
+    });
+    const onRun = jest.fn();
+    const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+      userId="member" issueId="1" projectId="a" runId="" onRun={onRun} invalidation={0}
+      dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
+    await app.findByText('Allowed discussion');
+    const row = await app.findByRole('button', { name: '成功 · prior-run' });
+    await app.findByRole('button', { name: '刷新' });
+    holdIssue = true;
+    fireEvent.press(row);
+    expect(pending).toHaveLength(1);
+    denied = true;
+    await act(async () => { fireEvent.press(app.getByRole('button', { name: '刷新运行历史' })); });
+    expect(app.getByText('当前账号无权访问，或资源已移除。')).toBeVisible();
+    expect(app.queryByRole('button', { name: '成功 · prior-run' })).toBeNull();
+    expect(app.getByText('Readable body')).toBeVisible();
+    expect(app.getByText('Allowed discussion')).toBeVisible();
+    await act(async () => { pending.shift()?.(issue('1', 'a')); });
+    expect(pending).toHaveLength(1);
+    expect(onRun).not.toHaveBeenCalled();
+    expect(request.mock.calls.some(([path]) => path.endsWith('/messages'))).toBe(false);
+    holdIssue = false;
+    await act(async () => { pending.shift()?.(issue('1', 'a')); });
+  },
+);
+
+test.each(['history-denied', 'output-denied', 'record-removed'] as const)(
+  'closes a visible run and suppresses its pending output when %s', async (failure) => {
+    const run = { id: 'prior-run', workspace_id: workspace.id, issue_id: '1', status: 'completed', result: 'Cached result' };
+    let changed = false;
+    let finishOutput: (() => void) | undefined;
+    const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+      if (path === '/api/issues/1') return issue('1', 'a');
+      if (path.endsWith('/active-task')) return { tasks: [] };
+      if (path.endsWith('/task-runs')) {
+        if (changed && failure === 'history-denied') throw new AuthError('missing');
+        return changed && failure === 'record-removed' ? [] : [run];
+      }
+      if (path.endsWith('/messages')) {
+        const output = [{ id: 'message', task_id: run.id, issue_id: '1', seq: 1, type: 'text', content: 'Late output' }];
+        return new Promise((resolve, reject) => {
+          finishOutput = () => failure === 'output-denied' ? reject(new AuthError('forbidden')) : resolve(output);
+        });
+      }
+      if (path.includes('/comments?')) return [{ id: 'root', issue_id: '1', content: 'Allowed discussion' }];
+      throw new Error(path);
+    });
+    const onRun = jest.fn();
+    const props = {
+      workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
+      onRun, invalidation: 0, dispatchStorage: storage, storageKey: 'fixture', devicesFresh: true,
+      setDispatching: jest.fn(), onInvalidate: jest.fn(),
+    };
+    const app = render(<IssueScreen {...props} runId={run.id} />);
+    await app.findByText('Cached result');
+    await waitFor(() => expect(finishOutput).toBeDefined());
+    changed = true;
+    if (failure !== 'output-denied') {
+      await act(async () => { fireEvent.press(app.getByRole('button', { name: '刷新运行历史' })); });
+      expect(onRun).toHaveBeenCalledWith('');
+      expect(app.queryByText('Cached result')).toBeNull();
+    }
+    await act(async () => { finishOutput?.(); });
+    expect(onRun).toHaveBeenCalledWith('');
+    expect(app.queryByText('Late output')).toBeNull();
+    expect(app.queryByText('Cached result')).toBeNull();
+    app.rerender(<IssueScreen {...props} runId="" />);
+    await app.findByText('Allowed discussion');
+    expect(app.getByText('Readable body')).toBeVisible();
+    expect(app.queryByRole('button', { name: '成功 · prior-run' })).toBeNull();
+    expect(request.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(1);
+  },
+);
+
+test('an output already in flight is discarded if the issue moves before it returns', async () => {
+  let projectId = 'a';
+  let finishOutput: (() => void) | undefined;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+    if (path === '/api/issues/1') return issue('1', projectId);
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs')) return [{ id: 'run', issue_id: '1', workspace_id: workspace.id, status: 'completed' }];
+    if (path.endsWith('/messages')) return new Promise((resolve) => {
+      finishOutput = () => resolve([{ seq: 1, task_id: 'run', issue_id: '1', type: 'text', content: 'Moved output' }]);
+    });
+    throw new Error(path);
+  });
+  const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+    userId="member" issueId="1" projectId="a" runId="run" onRun={jest.fn()} invalidation={0}
+    dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
+  await waitFor(() => expect(finishOutput).toBeDefined());
+  projectId = 'b';
+  await act(async () => { finishOutput?.(); });
+  await app.findByText('当前账号无权访问，或资源已移除。');
+  expect(app.queryByText('Moved output')).toBeNull();
+  expect(app.queryByText('Run ID run')).toBeNull();
+  expect(request.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(1);
 });
 
 test('Android back restores the project directory page and switching workspaces resets it', async () => {

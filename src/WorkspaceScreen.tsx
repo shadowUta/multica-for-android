@@ -288,7 +288,7 @@ function WorkspaceHub({
   }
 
   function openRun(id: string) {
-    if (dispatching || project.error) return;
+    if (id && (dispatching || project.error)) return;
     setRunId(id);
     detailScroll.current?.scrollToTop();
   }

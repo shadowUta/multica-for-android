@@ -4,6 +4,11 @@ import { AuthError } from './auth';
 
 type ReadResult<T> = { data: T } | { error: AuthError['kind'] };
 type ResolveRead<T> = (result: ReadResult<T> | undefined) => void;
+type AccessError = 'forbidden' | 'missing';
+
+export function isAccessError(kind: AuthError['kind'] | undefined): kind is AccessError {
+  return kind === 'forbidden' || kind === 'missing';
+}
 
 export function useRead<T>(
   read: () => Promise<T>, pollMs = 20_000, invalidation = 0, verify?: () => Promise<void>,
@@ -13,13 +18,30 @@ export function useRead<T>(
   const [updated, setUpdated] = useState(0);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState(() => read);
-  const latest = useRef<(queue: boolean) => Promise<ReadResult<T> | undefined>>(async () => undefined);
-  const refresh = useCallback(() => latest.current(true), []);
+  const current = useRef<{ epoch: number; result?: ReadResult<T> }>({ epoch: 0 });
+  const latest = useRef<{
+    fetchSnapshot: (queue: boolean) => Promise<ReadResult<T> | undefined>;
+    revoke: (kind: AccessError) => void;
+  }>(undefined);
+  const refresh = useCallback(async () => latest.current?.fetchSnapshot(true), []);
+  const getCurrent = useCallback(() => current.current, []);
+  const revoke = useCallback((kind: AccessError) => latest.current?.revoke(kind), []);
   const seenInvalidation = useRef(invalidation);
   useEffect(() => {
     let live = true;
     let pending = false;
     let queued: ResolveRead<T>[] = [];
+    function fail(kind: AuthError['kind']) {
+      const result = { error: kind };
+      current.current = { epoch: current.current.epoch + Number(isAccessError(kind)), result };
+      setError(kind);
+      if (kind !== 'network' && kind !== 'server' && kind !== 'rateLimit') {
+        setData(undefined);
+        setUpdated(0);
+      }
+      return result;
+    }
+
     async function fetchSnapshot(queue: boolean): Promise<ReadResult<T> | undefined> {
       if (!live) return;
       if (pending) {
@@ -27,27 +49,27 @@ export function useRead<T>(
       }
       pending = true;
       setLoading(true);
+      const epoch = current.current.epoch;
+      let received = false;
       try {
-        let result: T;
-        try {
-          result = await read();
-        } finally {
-          if (live && verify) await verify();
-        }
-        if (!live) return;
-        setData(result);
+        const data = await read();
+        received = true;
+        if (!live || current.current.epoch !== epoch) return;
+        if (verify) await verify();
+        if (!live || current.current.epoch !== epoch) return;
+        const result = { data };
+        current.current = { epoch, result };
+        setData(data);
         setUpdated(Date.now());
         setError(undefined);
-        return { data: result };
+        return result;
       } catch (failure) {
-        if (!live) return;
+        if (!live || current.current.epoch !== epoch) return;
         const kind = failure instanceof AuthError ? failure.kind : 'protocol';
-        setError(kind);
-        if (kind !== 'network' && kind !== 'server' && kind !== 'rateLimit') {
-          setData(undefined);
-          setUpdated(0);
-        }
-        return { error: kind };
+        const result = fail(kind);
+        // Invalidate the failed section before checking the parent scope.
+        if (!received && verify) void verify().catch(() => {});
+        return result;
       } finally {
         pending = false;
         if (live && queued.length) {
@@ -59,7 +81,7 @@ export function useRead<T>(
         }
       }
     }
-    latest.current = fetchSnapshot;
+    latest.current = { fetchSnapshot, revoke: (kind) => { if (live) fail(kind); } };
     setSource(() => read);
     setData(undefined);
     setError(undefined);
@@ -73,6 +95,8 @@ export function useRead<T>(
     }, pollMs);
     return () => {
       live = false;
+      latest.current = undefined;
+      current.current = { epoch: current.current.epoch + 1 };
       queued.forEach((resolve) => resolve(undefined));
       listener.remove();
       clearInterval(interval);
@@ -83,6 +107,6 @@ export function useRead<T>(
     seenInvalidation.current = invalidation;
     void refresh();
   }, [invalidation, refresh]);
-  return source === read ? { data, error, loading, updated, refresh } :
-    { data: undefined, error: undefined, loading: true, updated: 0, refresh };
+  return source === read ? { data, error, loading, updated, refresh, getCurrent, revoke } :
+    { data: undefined, error: undefined, loading: true, updated: 0, refresh, getCurrent, revoke };
 }
