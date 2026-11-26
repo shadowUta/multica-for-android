@@ -37,6 +37,12 @@ Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` �
 
 自动化测试覆盖 OTP 界面、磁盘提交失败、失败后的重新启动、登出和源地址隔离。验收记录在 AETHERA-14。把真实邮箱和 OTP 交给获授权的测试部署，在测试记录中省略凭据。
 
+## Android 界面
+
+项目测试预览跟随系统明暗模式。服务地址、验证码和会话恢复页面使用安全区与可滚动表单，窄屏和键盘压缩视口会减少外边距。系统返回可退出服务编辑或验证码步骤。
+
+独立实现的 React Native 界面参考 Multica Mobile 的中性色层级、反色主按钮、次级操作、输入框和错误状态。Android 控件尺寸、布局及交互按本项目调整。 [主题](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/global.css) · [按钮](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/button.tsx) · [输入框](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/input.tsx) · [上游许可](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/LICENSE)
+
 ## 协议参考
 
 按固定上游提交对照 `POST /auth/send-code`、`POST /auth/verify-code`、`GET /api/me` 和 `POST /api/auth/refresh`。 [Multica 移动 API](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/apps/mobile/data/api.ts#L388-L439) · [会话续签](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/internal/handler/session.go)

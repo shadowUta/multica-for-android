@@ -1,8 +1,9 @@
-import { beforeEach, expect, jest, test } from '@jest/globals';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import React from 'react';
+import { BackHandler, Dimensions, useColorScheme } from 'react-native';
 import App from '../src/App';
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
@@ -26,11 +27,58 @@ function reply(data: object, status = 200) {
 }
 
 beforeEach(() => {
+  jest.mocked(useColorScheme).mockReturnValue('light');
   fetchMock.mockReset();
   getItem.mockReset();
   setItem.mockReset();
   getItem.mockResolvedValue(JSON.stringify({ origin }));
   setItem.mockResolvedValue(undefined);
+});
+
+afterEach(() => { jest.restoreAllMocks(); });
+
+test.each<{ mode: 'light' | 'dark'; backgroundColor: string; errorColor: string }>([
+  { mode: 'light', backgroundColor: '#ffffff', errorColor: '#9f2028' },
+  { mode: 'dark', backgroundColor: '#0a0a0a', errorColor: '#ffb1b9' },
+])('supports $mode mode and a narrow, keyboard-sized viewport', async ({ mode, backgroundColor, errorColor }) => {
+  jest.mocked(useColorScheme).mockReturnValue(mode);
+  const window = Dimensions.get('window');
+  jest.spyOn(Dimensions, 'get').mockReturnValue({ ...window, width: 320, height: 400 });
+  getItem.mockResolvedValue(null);
+  render(<App />);
+
+  await screen.findByRole('header', { name: '连接服务' });
+  expect(screen.getByTestId('preview-root')).toHaveStyle({ backgroundColor });
+  expect(screen.getByTestId('preview-content')).toHaveStyle({ paddingTop: 12 });
+  expect(screen.getByTestId('preview-scroll')).toHaveProp('keyboardShouldPersistTaps', 'handled');
+  expect(screen.getByTestId('preview-scroll')).toHaveProp('scrollsChildToFocus', true);
+  const input = screen.getByLabelText('Multica 服务地址');
+  fireEvent(input, 'focus');
+  expect(screen.getByLabelText('Multica 服务地址')).toHaveStyle({ borderWidth: 2 });
+  fireEvent.changeText(input, 'http://first.example.test');
+  fireEvent.press(screen.getByRole('button', { name: '保存服务地址' }));
+  expect(await screen.findByRole('alert')).toHaveStyle({ color: errorColor });
+  expect(setItem).not.toHaveBeenCalled();
+});
+
+test('system Back closes the service editor without applying changes and leaves the OTP step', async () => {
+  const back = jest.spyOn(BackHandler, 'addEventListener');
+  const event = { type: 'hardwareBackPress', timeStamp: 0 };
+  render(<App />);
+  await screen.findByRole('header', { name: '邮箱登录' });
+  fireEvent.press(screen.getByRole('button', { name: '更改' }));
+  fireEvent.changeText(screen.getByLabelText('Multica 服务地址'), 'https://other.example.test');
+  act(() => { expect(back.mock.calls.at(-1)?.[1](event)).toBe(true); });
+  expect(screen.getByText(origin)).toBeOnTheScreen();
+  expect(setItem).not.toHaveBeenCalled();
+
+  fireEvent.changeText(screen.getByLabelText('邮箱'), email);
+  fireEvent.press(screen.getByRole('button', { name: '输入已收到的验证码' }));
+  fireEvent.changeText(screen.getByLabelText('邮箱验证码'), '001234');
+  act(() => { expect(back.mock.calls.at(-1)?.[1](event)).toBe(true); });
+  expect(screen.getByLabelText('邮箱')).toHaveDisplayValue(email);
+  fireEvent.press(screen.getByRole('button', { name: '输入已收到的验证码' }));
+  expect(screen.getByLabelText('邮箱验证码')).toHaveDisplayValue('');
 });
 
 async function openLogin() {

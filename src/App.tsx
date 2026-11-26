@@ -1,19 +1,21 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import {
-  ActivityIndicator, AppState, Keyboard, Pressable, ScrollView, StatusBar,
-  StyleSheet, Text, TextInput, View, type TextInputProps,
+  ActivityIndicator, AppState, BackHandler, Keyboard, Pressable, ScrollView, StatusBar,
+  Text, TextInput, useColorScheme, useWindowDimensions, View, type TextInputProps,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { makeApi, type AuthError } from './auth';
 import { PreviewSession } from './session';
+import { previewTheme } from './theme';
 
 const storageKey = 'multica.preview.session.v1';
 const session = new PreviewSession(makeApi(expoFetch, '0.1.1'), {
   read: () => getItemAsync(storageKey),
   write: (value) => setItemAsync(storageKey, value),
 });
+const ThemeContext = createContext(previewTheme.light);
 
 const messages: Record<AuthError['kind'], string> = {
   address: '请输入 HTTPS 服务源地址，例如 https://multica.example.com，地址无需路径。',
@@ -33,6 +35,7 @@ const messages: Record<AuthError['kind'], string> = {
 function Button({ title, onPress, disabled, secondary, testID }: {
   title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string;
 }) {
+  const { styles } = useContext(ThemeContext);
   return (
     <Pressable
       accessibilityRole="button"
@@ -41,7 +44,8 @@ function Button({ title, onPress, disabled, secondary, testID }: {
       onPress={onPress}
       testID={testID}
       style={({ pressed }) => [
-        styles.button, secondary && styles.buttonSecondary, (pressed || disabled) && styles.dimmed,
+        styles.button, secondary && styles.buttonSecondary,
+        pressed && styles.pressed, disabled && styles.disabled,
       ]}
     >
       <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{title}</Text>
@@ -49,31 +53,33 @@ function Button({ title, onPress, disabled, secondary, testID }: {
   );
 }
 
-function Field({ label, ...input }: TextInputProps & { label: string }) {
+function Field({ label, onFocus, onBlur, ...input }: TextInputProps & { label: string }) {
+  const { colors, styles } = useContext(ThemeContext);
+  const [focused, setFocused] = useState(false);
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         {...input}
         accessibilityLabel={label}
-        placeholderTextColor="#5f6b67"
-        selectionColor="#257362"
-        style={styles.input}
+        placeholderTextColor={colors.muted}
+        selectionColor={colors.focus}
+        cursorColor={colors.focus}
+        onFocus={(event) => { setFocused(true); onFocus?.(event); }}
+        onBlur={(event) => { setFocused(false); onBlur?.(event); }}
+        style={[styles.input, focused && styles.inputFocused]}
       />
     </View>
   );
 }
 
-function Card({ children }: { children: ReactNode }) {
-  return <View style={styles.card}>{children}</View>;
-}
-
 function ServiceForm({ origin, busy, onCancel, onSave }: {
   origin: string; busy: boolean; onCancel?: () => void; onSave: (draft: string) => void;
 }) {
+  const { styles } = useContext(ThemeContext);
   const [draft, setDraft] = useState(origin);
   return (
-    <Card>
+    <View style={styles.form}>
       <Field
         label="Multica 服务地址"
         testID="service-input"
@@ -91,16 +97,32 @@ function ServiceForm({ origin, busy, onCancel, onSave }: {
       <Button title="保存服务地址" testID="save-service" onPress={() => onSave(draft)}
         disabled={busy || !draft.trim()} />
       {onCancel && <Button title="取消" secondary onPress={onCancel} disabled={busy} />}
-    </Card>
+    </View>
   );
 }
 
 function LoginForm({ busy }: { busy: boolean }) {
+  const { styles } = useContext(ThemeContext);
   const [email, setEmail] = useState('');
   const [challenge, setChallenge] = useState<{ email: string; sent: boolean }>();
   const [code, setCode] = useState('');
   const canonicalEmail = email.trim().toLowerCase();
   const emailReady = /^[^\s@]+@[^\s@]+$/.test(canonicalEmail);
+  const leaveChallenge = useCallback(() => {
+    Keyboard.dismiss();
+    setCode('');
+    setChallenge(undefined);
+    session.clearLoginNotice();
+  }, []);
+
+  useEffect(() => {
+    if (!challenge) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy) leaveChallenge();
+      return true;
+    });
+    return () => back.remove();
+  }, [challenge, busy, leaveChallenge]);
 
   async function send() {
     const recipient = challenge?.email ?? canonicalEmail;
@@ -118,7 +140,7 @@ function LoginForm({ busy }: { busy: boolean }) {
       void session.verifyCode(recipient, code);
     }
     return (
-      <Card>
+      <View style={styles.form}>
         <Text style={styles.body}>
           {sent ? '请输入发送至' : '如已收到验证码，请输入发送至'} {recipient} 的 6 位验证码。
         </Text>
@@ -138,18 +160,14 @@ function LoginForm({ busy }: { busy: boolean }) {
         <Button title="验证并登录" testID="verify-code" onPress={verify} disabled={busy || code.length !== 6} />
         <View style={styles.actions}>
           <Button title="重新发送" secondary onPress={() => void send()} disabled={busy} />
-          <Button title="修改邮箱" secondary disabled={busy} onPress={() => {
-            setCode('');
-            setChallenge(undefined);
-            session.clearLoginNotice();
-          }} />
+          <Button title="修改邮箱" secondary disabled={busy} onPress={leaveChallenge} />
         </View>
-      </Card>
+      </View>
     );
   }
 
   return (
-    <Card>
+    <View style={styles.form}>
       <Field
         label="邮箱"
         testID="email-input"
@@ -174,11 +192,14 @@ function LoginForm({ busy }: { busy: boolean }) {
           Keyboard.dismiss();
           setChallenge({ email: canonicalEmail, sent: false });
         }} />
-    </Card>
+    </View>
   );
 }
 
 function Preview() {
+  const theme = useContext(ThemeContext);
+  const { colors, styles } = theme;
+  const { width, height } = useWindowDimensions();
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
   const [editing, setEditing] = useState(false);
   const { busy, origin, notice, phase, user } = state;
@@ -197,6 +218,20 @@ function Preview() {
     };
   }, []);
 
+  const cancelEdit = useCallback(() => {
+    Keyboard.dismiss();
+    setEditing(false);
+  }, []);
+
+  useEffect(() => {
+    if (!editing) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy) cancelEdit();
+      return true;
+    });
+    return () => back.remove();
+  }, [editing, busy, cancelEdit]);
+
   const showServiceForm = editing || phase === 'setup';
   const title = showServiceForm ? '连接服务'
     : phase === 'account' ? '你的账号'
@@ -209,51 +244,56 @@ function Preview() {
   }
 
   return (
-    <SafeAreaView style={styles.root}>
-      <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-        <View style={styles.content}>
-          <View style={styles.brand}>
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.mark}>
-              <View style={styles.markStroke} />
-              <View style={[styles.markStroke, styles.markShort]} />
-            </View>
-            <Text style={styles.brandText}>Multica 登录预览</Text>
+    <SafeAreaView testID="preview-root" style={styles.root}>
+      <StatusBar barStyle={theme === previewTheme.dark ? 'light-content' : 'dark-content'} />
+      <ScrollView testID="preview-scroll" style={styles.scroll}
+        contentContainerStyle={[styles.page, width < 360 && styles.narrowPage]}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" scrollsChildToFocus>
+        <View testID="preview-content" style={[styles.content, height < 520 && styles.shortContent]}>
+          <View style={styles.masthead}>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.brandMark} />
+            <Text style={styles.brandName}>Multica</Text>
+            <Text style={styles.previewLabel}>项目测试预览</Text>
           </View>
-          <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+          <View style={styles.heading}>
+            <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+            {showServiceForm && <Text style={styles.body}>输入提供 Multica 移动 API 的 HTTPS 地址。</Text>}
+          </View>
           {origin !== '' && !showServiceForm && (
             <View style={styles.service}>
               <View style={styles.serviceText}>
-                <Text style={styles.label}>当前服务</Text>
-                <Text selectable style={styles.origin}>{origin}</Text>
+                <Text style={styles.serviceLabel}>当前服务</Text>
+                <Text selectable textBreakStrategy="simple" style={styles.origin}>{origin}</Text>
               </View>
               <Button title="更改" testID="edit-service" secondary disabled={busy}
                 onPress={() => setEditing(true)} />
             </View>
           )}
-          {notice && (
+          {notice && (showServiceForm || notice !== 'address') && (
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
               {messages[notice]}
             </Text>
           )}
           {showServiceForm ? (
             <ServiceForm origin={origin} busy={busy} onSave={saveOrigin}
-              onCancel={editing ? () => setEditing(false) : undefined} />
+              onCancel={editing ? cancelEdit : undefined} />
           ) : phase === 'login' ? (
             <LoginForm key={origin} busy={busy} />
           ) : phase === 'account' && user ? (
-            <Card>
-              <Text style={styles.name}>{user.name || user.email}</Text>
-              {user.name !== '' && <Text style={styles.body}>{user.email}</Text>}
+            <View style={styles.form}>
+              <View style={styles.account}>
+                <Text style={styles.name}>{user.name || user.email}</Text>
+                {user.name !== '' && <Text style={styles.body}>{user.email}</Text>}
+              </View>
               {notice && notice !== 'sessionChange' && <Button title="重试检查" secondary disabled={busy}
                 onPress={() => { void session.refresh(true); }} />}
               <Button title="退出登录" testID="logout" secondary disabled={busy}
                 onPress={() => { void session.logout(); }} />
-            </Card>
+            </View>
           ) : (
-            <Card>
+            <View style={styles.form}>
               {busy ? (
-                <ActivityIndicator color="#145b4c" accessibilityLabel="正在检查会话" />
+                <ActivityIndicator color={colors.primary} accessibilityLabel="正在检查会话" />
               ) : (
                 <Button title="重试检查" testID="retry-session" onPress={() => { void session.restore(); }} />
               )}
@@ -263,7 +303,7 @@ function Preview() {
               {phase === 'loading' && notice === 'storage' && !busy && (
                 <Button title="重新设置服务地址" secondary onPress={() => setEditing(true)} />
               )}
-            </Card>
+            </View>
           )}
         </View>
       </ScrollView>
@@ -272,39 +312,10 @@ function Preview() {
 }
 
 export default function App() {
-  return <SafeAreaProvider><Preview /></SafeAreaProvider>;
+  const theme = useColorScheme() === 'dark' ? previewTheme.dark : previewTheme.light;
+  return (
+    <SafeAreaProvider>
+      <ThemeContext.Provider value={theme}><Preview /></ThemeContext.Provider>
+    </SafeAreaProvider>
+  );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#eff3ed' },
-  page: { flexGrow: 1, paddingHorizontal: 22, paddingTop: 34, paddingBottom: 32, alignItems: 'center' },
-  content: { width: '100%', maxWidth: 470, gap: 16 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  mark: { backgroundColor: '#145b4c', borderRadius: 9, width: 34, height: 34,
-    justifyContent: 'center', alignItems: 'center', gap: 4 },
-  markStroke: { backgroundColor: '#e7f3db', width: 15, height: 3, borderRadius: 2 },
-  markShort: { width: 10, marginRight: 5 },
-  brandText: { fontSize: 15, fontWeight: '700', color: '#38544b' },
-  title: { fontSize: 32, fontWeight: '800', color: '#19352d', marginBottom: 3 },
-  service: { backgroundColor: '#e0ebe2', borderRadius: 14, padding: 12, paddingLeft: 15,
-    flexDirection: 'row', alignItems: 'center', gap: 10 },
-  serviceText: { flex: 1, gap: 3 },
-  origin: { color: '#21463b', fontSize: 15 },
-  card: { padding: 17, borderRadius: 19, borderWidth: 1, borderColor: '#d7e0d6',
-    backgroundColor: '#fcfdfa', gap: 13 },
-  field: { gap: 7 },
-  label: { color: '#3b534a', fontSize: 14, fontWeight: '700' },
-  input: { color: '#19352d', backgroundColor: '#f4f7f2', borderColor: '#bacdc2', borderWidth: 1,
-    borderRadius: 10, minHeight: 53, paddingHorizontal: 12, fontSize: 17 },
-  button: { backgroundColor: '#145b4c', borderRadius: 10, minHeight: 48, justifyContent: 'center',
-    alignItems: 'center', paddingHorizontal: 13, paddingVertical: 10 },
-  buttonSecondary: { backgroundColor: '#e5eee7' },
-  buttonText: { color: '#fff', fontWeight: '700', fontSize: 15, textAlign: 'center' },
-  buttonTextSecondary: { color: '#174c3e' },
-  dimmed: { opacity: 0.55 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
-  notice: { color: '#742e29', backgroundColor: '#f8e6de', borderRadius: 12, padding: 13,
-    fontSize: 15, lineHeight: 23 },
-  body: { fontSize: 16, color: '#405a50', lineHeight: 24 },
-  name: { fontSize: 23, fontWeight: '700', color: '#19352d' },
-});

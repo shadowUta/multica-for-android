@@ -3,6 +3,7 @@
     "name": "Multica 登录预览",
     "slug": "multica-android-preview",
     "version": "0.1.1",
+    "userInterfaceStyle": "automatic",
     "platforms": ["android"],
     "android": {
       "package": "io.github.shadowuta.multica.preview",
