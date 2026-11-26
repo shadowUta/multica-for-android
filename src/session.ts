@@ -60,11 +60,19 @@ export class PreviewSession {
     this.saved = session;
   }
 
+  private async saveWithoutToken(origin: string) {
+    try {
+      await this.save({ origin });
+    } catch {
+      throw new AuthError('sessionChange');
+    }
+  }
+
   private async forgetToken(notice?: State['notice']) {
     const origin = this.saved?.origin;
     if (!origin) return;
     if (notice) this.update({ phase: 'recovery', user: undefined });
-    await this.save({ origin });
+    await this.saveWithoutToken(origin);
     this.update({ phase: 'login', user: undefined, notice });
   }
 
@@ -120,7 +128,7 @@ export class PreviewSession {
   changeOrigin = (value: string) => this.run(async () => {
     const origin = httpsOrigin(value);
     if (this.saved?.origin === origin) return;
-    await this.save({ origin });
+    await this.saveWithoutToken(origin);
     this.nextRefresh = 0;
     this.update({ origin, phase: 'login', user: undefined });
   });
@@ -129,6 +137,12 @@ export class PreviewSession {
     if (this.current.phase !== 'login' || !this.saved) return;
     await this.api.sendCode(this.saved.origin, email);
   });
+
+  clearLoginNotice = () => {
+    if (this.current.phase === 'login' && this.current.notice && !this.current.busy) {
+      this.update({ notice: undefined });
+    }
+  };
 
   verifyCode = (email: string, code: string) => this.run(async () => {
     if (this.current.phase !== 'login' || !this.saved) return;
@@ -144,7 +158,9 @@ export class PreviewSession {
     const session = this.saved;
     const user = this.current.user;
     if (this.current.phase !== 'account' || !user || !session?.token ||
-        (!force && Date.now() < this.nextRefresh)) return Promise.resolve(false);
+        (!force && (this.current.notice === 'sessionChange' || Date.now() < this.nextRefresh))) {
+      return Promise.resolve(false);
+    }
     const { origin, token, userId } = session;
     return this.run(async () => {
       try {

@@ -10,7 +10,7 @@ type Options = {
 type Reply = { status: number; ok: boolean; text(): Promise<string> };
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
-  'forbidden' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'request';
+  'forbidden' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
 
 export class AuthError extends Error {
   readonly kind: Failure;

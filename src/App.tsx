@@ -10,7 +10,7 @@ import { makeApi, type AuthError } from './auth';
 import { PreviewSession } from './session';
 
 const storageKey = 'multica.preview.session.v1';
-const session = new PreviewSession(makeApi(expoFetch, '0.1.0'), {
+const session = new PreviewSession(makeApi(expoFetch, '0.1.1'), {
   read: () => getItemAsync(storageKey),
   write: (value) => setItemAsync(storageKey, value),
 });
@@ -26,6 +26,7 @@ const messages: Record<AuthError['kind'], string> = {
   server: '服务暂时不可用，请稍后重试。',
   protocol: '服务返回了无法识别的数据，请确认该地址支持 Multica 移动 API。',
   storage: '无法读取或保存本机安全存储，请重试。',
+  sessionChange: '无法确认本机会话已更改。请重试刚才的操作。',
   request: '服务拒绝了请求，请确认服务地址及部署版本。',
 };
 
@@ -96,28 +97,31 @@ function ServiceForm({ origin, busy, onCancel, onSave }: {
 
 function LoginForm({ busy }: { busy: boolean }) {
   const [email, setEmail] = useState('');
-  const [sentTo, setSentTo] = useState('');
+  const [challenge, setChallenge] = useState<{ email: string; sent: boolean }>();
   const [code, setCode] = useState('');
   const canonicalEmail = email.trim().toLowerCase();
   const emailReady = /^[^\s@]+@[^\s@]+$/.test(canonicalEmail);
 
   async function send() {
+    const recipient = challenge?.email ?? canonicalEmail;
     Keyboard.dismiss();
-    if (await session.sendCode(sentTo || canonicalEmail)) {
-      setSentTo(sentTo || canonicalEmail);
+    if (await session.sendCode(recipient)) {
+      setChallenge({ email: recipient, sent: true });
       setCode('');
     }
   }
 
-  function verify() {
-    Keyboard.dismiss();
-    void session.verifyCode(sentTo, code);
-  }
-
-  if (sentTo) {
+  if (challenge) {
+    const { email: recipient, sent } = challenge;
+    function verify() {
+      Keyboard.dismiss();
+      void session.verifyCode(recipient, code);
+    }
     return (
       <Card>
-        <Text style={styles.body}>请输入发送至 {sentTo} 的 6 位验证码。</Text>
+        <Text style={styles.body}>
+          {sent ? '请输入发送至' : '如已收到验证码，请输入发送至'} {recipient} 的 6 位验证码。
+        </Text>
         <Field
           label="邮箱验证码"
           testID="code-input"
@@ -136,7 +140,8 @@ function LoginForm({ busy }: { busy: boolean }) {
           <Button title="重新发送" secondary onPress={() => void send()} disabled={busy} />
           <Button title="修改邮箱" secondary disabled={busy} onPress={() => {
             setCode('');
-            setSentTo('');
+            setChallenge(undefined);
+            session.clearLoginNotice();
           }} />
         </View>
       </Card>
@@ -149,7 +154,10 @@ function LoginForm({ busy }: { busy: boolean }) {
         label="邮箱"
         testID="email-input"
         value={email}
-        onChangeText={setEmail}
+        onChangeText={(value) => {
+          setEmail(value);
+          session.clearLoginNotice();
+        }}
         placeholder="name@example.com"
         keyboardType="email-address"
         autoComplete="email"
@@ -161,6 +169,11 @@ function LoginForm({ busy }: { busy: boolean }) {
         onSubmitEditing={() => { if (emailReady && !busy) void send(); }}
       />
       <Button title="发送验证码" testID="send-code" onPress={() => void send()} disabled={busy || !emailReady} />
+      <Button title="输入已收到的验证码" secondary disabled={busy || !emailReady}
+        onPress={() => {
+          Keyboard.dismiss();
+          setChallenge({ email: canonicalEmail, sent: false });
+        }} />
     </Card>
   );
 }
@@ -232,7 +245,7 @@ function Preview() {
             <Card>
               <Text style={styles.name}>{user.name || user.email}</Text>
               {user.name !== '' && <Text style={styles.body}>{user.email}</Text>}
-              {notice && <Button title="重试检查" secondary disabled={busy}
+              {notice && notice !== 'sessionChange' && <Button title="重试检查" secondary disabled={busy}
                 onPress={() => { void session.refresh(true); }} />}
               <Button title="退出登录" testID="logout" secondary disabled={busy}
                 onPress={() => { void session.logout(); }} />

@@ -29,7 +29,10 @@ function fixture(initial: string | null = null) {
   }, '0.1.0');
   const launch = () => new PreviewSession(api, storage);
   const stored = () => JSON.parse(persisted ?? 'null');
-  return { calls, responses, launch, stored, failWrites: () => { writable = false; } };
+  return {
+    calls, responses, launch, stored,
+    setWritable: (value: boolean) => { writable = value; },
+  };
 }
 
 function json(data: unknown, status = 200) {
@@ -157,16 +160,65 @@ test('never sends an old session to a different service and refuses redirects', 
 });
 
 test('keeps the original origin and token together when storage cannot commit a switch', async () => {
-  const mock = fixture(JSON.stringify({ origin: first, token: 'token-a', userId: user.id }));
+  const oldSession = { origin: first, token: 'token-a', userId: user.id };
+  const mock = fixture(JSON.stringify(oldSession));
   const session = mock.launch();
   mock.responses.push(json(user));
   await session.restore();
-  mock.failWrites();
+  mock.setWritable(false);
   assert.equal(await session.changeOrigin(second), false);
   assert.equal(session.snapshot().origin, first);
   assert.equal(session.snapshot().phase, 'account');
-  assert.equal(session.snapshot().notice, 'storage');
-  assert.deepEqual(mock.stored(), { origin: first, token: 'token-a', userId: user.id });
+  assert.equal(session.snapshot().notice, 'sessionChange');
+  assert.deepEqual(mock.stored(), oldSession);
+  assert.equal(await session.refresh(), false);
+  assert.equal(session.snapshot().notice, 'sessionChange');
+
+  const relaunched = mock.launch();
+  mock.responses.push(json(user));
+  assert.equal(await relaunched.restore(), true);
+  assert.equal(relaunched.snapshot().origin, first);
+  assert.equal(mock.calls[1].url, first + '/api/me');
+  assert.equal(mock.calls[1].init.headers.Authorization, 'Bearer token-a');
+
+  mock.setWritable(true);
+  assert.equal(await relaunched.changeOrigin(second), true);
+  assert.deepEqual(mock.stored(), { origin: second });
+  const switched = mock.launch();
+  assert.equal(await switched.restore(), true);
+  assert.equal(switched.snapshot().phase, 'login');
+  mock.responses.push(json({ message: 'sent' }));
+  assert.equal(await switched.sendCode(email), true);
+  assert.equal(mock.calls[2].url, second + '/auth/send-code');
+  assert.equal(mock.calls[2].init.headers.Authorization, undefined);
+});
+
+test('reports a failed logout and only leaves the account after confirmed storage', async () => {
+  const oldSession = { origin: first, token: 'token-a', userId: user.id };
+  const mock = fixture(JSON.stringify(oldSession));
+  const session = mock.launch();
+  mock.responses.push(json(user));
+  await session.restore();
+  mock.setWritable(false);
+  assert.equal(await session.logout(), false);
+  assert.equal(session.snapshot().notice, 'sessionChange');
+  assert.deepEqual(session.snapshot().user, user);
+  assert.deepEqual(mock.stored(), oldSession);
+
+  const relaunched = mock.launch();
+  mock.responses.push(json(user));
+  await relaunched.restore();
+  assert.equal(relaunched.snapshot().phase, 'account');
+  assert.equal(mock.calls[1].url, first + '/api/me');
+  assert.equal(mock.calls[1].init.headers.Authorization, 'Bearer token-a');
+
+  mock.setWritable(true);
+  assert.equal(await relaunched.logout(), true);
+  assert.deepEqual(mock.stored(), { origin: first });
+  const signedOut = mock.launch();
+  await signedOut.restore();
+  assert.equal(signedOut.snapshot().phase, 'login');
+  assert.equal(mock.calls.length, 2);
 });
 
 test('clears a credential when the profile belongs to a different account', async () => {

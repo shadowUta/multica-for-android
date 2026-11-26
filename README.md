@@ -1,12 +1,12 @@
 # Multica Android 登录预览
 
-版本 0.1.0（versionCode 1），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动，发码、验码和账号查询需要联网。
+版本 0.1.1（versionCode 2），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动，发码、验码和账号查询需要联网。
 
 ## 安装与测试
 
-1. 下载 AETHERA-14 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install ./multica-android-preview-0.1.0.apk`。
+1. 下载 AETHERA-14 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.1.1.apk`。从使用相同测试证书的 0.1.0 升级时直接覆盖安装，以保留本机数据。
 2. 打开「Multica 登录预览」，输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
-3. 输入部署中的测试邮箱，点击「发送验证码」。先验证无效码反馈，再输入实际收到的 6 位验证码。登录成功后核对「你的账号」里的名称和邮箱。
+3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
 5. 执行「退出登录」后重开，确认回到邮箱登录。通过「更改」切换到另一个已授权的 HTTPS 源后，确认旧账号消失，新服务需要独立登录。
 
@@ -22,8 +22,10 @@
 npm ci
 npm run typecheck
 npm test
+npm run test:ui
 npm run prebuild:android
 cd android
+./gradlew :expo-secure-store:testReleaseUnitTest
 ./gradlew :app:assembleRelease
 ```
 
@@ -31,7 +33,9 @@ Windows 可在 `android` 中运行 `.\gradlew.bat :app:assembleRelease`。生成
 
 Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` 指向较短的缓存目录后重跑。
 
-自动化测试通过注入 mock transport 和内存存储核对 OTP 请求、失效凭据、网络重试、续签、登出、重定向和源地址隔离。验收记录在 AETHERA-14。把真实邮箱和 OTP 交给获授权的测试部署，在测试记录中省略凭据。
+`npm ci` 会应用 Android SecureStore 补丁，Expo 从补丁源码构建这个模块。补丁保留 0.1.0 的存储键和加密格式，在确认本机磁盘写入后才允许界面报告登出或切换成功。
+
+自动化测试覆盖 OTP 界面、磁盘提交失败、失败后的重新启动、登出和源地址隔离。验收记录在 AETHERA-14。把真实邮箱和 OTP 交给获授权的测试部署，在测试记录中省略凭据。
 
 ## 协议参考
 
