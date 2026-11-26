@@ -5,6 +5,7 @@ import {
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { dispatchKey } from './dispatch';
+import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
@@ -145,7 +146,7 @@ function WorkspaceHub({
   const closeButton = useRef<View>(null);
   const listScroll = useRef<ScrollView>(null);
   const listOffset = useRef(0);
-  const detailScroll = useRef<ScrollView>(null);
+  const detailScroll = useRef<IssueDetailScroll>(null);
   const listVisible = tab === 'issues' && (split || !issueId);
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
@@ -196,7 +197,7 @@ function WorkspaceHub({
     if (drawerOpen) closeDrawer();
     else if (runId) {
       setRunId('');
-      detailScroll.current?.scrollTo({ y: 0, animated: false });
+      detailScroll.current?.scrollToTop();
     }
     else if (issueId) setIssueId('');
     else onSwitch();
@@ -221,13 +222,13 @@ function WorkspaceHub({
     Keyboard.dismiss();
     setRunId('');
     setIssueId(id);
-    detailScroll.current?.scrollTo({ y: 0, animated: false });
+    detailScroll.current?.scrollToTop();
   }
 
   function openRun(id: string) {
     if (dispatching) return;
     setRunId(id);
-    detailScroll.current?.scrollTo({ y: 0, animated: false });
+    detailScroll.current?.scrollToTop();
   }
 
   function changePage(next: number) {
@@ -289,13 +290,13 @@ function WorkspaceHub({
           </ScrollView>
         )}
         {issueId && (
-          <ScrollView ref={detailScroll} testID="issue-detail-pane" style={styles.workspaceFrame}
-            contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
+          <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale}
+            style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
               runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               setDispatching={setDispatching} onInvalidate={onInvalidate} />
-          </ScrollView>
+          </IssueDetailScroll>
         )}
         {split && !issueId && <View style={styles.emptyDetail}>
           <Text style={styles.body}>选择议题以查看详情</Text>

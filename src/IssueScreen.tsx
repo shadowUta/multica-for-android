@@ -1,5 +1,5 @@
 import { useCallback, useContext, useRef, useState } from 'react';
-import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
+import { AppState, Keyboard, Pressable, TextInput, type HostInstance, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
@@ -9,6 +9,7 @@ import {
 import {
   issuePageSize, listIssues, listIssueStatuses, loadIssueRuns, loadRunMessages, type Issue, type IssueStatus, type Run,
 } from './issues';
+import { RunOutputParagraphContext } from './IssueDetailScroll';
 import type { SessionStorage } from './session';
 import { useRead } from './useRead';
 import { runtimeStatus, type Devices, type Workspace, type WorkspaceConnection } from './workspaces';
@@ -171,6 +172,13 @@ function dispatchNotice(error: unknown) {
   return '无法完成派发检查，请刷新并确认服务版本。';
 }
 
+function RunOutputParagraph({ seq, content }: { seq: number; content: string }) {
+  const { styles } = useContext(ThemeContext);
+  const setParagraph = useContext(RunOutputParagraphContext);
+  const ref = useCallback((node: HostInstance | null) => { setParagraph(seq, node); }, [seq, setParagraph]);
+  return <Text ref={ref} selectable style={styles.label}>{content}</Text>;
+}
+
 function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; runId: string; invalidation: number;
 }) {
@@ -187,7 +195,7 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
       </Text>}
       {messages.data?.length === 0 && <Text style={styles.body}>暂无文本输出。</Text>}
       {messages.data?.map(([seq, content]) => (
-        <Text key={seq} selectable style={styles.label}>{content}</Text>
+        <RunOutputParagraph key={seq} seq={seq} content={content} />
       ))}
     </View>
   );

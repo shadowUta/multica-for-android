@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type Ref } from 'react';
 import { Pressable, StyleSheet, Text as NativeText, type TextProps, View } from 'react-native';
 import { previewTheme } from './theme';
 
@@ -18,8 +18,8 @@ export function useWorkspaceTextStyle(style: TextProps['style'], allowFontScalin
   return { style: [style, { fontSize, lineHeight }], allowFontScaling: false };
 }
 
-export function Text({ style, allowFontScaling, ...props }: TextProps) {
-  return <NativeText {...props} {...useWorkspaceTextStyle(style, allowFontScaling)} />;
+export function Text({ style, allowFontScaling, ref, ...props }: TextProps & { ref?: Ref<NativeText> }) {
+  return <NativeText ref={ref} {...props} {...useWorkspaceTextStyle(style, allowFontScaling)} />;
 }
 
 export function Button({ title, onPress, disabled, secondary, testID }: {
