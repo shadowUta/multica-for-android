@@ -9,7 +9,7 @@ export async function searchWorkspace(connection: WorkspaceConnection, workspace
   const params = `?q=${encodeURIComponent(query)}&limit=${searchPageSize}&offset=${offset}&include_closed=true`;
   const [issueResponse, projectResponse] = await Promise.all([
     connection.request('/api/issues/search' + params, 'GET', workspace.slug),
-    connection.request('/api/projects/search' + params, 'GET', workspace.slug),
+    connection.request('/api/projects/search' + params + '&include_archived=true', 'GET', workspace.slug),
   ]);
   const issues = rows(object(issueResponse).issues).map((row) => {
     const issue = readIssue(row, workspace);

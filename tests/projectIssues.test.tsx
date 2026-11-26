@@ -35,7 +35,10 @@ test('workspace search replaces delayed results and returns from typed targets t
       if (denied) throw new AuthError('forbidden');
       return { issues: [issue('2', 'b')] };
     }
-    if (path.startsWith('/api/projects/search')) return { projects: [projects[1]] };
+    if (path.startsWith('/api/projects/search')) {
+      expect(path).toContain('&include_archived=true');
+      return { projects: [projects[1]] };
+    }
     if (path === '/api/issues/2') return issue('2', 'b');
     if (path.endsWith('/active-task')) return { tasks: [] };
     if (path.endsWith('/task-runs') || path.includes('/comments?')) return [];
