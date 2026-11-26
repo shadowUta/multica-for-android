@@ -1,0 +1,462 @@
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, useWindowDimensions, View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Button, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
+import { CreateIssueScreen } from './CreateIssueScreen';
+import { dispatchKey } from './dispatch';
+import { IssueDetailScroll } from './IssueDetailScroll';
+import { IssueList, IssueScreen } from './IssueScreen';
+import type { Issue } from './issues';
+import { useWorkspaceRealtime } from './realtime';
+import type { SessionStorage } from './session';
+import { handOffSidebarFocus } from './sidebarFocus';
+import { useRead } from './useRead';
+import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
+import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
+
+type DeviceSnapshot = ReturnType<typeof useRead<Awaited<ReturnType<typeof loadDevices>>>>;
+type StorageFactory = (key: string) => SessionStorage;
+type WorkspaceTab = 'devices' | 'issues';
+export type WorkspaceNavigation = {
+  selected?: string;
+  detail?: {
+    workspaceId: string;
+    workspaceSlug: string;
+    tab: WorkspaceTab;
+    query: string;
+    status?: string;
+    page: number;
+    issueId: string;
+    runId: string;
+  };
+};
+const sidebarWidth = 240;
+const minimumDockWidth = 840;
+const minimumSplitWidth = 760;
+
+function NavigationRow({ title, selected, disabled, onPress }: {
+  title: string; selected?: boolean; disabled?: boolean; onPress: () => void;
+}) {
+  const { styles } = useContext(ThemeContext);
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} onPress={onPress} disabled={disabled}
+      style={({ pressed }) => [styles.listRow, selected && styles.selectedRow, pressed && styles.pressed, disabled && styles.disabled]}>
+      <Text style={styles.rowTitle}>{title}</Text>
+    </Pressable>
+  );
+}
+
+function NavigationLinks({ tab, disabled, onNavigate, onSwitch, onClose }: {
+  tab: WorkspaceTab; disabled: boolean; onNavigate: (tab: WorkspaceTab) => void;
+  onSwitch: () => void; onClose: () => void;
+}) {
+  const { styles } = useContext(ThemeContext);
+  return (
+    <ScrollView contentContainerStyle={styles.drawerContent} keyboardShouldPersistTaps="handled">
+      <NavigationRow title="切换工作区" onPress={onSwitch} disabled={disabled} />
+      <View style={styles.drawerGroup}>
+        <NavigationRow title="议题" selected={tab === 'issues'} onPress={() => onNavigate('issues')} disabled={disabled} />
+        <NavigationRow title="运行设备" selected={tab === 'devices'} onPress={() => onNavigate('devices')} disabled={disabled} />
+      </View>
+      <View style={styles.drawerGroup}>
+        <NavigationRow title="账号与设置" onPress={onClose} disabled={disabled} />
+      </View>
+    </ScrollView>
+  );
+}
+
+function Devices({ snapshot }: { snapshot: DeviceSnapshot }) {
+  const { styles } = useContext(ThemeContext);
+  const [expanded, setExpanded] = useState('');
+  const devices = snapshot.data;
+  return (
+    <View style={styles.form}>
+      <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
+      {devices?.runtimes.length === 0 && <Text style={styles.body}>此工作区暂无可见的 Runtime。</Text>}
+      {!!devices?.runtimes.length && <View style={styles.rowGroup}>
+        {devices.runtimes.map((runtime) => {
+          const agents = devices.agents.filter((agent) => agent.runtimeId === runtime.id);
+          const bindings = agents.length ? agents.map((agent) => agent.name).join('、') : '暂无可见的绑定智能体';
+          const open = expanded === runtime.id;
+          return (
+            <View key={runtime.id}>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
+                accessibilityLabel={`${runtime.name} · ${runtimeStatus(runtime)} · ${bindings}`}
+                onPress={() => setExpanded(open ? '' : runtime.id)}
+                style={({ pressed }) => [styles.listRow, pressed && styles.pressed]}>
+                <Text style={styles.rowTitle}>{runtime.name}</Text>
+                <View style={styles.rowMeta}>
+                  <Text style={[styles.rowCaption, runtime.status === 'online' && styles.positiveStatus]}>
+                    {runtimeStatus(runtime)}
+                  </Text>
+                  <Text style={styles.rowCaption}>{bindings}</Text>
+                  <Text importantForAccessibility="no" style={styles.rowCaption}>{open ? '⌃' : '⌄'}</Text>
+                </View>
+              </Pressable>
+              {open && <View style={styles.rowDetails}>
+                {runtime.device !== '' && <Text style={styles.body}>{runtime.device}</Text>}
+                {runtime.lastSeen !== '' && <Text style={styles.body}>
+                  最近心跳 {new Date(runtime.lastSeen).toLocaleString()}
+                </Text>}
+                <Text selectable style={styles.body}>Runtime ID {runtime.id}</Text>
+              </View>}
+            </View>
+          );
+        })}
+      </View>}
+    </View>
+  );
+}
+
+function WorkspaceHub({
+  workspace, origin, connection, userId, storageFor, navigation, onSwitch, onClose, invalidation, onInvalidate,
+}: {
+  workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
+  navigation?: WorkspaceNavigation;
+  onSwitch: () => void; onClose: () => void; invalidation: number; onInvalidate: () => void;
+}) {
+  const { styles } = useContext(ThemeContext);
+  const { width, scale, fontScale: windowFontScale } = useWindowDimensions();
+  const fontScale = useWorkspaceFontScale(windowFontScale);
+  const resolveFontSize = useMemo(createWorkspaceFontSizeResolver, [fontScale, scale]);
+  const insets = useSafeAreaInsets();
+  const usableWidth = width - insets.left - insets.right;
+  const splitWidth = minimumSplitWidth + Math.max(0, fontScale - 1) * 120;
+  const canDock = usableWidth >= minimumDockWidth;
+  const previous = navigation?.detail;
+  const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
+  const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sidebarPreference, setSidebarPreference] = useState<boolean>();
+  const docked = canDock && (sidebarPreference ?? usableWidth >= splitWidth + sidebarWidth);
+  const [keepSidebar, setKeepSidebar] = useState(docked);
+  const sidebarVisible = docked || keepSidebar;
+  // A retiring sidebar stays mounted for focus handoff, so keep the final panes visible.
+  const contentWidth = usableWidth - (docked ? sidebarWidth : 0);
+  const split = tab === 'issues' && contentWidth >= splitWidth;
+  const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
+  const [query, setQuery] = useState(restored?.query ?? '');
+  const [status, setStatus] = useState(restored?.status ?? '');
+  const [page, setPage] = useState(restored?.page ?? 0);
+  const [issueId, setIssueId] = useState(restored?.issueId ?? '');
+  const [runId, setRunId] = useState(restored?.runId ?? '');
+  const [dispatching, setDispatching] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
+  const menuButton = useRef<View>(null);
+  const sidebar = useRef<View>(null);
+  const closeButton = useRef<View>(null);
+  const listScroll = useRef<ScrollView>(null);
+  const listOffset = useRef(0);
+  const detailScroll = useRef<IssueDetailScroll>(null);
+  const listVisible = tab === 'issues' && (split || !issueId);
+  const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
+  const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
+  const creationKey = 'create.' + dispatchKey(origin, userId, workspace.id, '');
+  const creationScope = useMemo(() => ({
+    connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),
+  }), [connection, workspace, userId, creationKey, storageFor]);
+  const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
+  const devices = useRead(read, 20_000, invalidation);
+
+  useLayoutEffect(() => {
+    if (navigation) {
+      navigation.detail = { workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, page, issueId, runId };
+    }
+  }, [navigation, workspace, tab, query, status, page, issueId, runId]);
+
+  useLayoutEffect(() => {
+    if (docked) {
+      setKeepSidebar(true);
+      return;
+    }
+    if (!keepSidebar) return;
+
+    // Both focus checks need the real sidebar subtree before React removes it.
+    let current = true;
+    const removeSidebar = () => { if (current) setKeepSidebar(false); };
+    const handoff = sidebar.current && menuButton.current && handOffSidebarFocus(sidebar.current, menuButton.current);
+    if (handoff) void handoff.then(removeSidebar, removeSidebar);
+    else removeSidebar();
+    return () => { current = false; };
+  }, [docked, keepSidebar]);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    requestAnimationFrame(() => {
+      if (menuButton.current) AccessibilityInfo.sendAccessibilityEvent?.(menuButton.current, 'focus');
+    });
+  }, []);
+  useEffect(() => {
+    if (canDock && drawerOpen) closeDrawer();
+  }, [canDock, drawerOpen, closeDrawer]);
+
+  useEffect(() => {
+    if (!listVisible || listOffset.current === 0) return;
+    const y = listOffset.current;
+    const frame = requestAnimationFrame(() => listScroll.current?.scrollTo({ y, animated: false }));
+    return () => cancelAnimationFrame(frame);
+  }, [listVisible]);
+
+  const back = useCallback(() => {
+    if (dispatching || createBusy) return;
+    if (creating) {
+      Keyboard.dismiss();
+      setCreating(false);
+    }
+    else if (drawerOpen) closeDrawer();
+    else if (runId) {
+      setRunId('');
+      detailScroll.current?.scrollToTop();
+    }
+    else if (issueId) setIssueId('');
+    else onSwitch();
+  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, onSwitch]);
+
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    return () => listener.remove();
+  }, [back]);
+
+  function navigate(next: WorkspaceTab) {
+    if (next !== tab) {
+      setTab(next);
+      setIssueId('');
+      setRunId('');
+    }
+    if (drawerOpen) closeDrawer();
+  }
+
+  function openIssue(id: string) {
+    if (dispatching || id === issueId) return;
+    Keyboard.dismiss();
+    setRunId('');
+    setIssueId(id);
+    detailScroll.current?.scrollToTop();
+  }
+
+  function openRun(id: string) {
+    if (dispatching) return;
+    setRunId(id);
+    detailScroll.current?.scrollToTop();
+  }
+
+  function changePage(next: number) {
+    listOffset.current = 0;
+    listScroll.current?.scrollTo({ y: 0, animated: false });
+    setPage(next);
+  }
+
+  function showCreated(issue: Issue) {
+    setCreateBusy(false);
+    setCreating(false);
+    setQuery('');
+    setStatus(issue.status);
+    changePage(0);
+    openIssue(issue.id);
+    onInvalidate();
+  }
+
+  const pageTitle = creating ? '新建议题' :
+    tab === 'devices' ? '运行设备' : split || !issueId ? '议题' : runId ? '运行详情' : '议题详情';
+  const backLabel = runId ? '返回议题' : '返回议题列表';
+  const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
+  const navigationLinks = <NavigationLinks tab={tab} disabled={dispatching} onNavigate={navigate}
+    onSwitch={onSwitch} onClose={onClose} />;
+  const content = (
+    <View style={styles.workspaceFrame} testID="workspace-hub">
+      <View style={styles.workspaceHeader}>
+        {creating ? <Pressable accessibilityRole="button" accessibilityLabel="关闭新建议题"
+          accessibilityState={{ disabled: createBusy }} disabled={createBusy} onPress={back}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, createBusy && styles.disabled]}>
+          <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+            <View style={styles.backIconHead} />
+            <View style={styles.backIconShaft} />
+          </View>
+        </Pressable> : <Pressable ref={menuButton} testID="workspace-menu" accessibilityRole="button" accessibilityLabel={menuLabel}
+          accessibilityState={{ expanded: drawerOpen || docked, disabled: dispatching }} disabled={dispatching}
+          onPress={() => {
+            if (canDock) setSidebarPreference(!docked);
+            else {
+              Keyboard.dismiss();
+              setDrawerOpen(true);
+            }
+          }}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
+          <Text style={styles.iconText}>☰</Text>
+        </Pressable>}
+        <View style={styles.headerText}>
+          <Text accessibilityRole="header" style={styles.workspaceTitle}>{pageTitle}</Text>
+          <Text style={styles.rowCaption} numberOfLines={1}>{workspace.name}</Text>
+        </View>
+        {!creating && tab === 'issues' && listVisible && !runId && <Pressable accessibilityRole="button"
+          accessibilityLabel="新建议题" accessibilityState={{ disabled: dispatching }} disabled={dispatching}
+          onPress={() => { Keyboard.dismiss(); setCreating(true); }}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
+          <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+            <View style={styles.addIconHorizontal} />
+            <View style={styles.addIconVertical} />
+          </View>
+        </Pressable>}
+        {!creating && !!issueId && (!split || !!runId) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+          accessibilityState={{ disabled: dispatching }} disabled={dispatching} onPress={back}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
+          <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+            <View style={styles.backIconHead} />
+            <View style={styles.backIconShaft} />
+          </View>
+        </Pressable>}
+      </View>
+      {creating && <CreateIssueScreen scope={creationScope} onCreated={showCreated} onBusy={setCreateBusy} />}
+      <View style={[styles.workspaceBody, creating && styles.hiddenPane]}>
+        {sidebarVisible && <View ref={sidebar} collapsable={false} testID="workspace-sidebar"
+          style={[styles.sidebar, { width: sidebarWidth }]}>
+          {navigationLinks}
+        </View>}
+        {tab === 'issues' && (
+          <ScrollView ref={listScroll} testID="issue-list-pane"
+            style={[split ? [styles.splitList, { width: listWidth }] : styles.workspaceFrame, !listVisible && styles.hiddenPane]}
+            contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+            scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
+              if (listVisible) listOffset.current = nativeEvent.contentOffset.y;
+            }}>
+            <IssueList workspace={workspace} connection={connection}
+              onOpen={openIssue} invalidation={invalidation} selectedId={issueId} navigationLocked={dispatching}
+              query={query} page={page} status={status} onPage={changePage}
+              onSearch={(value) => { setQuery(value); changePage(0); }}
+              onStatus={(value) => { setStatus(value); changePage(0); }} />
+          </ScrollView>
+        )}
+        {issueId && (
+          <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale}
+            style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
+            <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
+              runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
+              dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
+              setDispatching={setDispatching} onInvalidate={onInvalidate} />
+          </IssueDetailScroll>
+        )}
+        {split && !issueId && <View style={styles.emptyDetail}>
+          <Text style={styles.body}>选择议题以查看详情</Text>
+        </View>}
+        {tab === 'devices' && (
+          <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.devicePane]}>
+            <Devices snapshot={devices} />
+          </ScrollView>
+        )}
+      </View>
+      <Modal testID="workspace-drawer" visible={drawerOpen && !canDock} transparent animationType="none"
+        statusBarTranslucent navigationBarTranslucent onRequestClose={closeDrawer}
+        onShow={() => {
+          if (closeButton.current) AccessibilityInfo.sendAccessibilityEvent?.(closeButton.current, 'focus');
+        }}>
+        <SafeAreaProvider>
+          <Pressable testID="workspace-scrim" accessible={false} importantForAccessibility="no" tabIndex={-1}
+            style={styles.scrim} onPress={closeDrawer} />
+          <SafeAreaView style={styles.drawer} accessibilityViewIsModal>
+            <View style={styles.workspaceHeader}>
+              <View style={styles.headerText}>
+                <Text accessibilityRole="header" style={styles.workspaceTitle}>{workspace.name}</Text>
+              </View>
+              <Pressable ref={closeButton} accessibilityRole="button" accessibilityLabel="关闭导航"
+                onPress={closeDrawer} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                <Text style={styles.iconText}>×</Text>
+              </Pressable>
+            </View>
+            {navigationLinks}
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
+    </View>
+  );
+  return <WorkspaceFontSizeContext.Provider value={resolveFontSize}>{content}</WorkspaceFontSizeContext.Provider>;
+}
+
+export function WorkspaceScreen({ connection, userId, origin, storageFor, navigation, onClose }: {
+  connection: WorkspaceConnection; userId: string; origin: string; storageFor: StorageFactory; onClose: () => void;
+  navigation?: WorkspaceNavigation;
+}) {
+  const { styles } = useContext(ThemeContext);
+  const [selected, setSelected] = useState(navigation?.selected ?? '');
+  const [invalidation, setInvalidation] = useState(0);
+  const [storageError, setStorageError] = useState(false);
+  const selectionVersion = useRef(0);
+  const selectionWrite = useRef(Promise.resolve());
+  const selection = useMemo(() => storageFor(dispatchKey(origin, userId, '', '')), [storageFor, origin, userId]);
+  const read = useCallback(() => listWorkspaces(connection), [connection]);
+  const snapshot = useRead(read, 20_000, invalidation);
+  const workspace = snapshot.data?.find((item) => item.id === selected);
+  // The workspace picker refreshes independently of the mounted resource screen.
+  // Reuse the same object on unchanged server responses so polling does not reset navigation.
+  const selectedId = workspace?.id;
+  const selectedSlug = workspace?.slug;
+  const selectedName = workspace?.name;
+  const activeWorkspace = useMemo(() => selectedId && selectedSlug && selectedName
+    ? { id: selectedId, slug: selectedSlug, name: selectedName } : undefined,
+  [selectedId, selectedSlug, selectedName]);
+  const onInvalidate = useCallback(() => setInvalidation((value) => value + 1), []);
+  useWorkspaceRealtime(connection, origin, activeWorkspace?.slug ?? '', onInvalidate);
+
+  useEffect(() => {
+    if (navigation?.selected !== undefined) return;
+    let live = true;
+    const version = selectionVersion.current;
+    void selection.read().then((value) => {
+      if (live && version === selectionVersion.current && value) {
+        if (navigation) navigation.selected = value;
+        setSelected(value);
+      }
+    }).catch(() => { if (live && version === selectionVersion.current) setStorageError(true); });
+    return () => { live = false; };
+  }, [selection, navigation]);
+
+  useEffect(() => {
+    if (navigation && selected && snapshot.data && !activeWorkspace) navigation.detail = undefined;
+  }, [navigation, selected, snapshot.data, activeWorkspace]);
+
+  const choose = useCallback((id: string) => {
+    const version = ++selectionVersion.current;
+    if (navigation) {
+      navigation.selected = id;
+      navigation.detail = undefined;
+    }
+    setSelected(id);
+    setStorageError(false);
+    selectionWrite.current = selectionWrite.current.then(() => selection.write(id)).catch(() => {
+      if (version === selectionVersion.current) setStorageError(true);
+    });
+  }, [selection, navigation]);
+  const switchWorkspace = useCallback(() => choose(''), [choose]);
+
+  useEffect(() => {
+    if (activeWorkspace) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
+    return () => listener.remove();
+  }, [activeWorkspace, onClose]);
+
+  return (
+    <View style={styles.workspaceFrame}>
+      {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
+      {activeWorkspace ? <WorkspaceHub key={activeWorkspace.id + ':' + activeWorkspace.slug}
+        workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
+        storageFor={storageFor} navigation={navigation}
+        onSwitch={switchWorkspace} onClose={onClose} invalidation={invalidation} onInvalidate={onInvalidate} /> : (
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.paneContent}>
+          <View style={styles.syncRow}>
+            <Text accessibilityRole="header" style={styles.workspaceTitle}>选择工作区</Text>
+            <Button title="返回账号" secondary onPress={onClose} />
+          </View>
+          <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
+          {selected && snapshot.data && !workspace && <Text accessibilityRole="alert" style={styles.notice}>
+            当前账号无权访问，或资源已移除。
+          </Text>}
+          {snapshot.data?.length === 0 && <Text style={styles.body}>当前账号暂无可访问的工作区。</Text>}
+          {snapshot.data?.map((item) => <Button key={item.id} title={item.name} secondary
+            disabled={!!snapshot.error} onPress={() => choose(item.id)} />)}
+        </ScrollView>
+      )}
+    </View>
+  );
+}

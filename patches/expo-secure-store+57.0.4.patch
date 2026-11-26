@@ -1,0 +1,150 @@
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+index 421fcbc..81b5754 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+@@ -203,12 +203,7 @@ open class SecureStoreModule : Module() {
+       val secretKeyEntry: SecretKeyEntry = getOrCreateKeyEntry(SecretKeyEntry::class.java, mAESEncryptor, options, options.requireAuthentication)
+       val encryptedItem = mAESEncryptor.createEncryptedItem(value, secretKeyEntry, options.requireAuthentication, options.authenticationPrompt, authenticationHelper)
+       encryptedItem.put(SCHEME_PROPERTY, AESEncryptor.NAME)
+-      saveEncryptedItem(encryptedItem, prefs, keychainAwareKey, options.requireAuthentication, options.keychainService)
+-
+-      // If a legacy value exists under this key we remove it to avoid unexpected errors in the future
+-      if (prefs.contains(key)) {
+-        prefs.edit().remove(key).apply()
+-      }
++      saveEncryptedItem(encryptedItem, prefs, key, keychainAwareKey, options.requireAuthentication, options.keychainService)
+     } catch (e: KeyPermanentlyInvalidatedException) {
+       if (!keyIsInvalidated) {
+         Log.w(TAG, "Key has been invalidated, retrying with the key deleted")
+@@ -224,7 +219,7 @@ open class SecureStoreModule : Module() {
+     }
+   }
+ 
+-  private fun saveEncryptedItem(encryptedItem: JSONObject, prefs: SharedPreferences, key: String, requireAuthentication: Boolean, keychainService: String): Boolean {
++  private fun saveEncryptedItem(encryptedItem: JSONObject, prefs: SharedPreferences, key: String, keychainAwareKey: String, requireAuthentication: Boolean, keychainService: String) {
+     // We need a way to recognize entries that have been saved under an alias created with getExtendedKeychain
+     encryptedItem.put(USES_KEYSTORE_SUFFIX_PROPERTY, true)
+     // In order to be able to have the same keys under different keychains
+@@ -237,7 +232,7 @@ open class SecureStoreModule : Module() {
+       throw WriteException("Could not JSON-encode the encrypted item for SecureStore - the string $encryptedItemString is null or empty", key, keychainService)
+     }
+ 
+-    return prefs.edit().putString(key, encryptedItemString).commit()
++    commitEncryptedItem(prefs, key, keychainAwareKey, encryptedItemString, keychainService)
+   }
+ 
+   private fun deleteItemImpl(key: String, options: SecureStoreOptions) {
+@@ -378,6 +373,31 @@ open class SecureStoreModule : Module() {
+   }
+ }
+ 
++internal fun commitEncryptedItem(
++  prefs: SharedPreferences,
++  key: String,
++  keychainAwareKey: String,
++  encryptedItem: String,
++  keychainService: String
++) {
++  val previous = prefs.getString(keychainAwareKey, null)
++  val legacy = prefs.getString(key, null)
++  try {
++    if (!prefs.edit().putString(keychainAwareKey, encryptedItem).remove(key).commit()) {
++      throw WriteException("Could not persist the encrypted item to SecureStore", key, keychainService)
++    }
++  } catch (error: Exception) {
++    // SharedPreferences changes its in-memory values before commit returns.
++    // Restore the old view as well so reads in this process agree with the failure.
++    try {
++      prefs.edit().putString(keychainAwareKey, previous).putString(key, legacy).commit()
++    } catch (rollbackError: Exception) {
++      error.addSuppressed(rollbackError)
++    }
++    throw error
++  }
++}
++
+ internal fun removeItem(
+   prefs: SharedPreferences,
+   legacyPrefs: SharedPreferences,
+diff --git a/node_modules/expo-secure-store/android/src/test/java/expo/modules/securestore/CheckedCommitTest.kt b/node_modules/expo-secure-store/android/src/test/java/expo/modules/securestore/CheckedCommitTest.kt
+new file mode 100644
+index 0000000..d5aee3e
+--- /dev/null
++++ b/node_modules/expo-secure-store/android/src/test/java/expo/modules/securestore/CheckedCommitTest.kt
+@@ -0,0 +1,76 @@
++package expo.modules.securestore
++
++import android.content.SharedPreferences
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertThrows
++import org.junit.Test
++import java.lang.reflect.Proxy
++
++class CheckedCommitTest {
++  @Test
++  fun successfulWriteReplacesTheCiphertextAndRemovesTheFallback() {
++    val storage = Storage(true)
++
++    commitEncryptedItem(storage.preferences, "session", "key_v1-session", "signed out", "key_v1")
++
++    assertEquals(mapOf("key_v1-session" to "signed out"), storage.disk)
++    assertEquals(storage.disk, storage.memory)
++  }
++
++  @Test
++  fun diskFailureRejectsAndRestoresThePriorInMemoryValues() {
++    // Android updates its in-memory preferences even when commit cannot write to disk.
++    val storage = Storage(false, false)
++
++    assertThrows(WriteException::class.java) {
++      commitEncryptedItem(storage.preferences, "session", "key_v1-session", "signed out", "key_v1")
++    }
++
++    val original = mapOf("key_v1-session" to "old ciphertext", "session" to "legacy ciphertext")
++    assertEquals(original, storage.memory)
++    assertEquals(original, storage.disk)
++  }
++
++  private class Storage(vararg results: Boolean) {
++    val disk = mutableMapOf("key_v1-session" to "old ciphertext", "session" to "legacy ciphertext")
++    val memory = disk.toMutableMap()
++    private val commits = ArrayDeque(results.toList())
++
++    val preferences = proxy(SharedPreferences::class.java) { method, args ->
++      when (method) {
++        "getString" -> memory[args[0] as String] ?: args[1]
++        "edit" -> edit()
++        else -> error("Unexpected preference operation $method")
++      }
++    }
++
++    private fun edit(): SharedPreferences.Editor {
++      val changes = mutableMapOf<String, String?>()
++      lateinit var editor: SharedPreferences.Editor
++      editor = proxy(SharedPreferences.Editor::class.java) { method, args ->
++        when (method) {
++          "putString" -> editor.also { changes[args[0] as String] = args[1] as String? }
++          "remove" -> editor.also { changes[args[0] as String] = null }
++          "commit" -> {
++            changes.forEach { (key, value) ->
++              if (value == null) memory.remove(key) else memory[key] = value
++            }
++            commits.removeFirst().also { success ->
++              if (success) {
++                disk.clear()
++                disk.putAll(memory)
++              }
++            }
++          }
++          else -> error("Unexpected editor operation $method")
++        }
++      }
++      return editor
++    }
++
++    private fun <T> proxy(type: Class<T>, invoke: (String, Array<out Any?>) -> Any?): T =
++      type.cast(Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
++        invoke(method.name, args ?: emptyArray())
++      })
++  }
++}

@@ -1,0 +1,182 @@
+import { StyleSheet } from 'react-native';
+
+type Palette = {
+  background: string;
+  text: string;
+  muted: string;
+  surface: string;
+  secondary: string;
+  border: string;
+  inputBorder: string;
+  primary: string;
+  onPrimary: string;
+  focus: string;
+  brand: string;
+  errorText: string;
+  errorBorder: string;
+  errorSurface: string;
+  positive: string;
+};
+
+// Neutral surfaces and inverse primary actions reference Multica Mobile's theme.
+// The actual component layout, Android control sizes, and contrast values are local.
+const light: Palette = {
+  background: '#ffffff',
+  text: '#0a0a0a',
+  muted: '#626262',
+  surface: '#fafafa',
+  secondary: '#f3f3f3',
+  border: '#d6d6d6',
+  inputBorder: '#a5a5a5',
+  primary: '#171717',
+  onPrimary: '#fafafa',
+  focus: '#3d54d4',
+  brand: '#4160d8',
+  errorText: '#9f2028',
+  errorBorder: '#e3a3a8',
+  errorSurface: '#fff5f5',
+  positive: '#237849',
+};
+
+const dark: Palette = {
+  background: '#0a0a0a',
+  text: '#fafafa',
+  muted: '#adadad',
+  surface: '#151515',
+  secondary: '#242424',
+  border: '#404040',
+  inputBorder: '#747474',
+  primary: '#fafafa',
+  onPrimary: '#171717',
+  focus: '#a0aaff',
+  brand: '#91a0ff',
+  errorText: '#ffb1b9',
+  errorBorder: '#84424b',
+  errorSurface: '#2b171b',
+  positive: '#75d2a1',
+};
+
+function makeTheme(colors: Palette) {
+  return {
+    colors,
+    styles: StyleSheet.create({
+      root: { flex: 1, backgroundColor: colors.background },
+      scroll: { flex: 1 },
+      page: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingBottom: 24 },
+      narrowPage: { paddingHorizontal: 16 },
+      content: { width: '100%', maxWidth: 440, paddingTop: 28, gap: 24 },
+      shortContent: { paddingTop: 12, gap: 16 },
+      masthead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+      brandMark: { width: 8, height: 8, borderRadius: 2, backgroundColor: colors.brand },
+      brandName: { color: colors.text, fontSize: 17, fontWeight: '700' },
+      previewLabel: { color: colors.muted, fontSize: 12, marginStart: 'auto', flexShrink: 1 },
+      heading: { gap: 7 },
+      title: { color: colors.text, fontSize: 28, fontWeight: '600' },
+      body: { color: colors.muted, fontSize: 14, lineHeight: 21 },
+      service: {
+        backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 13,
+        paddingVertical: 8, paddingStart: 13, paddingEnd: 8,
+        flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8,
+      },
+      serviceText: { flexGrow: 1, flexShrink: 1, flexBasis: 136, minWidth: 0, gap: 4 },
+      serviceLabel: { color: colors.muted, fontSize: 12, fontWeight: '500' },
+      origin: { color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '500' },
+      form: { gap: 14 },
+      field: { gap: 7 },
+      label: { color: colors.text, fontSize: 14, fontWeight: '500' },
+      input: {
+        color: colors.text, backgroundColor: colors.surface, borderColor: colors.inputBorder,
+        borderWidth: 1, borderRadius: 9, minHeight: 50, paddingHorizontal: 13,
+        paddingVertical: 11, fontSize: 16,
+      },
+      inputFocused: { borderColor: colors.focus, borderWidth: 2, paddingHorizontal: 12, paddingVertical: 10 },
+      descriptionInput: { minHeight: 120, textAlignVertical: 'top' },
+      button: {
+        backgroundColor: colors.primary, borderRadius: 9, minHeight: 48,
+        justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10,
+      },
+      buttonSecondary: { backgroundColor: colors.secondary, borderColor: colors.border, borderWidth: 1 },
+      buttonText: { color: colors.onPrimary, fontWeight: '600', fontSize: 14, textAlign: 'center' },
+      buttonTextSecondary: { color: colors.text },
+      pressed: { opacity: 0.78 },
+      disabled: { opacity: 0.48 },
+      actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+      notice: {
+        color: colors.errorText, backgroundColor: colors.errorSurface, borderColor: colors.errorBorder,
+        borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 14, lineHeight: 21,
+      },
+      account: {
+        backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 13,
+        padding: 15, gap: 5,
+      },
+      name: { color: colors.text, fontSize: 19, fontWeight: '600' },
+      workspaceFrame: { flex: 1, minWidth: 0 },
+      workspaceBody: { flex: 1, flexDirection: 'row' },
+      workspaceHeader: {
+        flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6,
+        borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth,
+      },
+      headerText: { flex: 1, minWidth: 0 },
+      workspaceTitle: { color: colors.text, fontSize: 18, fontWeight: '600' },
+      iconButton: {
+        minHeight: 48, minWidth: 48, padding: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 8,
+      },
+      iconText: { color: colors.text, fontSize: 22, fontWeight: '500' },
+      backIcon: { width: 20, height: 20 },
+      backIconHead: {
+        position: 'absolute', left: 2, top: 5, width: 10, height: 10,
+        borderLeftWidth: 2, borderTopWidth: 2, borderColor: colors.text, transform: [{ rotate: '-45deg' }],
+      },
+      backIconShaft: { position: 'absolute', left: 2, right: 1, top: 9, height: 2, backgroundColor: colors.text },
+      addIconHorizontal: { position: 'absolute', top: 9, width: 20, height: 2, backgroundColor: colors.text },
+      addIconVertical: { position: 'absolute', left: 9, width: 2, height: 20, backgroundColor: colors.text },
+      paneContent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 12 },
+      hiddenPane: { display: 'none' },
+      scrim: { ...StyleSheet.absoluteFill, backgroundColor: '#0008' },
+      drawer: {
+        backgroundColor: colors.surface, width: '84%', maxWidth: 320, flex: 1,
+        borderEndColor: colors.border, borderEndWidth: StyleSheet.hairlineWidth,
+      },
+      sidebar: {
+        backgroundColor: colors.surface, borderEndColor: colors.border, borderEndWidth: StyleSheet.hairlineWidth,
+      },
+      splitList: {
+        flexGrow: 0, flexShrink: 0, flexBasis: 'auto', minWidth: 0,
+        borderEndColor: colors.border, borderEndWidth: StyleSheet.hairlineWidth,
+      },
+      emptyDetail: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+      devicePane: { width: '100%', maxWidth: 760, alignSelf: 'center' },
+      createPane: { width: '100%', maxWidth: 680, alignSelf: 'center' },
+      drawerContent: { paddingHorizontal: 12, paddingVertical: 12, gap: 4 },
+      drawerGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 8 },
+      rowGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth },
+      issueGroupTitle: {
+        color: colors.text, backgroundColor: colors.surface, fontSize: 14, fontWeight: '600',
+        paddingHorizontal: 8, paddingVertical: 8,
+      },
+      listRow: {
+        borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth,
+        minHeight: 48, paddingHorizontal: 8, paddingVertical: 8, gap: 4, justifyContent: 'center',
+      },
+      selectedRow: { backgroundColor: colors.secondary, borderStartColor: colors.focus, borderStartWidth: 2, paddingStart: 6 },
+      rowTitle: { color: colors.text, fontWeight: '600', fontSize: 15 },
+      rowMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+      rowCaption: { color: colors.muted, fontSize: 13 },
+      positiveStatus: { color: colors.positive },
+      activeStatus: { color: colors.focus },
+      errorStatus: { color: colors.errorText },
+      rowDetails: { backgroundColor: colors.surface, paddingHorizontal: 12, paddingVertical: 8, gap: 4 },
+      syncRow: { flexDirection: 'row', flexWrap: 'wrap-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+      searchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+      searchInput: { flexGrow: 1, flexShrink: 1, flexBasis: 145 },
+      detailTitle: { color: colors.text, fontSize: 23, fontWeight: '600' },
+      detailSection: {
+        borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 14, gap: 8,
+      },
+      detailSummary: { gap: 8 },
+      confirmation: { backgroundColor: colors.surface, borderRadius: 9, padding: 12, gap: 8 },
+    }),
+  };
+}
+
+export const previewTheme = { light: makeTheme(light), dark: makeTheme(dark) };
