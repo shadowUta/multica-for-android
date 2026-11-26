@@ -5,6 +5,8 @@ import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import React from 'react';
 import { AppState, BackHandler, Dimensions, useColorScheme } from 'react-native';
 import App from '../src/App';
+import { AuthError } from '../src/auth';
+import { IssueScreen } from '../src/IssueScreen';
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
 jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn() }));
@@ -236,7 +238,7 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
   fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
   fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
   await waitFor(() => expect(websocket).toHaveBeenCalledWith(
-    'wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=0.2.0',
+    'wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=0.2.1',
   ));
   act(() => {
     socket.onopen?.(new Event('open'));
@@ -264,4 +266,93 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
   expect(await screen.findByText('Evidence output')).toBeOnTheScreen();
   fireEvent.press(screen.getByRole('button', { name: '返回议题' }));
   expect(await screen.findByRole('header', { name: '运行历史' })).toBeOnTheScreen();
+});
+
+function mockIssueScreen(stored: string | null, refuseFirst = false) {
+  Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+  const workspace = { id: 'ws-recovery', slug: 'recovery', name: 'Recovery' };
+  const runtime = { id: 'runtime', name: 'Desktop', device: '', status: 'online', lastSeen: '', selectable: true };
+  const agents = [
+    { id: 'archived-agent', name: 'Original Runner', runtimeId: runtime.id, callable: true },
+    { id: 'replacement', name: 'Replacement Runner', runtimeId: runtime.id, callable: true },
+  ];
+  const issue = {
+    id: 'issue-recovery', workspace_id: workspace.id, identifier: 'TEST-6', title: 'Reviewed edit',
+    status: 'todo', revision: 9, assignee_id: null as string | null, assignee_type: null as string | null,
+  };
+  const writes: object[] = [];
+  render(<IssueScreen workspace={workspace} userId={account.id} issueId={issue.id} runId=""
+    invalidation={0} storageKey={issue.id} onRun={() => {}} onInvalidate={() => {}} setDispatching={() => {}}
+    devices={{ runtimes: [runtime], agents }} devicesFresh
+    dispatchStorage={{
+      read: async () => stored,
+      write: async (value) => { stored = value; },
+    }}
+    connection={{
+      authenticateSocket: () => {},
+      request: async (path, method, _slug, body) => {
+        const assignment = body as { assignee_id: string };
+        if (method === 'PUT') {
+          writes.push(body!);
+          if (refuseFirst && writes.length === 1) throw new AuthError('request', {
+            status: 400, body: { error: 'cannot assign to archived agent' },
+          });
+          issue.assignee_id = assignment.assignee_id;
+          issue.assignee_type = 'agent';
+          issue.revision += 1;
+          return { ...issue, run_outcome: { target_type: 'agent', target_id: issue.assignee_id, status: 'queued' } };
+        }
+        if (path === '/api/issues/' + issue.id) return { ...issue };
+        if (path.endsWith('/active-task')) return { tasks: [] };
+        if (path.endsWith('/task-runs')) return [];
+        if (path === '/api/issues/preview-trigger') {
+          return { total_count: 1, triggers: [{ issue_id: issue.id, agent_id: assignment.assignee_id }] };
+        }
+        if (path === '/api/workspaces') return [workspace];
+        if (path === '/api/runtimes') return [{ ...runtime, workspace_id: workspace.id, owner_id: account.id }];
+        const agentWire = agents.map((agent) => ({
+          id: agent.id, name: agent.name, workspace_id: workspace.id, owner_id: account.id,
+          runtime_bound: true, runtime_id: runtime.id,
+        }));
+        if (path === '/api/agents') return agentWire;
+        if (path.startsWith('/api/agents/')) return agentWire.find((agent) => path.endsWith('/' + agent.id));
+        throw new Error('Unexpected request ' + path);
+      },
+    }} />);
+  return { writes, stored: () => JSON.parse(stored ?? 'null') };
+}
+
+async function chooseAgent(name: string) {
+  fireEvent.press(await screen.findByRole('button', { name: 'Desktop · 在线' }));
+  fireEvent.press(await screen.findByRole('button', { name }));
+  const confirm = await screen.findByRole('button', { name: '确认并派发' });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  return confirm;
+}
+
+test('offers an explicit local close for a revised issue, then requires a new confirmation', async () => {
+  const mock = mockIssueScreen(JSON.stringify({
+    agentId: 'archived-agent', runtimeId: 'runtime', revision: 8, before: [], outcome: 'unconfirmed', reason: '',
+  }));
+  expect(await screen.findByText('派发结果待核对')).toBeOnTheScreen();
+  expect(screen.queryByRole('header', { name: '派发到设备' })).not.toBeOnTheScreen();
+  fireEvent.press(await screen.findByRole('button', { name: '已核对，结束旧尝试' }));
+  expect(await screen.findByText('已结束旧尝试')).toBeOnTheScreen();
+  expect(mock.stored().outcome).toBe('closed');
+  expect(mock.writes).toHaveLength(0);
+  fireEvent.press(await chooseAgent('Replacement Runner'));
+  expect(await screen.findByText('服务端报告已排队')).toBeOnTheScreen();
+  expect(mock.writes).toEqual([{ assignee_type: 'agent', assignee_id: 'replacement', expected_revision: 9 }]);
+});
+
+test('shows a verified archived-agent refusal and allows the user to pick a replacement', async () => {
+  const mock = mockIssueScreen(null, true);
+  fireEvent.press(await chooseAgent('Original Runner'));
+  expect(await screen.findByText('该智能体已归档，请选择其他智能体。')).toBeOnTheScreen();
+  expect(await screen.findByText('服务端拒绝了本次提交')).toBeOnTheScreen();
+  expect(screen.queryByText('派发结果待核对')).not.toBeOnTheScreen();
+  expect(mock.stored().outcome).toBe('rejected');
+  fireEvent.press(await chooseAgent('Replacement Runner'));
+  expect(await screen.findByText('服务端报告已排队')).toBeOnTheScreen();
+  expect(mock.writes).toHaveLength(2);
 });

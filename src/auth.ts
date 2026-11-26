@@ -15,10 +15,12 @@ type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' 
 
 export class AuthError extends Error {
   readonly kind: Failure;
+  readonly http?: { status: number; body: unknown };
 
-  constructor(kind: Failure) {
+  constructor(kind: Failure, http?: AuthError['http']) {
     super(kind);
     this.kind = kind;
+    this.http = http;
   }
 }
 
@@ -105,13 +107,23 @@ export function makeApi(transport: Transport, version: string) {
       if ((response.status === 400 || response.status === 401) && path === '/auth/verify-code') {
         throw new AuthError('invalidCode');
       }
-      if (response.status === 401) throw new AuthError('signedOut');
-      if (response.status === 403) throw new AuthError('forbidden');
-      if (response.status === 404) throw new AuthError('missing');
-      if (response.status === 409) throw new AuthError('conflict');
-      if (response.status === 429) throw new AuthError('rateLimit');
-      if (response.status >= 500) throw new AuthError('server');
-      if (!response.ok) throw new AuthError('request');
+      if (!response.ok) {
+        const { status } = response;
+        const kind = status === 401 ? 'signedOut' : status === 403 ? 'forbidden' :
+          status === 404 ? 'missing' : status === 409 ? 'conflict' :
+          status === 429 ? 'rateLimit' : status >= 500 ? 'server' : 'request';
+        if (method === 'PUT' && status >= 400 && status < 500) {
+          let body: unknown;
+          try {
+            const text = await response.text();
+            if (text.length <= 8_192) body = JSON.parse(text);
+          } catch {
+            // An unreadable body cannot establish whether this write was applied.
+          }
+          throw new AuthError(kind, { status, body });
+        }
+        throw new AuthError(kind);
+      }
       let body: string;
       try {
         body = await response.text();

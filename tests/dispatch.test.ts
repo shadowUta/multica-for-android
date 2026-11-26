@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AuthError, makeApi, type Transport } from '../src/auth.ts';
-import { canRetry, dispatchIssue, dispatchKey, matchingRun, readIntent } from '../src/dispatch.ts';
+import {
+  closeDispatchAttempt, dispatchIssue, dispatchKey, dispatchRecovery, matchingRun, readIntent, type Intent,
+} from '../src/dispatch.ts';
 import { getIssue, loadIssueRuns, loadRunMessages } from '../src/issues.ts';
 import { PreviewSession } from '../src/session.ts';
 import { loadDevices } from '../src/workspaces.ts';
@@ -38,12 +40,14 @@ function mockServer() {
     },
   };
   const behavior = {
-    write: 'queued' as 'queued' | 'deferred' | 'blocked' | 'no-outcome' |
-      'drop-after' | 'drop-before' | 'timeout' | 'conflict' | 'forbidden',
+    write: 'queued' as 'queued' | 'deferred' | 'blocked' | 'no-outcome' | 'drop-after' | 'drop-before' | 'timeout',
     preview: true, membership: true, signedOut: false, freshRuntimeId: target.runtimeId,
     stored: null as string | null, failStorage: false, foreground: true,
+    refusal: undefined as { status: number; body: unknown; bodyLost?: boolean } | undefined,
+    historyOffline: false,
   };
   const history = [{ ...run, id: 'run-before' }];
+  const active: typeof history = [];
   const storage = {
     read: async () => behavior.stored,
     write: async (value: string) => {
@@ -69,22 +73,30 @@ function mockServer() {
     if (path === '/api/workspaces') return respond(behavior.membership ? [workspace] : []);
     if (path === '/api/runtimes') return respond([runtime]);
     if (path === '/api/agents') return respond([agent]);
-    if (path === '/api/agents/' + target.agentId) return respond({ ...agent, runtime_id: behavior.freshRuntimeId });
-    if (path === issuePath + '/task-runs') return respond(history);
-    if (path === issuePath + '/active-task') return respond({ tasks: [] });
+    if (path === '/api/agents/' + agent.id) return respond({ ...agent, runtime_id: behavior.freshRuntimeId });
+    if (path === issuePath + '/task-runs') {
+      if (behavior.historyOffline) throw new Error('Cannot read history');
+      return respond(history);
+    }
+    if (path === issuePath + '/active-task') return respond({ tasks: active });
     if (path === '/api/issues/preview-trigger') {
-      assert.deepEqual(body, { issue_ids: [issueId], assignee_type: 'agent', assignee_id: target.agentId });
+      assert.deepEqual(body, { issue_ids: [issueId], assignee_type: 'agent', assignee_id: agent.id });
       return respond({
         total_count: behavior.preview ? 1 : 0,
-        triggers: behavior.preview ? [{ issue_id: issueId, agent_id: target.agentId }] : [],
+        triggers: behavior.preview ? [{ issue_id: issueId, agent_id: agent.id }] : [],
       });
     }
     if (path === issuePath && req.method === 'GET') return respond(issue);
     if (path === issuePath && req.method === 'PUT') {
       assert.ok(behavior.stored, 'Persist intent before making the write');
-      assert.deepEqual(body, { assignee_type: 'agent', assignee_id: target.agentId, expected_revision: 8 });
-      if (behavior.write === 'conflict') return respond({}, 409);
-      if (behavior.write === 'forbidden') return respond({}, 403);
+      assert.deepEqual(body, { assignee_type: 'agent', assignee_id: agent.id, expected_revision: issue.revision });
+      if (behavior.refusal) {
+        const { status, body, bodyLost } = behavior.refusal;
+        return { status, ok: false, text: async () => {
+          if (bodyLost) throw new Error('Response body interrupted');
+          return typeof body === 'string' ? body : JSON.stringify(body);
+        } };
+      }
       if (behavior.write === 'drop-before') throw new Error('Request never arrived');
       if (behavior.write === 'timeout') {
         return await new Promise((_, reject) => {
@@ -93,19 +105,19 @@ function mockServer() {
       }
       issue.revision += 1;
       issue.assignee_type = 'agent';
-      issue.assignee_id = target.agentId;
+      issue.assignee_id = agent.id;
       if (behavior.write === 'deferred' || behavior.write === 'blocked') {
         return respond({
           ...issue, run_outcome: {
-            target_type: 'agent', target_id: target.agentId, status: behavior.write, reason_code: 'test-reason',
+            target_type: 'agent', target_id: agent.id, status: behavior.write, reason_code: 'test-reason',
           },
         });
       }
-      history.unshift(run);
+      history.unshift({ ...run, agent_id: agent.id });
       if (behavior.write === 'drop-after') throw new Error('Response was lost');
       return respond({
         ...issue, run_outcome: behavior.write === 'queued'
-          ? { target_type: 'agent', target_id: target.agentId, status: 'queued', reason_code: 'queued' } : undefined,
+          ? { target_type: 'agent', target_id: agent.id, status: 'queued', reason_code: 'queued' } : undefined,
       });
     }
     if (path === '/api/tasks/' + run.id + '/messages') {
@@ -114,13 +126,13 @@ function mockServer() {
     }
     assert.fail('Unexpected mock path ' + path);
   };
-  return { calls, transport, behavior, storage, issue, runtime, agent, history, run };
+  return { calls, transport, behavior, storage, issue, runtime, agent, history, run, active };
 }
 
 async function fixture() {
   const server = mockServer();
   let persisted = JSON.stringify({ origin, token: 'test-token', userId: user.id });
-  const session = new PreviewSession(makeApi(server.transport, '0.2.0'), {
+  const session = new PreviewSession(makeApi(server.transport, '0.2.1'), {
     read: async () => persisted,
     write: async (value) => { persisted = value; },
   });
@@ -128,12 +140,15 @@ async function fixture() {
   const connection = session.workspaceConnection();
   const issue = await getIssue(connection, workspace, issueId);
   const storedKey = dispatchKey(origin, user.id, workspace.id, issueId);
+  const scope = {
+    connection, workspace, key: storedKey, storage: server.storage, foreground: () => server.behavior.foreground,
+  };
   return {
     ...server, session, connection, key: storedKey, persisted: () => JSON.parse(persisted),
-    submit: (retry = false) => dispatchIssue({
-      connection, workspace, userId: user.id, issue, target, key: storedKey, storage: server.storage,
-      retry, foreground: () => server.behavior.foreground,
+    submit: (retry = false, reviewedIssue = issue, selectedTarget = target) => dispatchIssue({
+      ...scope, userId: user.id, issue: reviewedIssue, target: selectedTarget, retry,
     }),
+    close: (expected: Intent, reviewedIssue = issue) => closeDispatchAttempt({ ...scope, issue: reviewedIssue, expected }),
     writeCount: () => server.calls.filter((item) => item.method === 'PUT').length,
     lookup: () => loadIssueRuns(connection, workspace, issueId),
   };
@@ -166,7 +181,7 @@ test('a lost response or absent run_outcome stays unconfirmed after reading the 
     const reopened = await readIntent(mock.storage);
     assert.ok(reopened);
     const data = await mock.lookup();
-    assert.equal(canRetry(reopened, data.issue, data.runs, data.active), false);
+    assert.equal(dispatchRecovery(reopened, data), undefined);
     assert.equal(matchingRun(reopened, data.issue, data.runs, user.id)?.id, 'run-new');
     await assert.rejects(mock.submit(true), { kind: 'unresolved' });
     assert.equal(mock.writeCount(), 1);
@@ -178,7 +193,7 @@ test('allows an explicit retry after an unchanged issue and history are read bac
   mock.behavior.write = 'drop-before';
   const pending = await mock.submit();
   const data = await mock.lookup();
-  assert.equal(canRetry(pending, data.issue, data.runs, data.active), true);
+  assert.equal(dispatchRecovery(pending, data), 'retry');
   await assert.rejects(mock.submit(), { kind: 'unresolved' });
   mock.behavior.write = 'queued';
   assert.equal((await mock.submit(true)).outcome, 'queued');
@@ -208,7 +223,7 @@ test('preserves server-deferred and blocked outcomes without inferring a run fro
     const data = await mock.lookup();
     assert.equal(data.issue.assigneeId, target.agentId);
     assert.equal(matchingRun(receipt, data.issue, data.runs, user.id), undefined);
-    assert.equal(canRetry(receipt, data.issue, data.runs, data.active), false);
+    assert.equal(dispatchRecovery(receipt, data), undefined);
   }
 });
 
@@ -237,19 +252,150 @@ test('refuses writes for missing permission, offline equipment, a fresh rebind, 
   assert.equal(mock.behavior.stored, null);
 });
 
-test('reports assignment conflicts and 403, and stops before PUT on a failed journal write', async () => {
+test('stops before PUT on a failed journal write and recognizes scoped revision conflict and permission responses', async () => {
   const mock = await fixture();
   mock.behavior.failStorage = true;
   await assert.rejects(mock.submit(), { kind: 'storage' });
   assert.equal(mock.writeCount(), 0);
   mock.behavior.failStorage = false;
-  mock.behavior.write = 'conflict';
-  await assert.rejects(mock.submit(), { kind: 'conflict' });
+  mock.behavior.refusal = { status: 409, body: {
+    code: 'revision_conflict', resource_type: 'issue', resource_id: issueId, expected_revision: 8, actual_revision: 9,
+  } };
+  assert.equal((await mock.submit()).reason, 'issue_revision_conflict');
   assert.equal((await readIntent(mock.storage))?.outcome, 'rejected');
-  mock.behavior.write = 'forbidden';
-  await assert.rejects(mock.submit(), { kind: 'forbidden' });
+  mock.behavior.refusal = { status: 403, body: { error: 'you do not have permission to assign work to this agent' } };
+  assert.equal((await mock.submit()).reason, 'agent_forbidden');
+  mock.behavior.refusal = { status: 403, body: {
+    reason_code: 'project_access_blocked', error: "the agent's owner is not a member of this private project",
+  } };
+  assert.equal((await mock.submit()).reason, 'project_access_blocked');
   assert.equal(mock.issue.assignee_id, null);
+  assert.equal(mock.writeCount(), 3);
+});
+
+test('ends an unknown attempt only on explicit confirmation after an ordinary edit, then uses the new revision', async () => {
+  const mock = await fixture();
+  mock.behavior.write = 'drop-before';
+  await mock.submit();
+  const pending = await readIntent(mock.storage);
+  assert.ok(pending);
+  await assert.rejects(mock.close(pending), { kind: 'unresolved' });
+  mock.issue.revision = 9;
+  mock.issue.title = 'Edited on another client';
+  const data = await mock.lookup();
+  assert.equal(dispatchRecovery(pending, data), 'finish');
+  await assert.rejects(mock.submit(false, data.issue), { kind: 'unresolved' });
+  const closing = mock.close(pending, data.issue);
+  await assert.rejects(mock.submit(false, data.issue), { kind: 'busy' });
+  await closing;
+  assert.equal(mock.writeCount(), 1, 'Closing only updates the local journal');
+  const closed = await readIntent(mock.storage);
+  assert.equal(closed?.outcome, 'closed');
+  assert.ok(closed);
+  assert.equal(dispatchRecovery(closed, data), 'resume');
+  mock.agent.id = 'agent-replacement';
+  mock.behavior.write = 'queued';
+  const receipt = await mock.submit(false, data.issue, { ...target, agentId: mock.agent.id });
+  assert.equal(receipt.outcome, 'queued');
+  assert.equal(receipt.revision, 9);
   assert.equal(mock.writeCount(), 2);
+});
+
+test('rechecks conflicting, missing or unreadable evidence when closing or confirming a new attempt', async () => {
+  const mock = await fixture();
+  mock.behavior.write = 'drop-before';
+  const pending = await mock.submit();
+  mock.issue.revision = 9;
+  const data = await mock.lookup();
+  const previousRun = mock.history[0];
+  mock.history[0] = { ...previousRun, status: 'running' };
+  await assert.rejects(mock.close(pending, data.issue), { kind: 'unresolved' });
+  mock.history[0] = previousRun;
+  mock.active.push(previousRun);
+  await assert.rejects(mock.close(pending, data.issue), { kind: 'unresolved' });
+  mock.active.pop();
+  mock.history.pop();
+  await assert.rejects(mock.close(pending, data.issue), { kind: 'unresolved' });
+  mock.history.push(previousRun);
+  mock.issue.assignee_id = target.agentId;
+  mock.issue.assignee_type = 'agent';
+  await assert.rejects(mock.close(pending, data.issue), { kind: 'unresolved' });
+  mock.issue.assignee_id = mock.issue.assignee_type = null;
+  mock.behavior.historyOffline = true;
+  await assert.rejects(mock.close(pending, data.issue), { kind: 'network' });
+  mock.behavior.historyOffline = false;
+  mock.behavior.failStorage = true;
+  await assert.rejects(mock.close(pending, data.issue), { kind: 'storage' });
+  assert.deepEqual(await readIntent(mock.storage), pending);
+  mock.behavior.failStorage = false;
+  await mock.close(pending, data.issue);
+  mock.history.push(mock.run);
+  await assert.rejects(mock.submit(false, data.issue), { kind: 'unresolved' });
+  assert.equal(mock.writeCount(), 1);
+});
+
+test('persists a verified target refusal and accepts an explicit confirmation with a replacement', async () => {
+  for (const [error, reason] of [
+    ['cannot assign to archived agent', 'agent_archived'],
+    ['assignee_id does not refer to an agent of this workspace', 'agent_missing'],
+  ]) {
+    const mock = await fixture();
+    mock.behavior.refusal = { status: 400, body: { error } };
+    const receipt = await mock.submit();
+    assert.equal(receipt.outcome, 'rejected');
+    assert.equal(receipt.reason, reason);
+    assert.deepEqual(await readIntent(mock.storage), receipt);
+    mock.agent.id = 'agent-replacement';
+    mock.behavior.refusal = undefined;
+    const { issue } = await mock.lookup();
+    assert.equal((await mock.submit(false, issue, { ...target, agentId: mock.agent.id })).outcome, 'queued');
+    assert.equal(mock.writeCount(), 2);
+  }
+});
+
+test('preserves ambiguous error responses and a refusal of a same-revision retry cannot clear the earlier attempt', async () => {
+  for (const response of [
+    { status: 400, body: { error: 'other validation failure' } },
+    { status: 403, body: {} },
+    { status: 429, body: '<html>Too Many Requests</html>' },
+    { status: 429, body: { error: 'too many requests' } },
+    { status: 409, body: {
+      code: 'revision_conflict', resource_type: 'issue', resource_id: 'other', expected_revision: 8, actual_revision: 9,
+    } },
+    { status: 400, body: { error: 'cannot assign to archived agent' }, bodyLost: true },
+    { status: 502, body: { error: 'cannot assign to archived agent' } },
+  ]) {
+    const mock = await fixture();
+    mock.behavior.refusal = response;
+    const receipt = await mock.submit();
+    assert.equal(receipt.outcome, 'unconfirmed');
+    assert.deepEqual(await readIntent(mock.storage), receipt);
+    await assert.rejects(mock.submit(), { kind: 'unresolved' });
+    mock.behavior.refusal = { status: 400, body: { error: 'cannot assign to archived agent' } };
+    assert.equal((await mock.submit(true)).reason, 'agent_archived');
+    assert.deepEqual(await readIntent(mock.storage), receipt);
+    assert.equal(mock.writeCount(), 2);
+  }
+});
+
+test('reassesses a legacy status-only refusal and keeps its baseline through a later verified rejection', async () => {
+  const mock = await fixture();
+  mock.behavior.stored = JSON.stringify({
+    ...target, revision: 8, before: ['run-before'], outcome: 'rejected', reason: 'forbidden',
+  });
+  const pending = await readIntent(mock.storage);
+  assert.equal(pending?.outcome, 'unconfirmed');
+  assert.ok(pending);
+  await assert.rejects(mock.submit(), { kind: 'unresolved' });
+  mock.issue.revision = 9;
+  const { issue } = await mock.lookup();
+  await mock.close(pending, issue);
+  mock.behavior.refusal = { status: 400, body: { error: 'cannot assign to archived agent' } };
+  assert.equal((await mock.submit(false, issue)).outcome, 'rejected');
+  assert.deepEqual(await readIntent(mock.storage), { ...pending, outcome: 'closed', reason: 'agent_archived' });
+  mock.history.push(mock.run);
+  await assert.rejects(mock.submit(false, issue), { kind: 'unresolved' });
+  assert.equal(mock.writeCount(), 1);
 });
 
 test('removes a revoked credential and prevents a stale scoped connection from making requests', async () => {

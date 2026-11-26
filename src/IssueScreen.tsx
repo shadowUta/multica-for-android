@@ -3,7 +3,8 @@ import { AppState, Keyboard, Text, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, ThemeContext } from './controls';
 import {
-  canRetry, dispatchIssue, DispatchError, matchingRun, readIntent, unassigned, type DispatchTarget, type Intent,
+  closeDispatchAttempt, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
+  type DispatchTarget, type Intent,
 } from './dispatch';
 import { issuePageSize, listIssues, loadIssueRuns, loadRunMessages, type Run } from './issues';
 import type { SessionStorage } from './session';
@@ -60,7 +61,21 @@ export function IssueList({ workspace, connection, onOpen, invalidation, query, 
 const outcomeNames: Record<Intent['outcome'], string> = {
   unconfirmed: '派发结果待核对', queued: '服务端报告已排队', coalesced: '服务端已合并至已有运行',
   deferred: '服务端暂缓运行', blocked: '议题已指派，服务端未启动运行', rejected: '服务端拒绝了本次提交',
+  closed: '已结束旧尝试',
 };
+
+function rejectionNotice(reason: string) {
+  switch (reason) {
+    case 'agent_archived': return '该智能体已归档，请选择其他智能体。';
+    case 'agent_missing': return '该智能体已不在当前工作区，请刷新后重新选择。';
+    case 'agent_forbidden': return '当前账号无权向该智能体派发。请选择获授权的目标。';
+    case 'project_access_blocked': return '该智能体的所有者无权访问此私有项目，请选择其他目标。';
+    case 'issue_revision_conflict': return '提交时议题已更新，请核对当前版本后重新确认。';
+    case 'issue_missing': return '议题已移除或当前账号无法访问，请返回议题列表。';
+    case 'authentication_required': return '会话已失效，请重新登录后再派发。';
+    default: return '请刷新议题和设备状态，再选择要派发的目标。';
+  }
+}
 
 function dispatchNotice(error: unknown) {
   if (error instanceof DispatchError) {
@@ -171,26 +186,24 @@ export function IssueScreen({
   const run = detail?.runs.find((item) => item.id === runId);
   const runtime = devices?.runtimes.find((item) => item.id === runtimeId);
   const candidate = issue && intent ? matchingRun(intent, issue, detail.runs, userId) : undefined;
-  // A retry reuses the selected Runtime and agent only after read-back finds the original revision and no new runs.
-  const retry = !!detail && !!intent && canRetry(intent, detail.issue, detail.runs, detail.active);
+  const recovery = detail && intent ? dispatchRecovery(intent, detail) : undefined;
+  const retry = recovery === 'retry';
+  const canClose = recovery === 'finish' && !snapshot.error;
   const selectedTarget = target && devices?.agents.find((agent) => agent.id === target.agentId);
   const targetStillValid = !!runtime?.selectable && runtime.status === 'online' &&
     !!selectedTarget?.callable && selectedTarget.runtimeId === target?.runtimeId && runtime.id === target?.runtimeId;
   const canDispatch = !!detail && !!issue && unassigned(issue) && detail.active.length === 0 &&
-    (!intent || intent.outcome === 'rejected' || retry) &&
+    (!intent || intent.outcome === 'rejected' || retry || recovery === 'resume') &&
     !detail.storageFailed && !snapshot.error && devicesFresh;
 
-  async function confirm() {
-    if (submitting.current || !target || !issue || !canDispatch || !targetStillValid) return;
+  async function runAction(action: () => Promise<void>) {
+    if (submitting.current) return;
     submitting.current = true;
     setDispatching(true);
     setBusy(true);
     setNotice('');
     try {
-      await dispatchIssue({
-        connection, workspace, userId, issue, target, key: storageKey, storage: dispatchStorage, retry,
-        foreground: () => AppState.currentState === 'active',
-      });
+      await action();
     } catch (error) {
       setNotice(dispatchNotice(error));
     } finally {
@@ -202,6 +215,31 @@ export function IssueScreen({
       setBusy(false);
       setDispatching(false);
     }
+  }
+
+  function confirm() {
+    if (!target || !issue || !canDispatch || !targetStillValid || snapshot.loading) return;
+    void runAction(async () => {
+      const receipt = await dispatchIssue({
+        connection, workspace, userId, issue, target, key: storageKey, storage: dispatchStorage, retry,
+        foreground: () => AppState.currentState === 'active',
+      });
+      if (receipt.outcome === 'rejected') {
+        setRuntimeId('');
+        setNotice(rejectionNotice(receipt.reason));
+      }
+    });
+  }
+
+  function closeAttempt() {
+    if (!issue || !intent || !canClose || snapshot.loading) return;
+    void runAction(async () => {
+      await closeDispatchAttempt({
+        connection, workspace, issue, key: storageKey, storage: dispatchStorage, expected: intent,
+        foreground: () => AppState.currentState === 'active',
+      });
+      setRuntimeId('');
+    });
   }
 
   return (
@@ -226,8 +264,12 @@ export function IssueScreen({
           {intent && <View style={styles.account}>
             <Text style={styles.label}>{outcomeNames[intent.outcome]}</Text>
             <Text selectable style={styles.body}>提交时所选 Runtime {intent.runtimeId}</Text>
-            {!!intent.reason && <Text selectable style={styles.body}>服务端原因 {intent.reason}</Text>}
-            {devicesFresh && (!devices?.runtimes.some((item) => item.id === intent.runtimeId && item.selectable) ||
+            {intent.outcome === 'rejected' || intent.outcome === 'closed' ?
+              (!notice && (intent.outcome === 'rejected' || intent.reason !== '') &&
+                <Text style={styles.body}>{rejectionNotice(intent.reason)}</Text>) :
+              intent.reason !== '' && <Text selectable style={styles.body}>服务端原因 {intent.reason}</Text>}
+            {intent.outcome !== 'rejected' && intent.outcome !== 'closed' && devicesFresh &&
+              (!devices?.runtimes.some((item) => item.id === intent.runtimeId && item.selectable) ||
               !devices.agents.some((agent) => agent.callable && agent.id === intent.agentId &&
               agent.runtimeId === intent.runtimeId)) && <Text accessibilityRole="alert" style={styles.notice}>
               当前绑定或可用权限已变更，请核对运行记录中的 Runtime。
@@ -238,6 +280,14 @@ export function IssueScreen({
             {retry && <Text style={styles.body}>
               已回读原议题版本，暂未看到指派或新增运行。再次提交需要重新确认。
             </Text>}
+            {canClose && <>
+              <Text style={styles.body}>
+                议题版本已更新，回读仍未发现指派、活动任务或新增运行。请先核对电脑端记录。结束旧尝试只更新本机记录，之后可按当前版本重新确认。
+              </Text>
+              <Button title="已核对，结束旧尝试" secondary disabled={busy || snapshot.loading} onPress={closeAttempt} />
+            </>}
+            {intent.outcome === 'closed' && !recovery &&
+              <Text style={styles.body}>当前指派、议题版本或运行记录有变化，请核对后再派发。</Text>}
           </View>}
           {canDispatch && <View style={styles.form}>
             <Text accessibilityRole="header" style={styles.name}>派发到设备</Text>
@@ -262,7 +312,7 @@ export function IssueScreen({
             <Text selectable style={styles.body}>Runtime ID {target.runtimeId}</Text>
             <Text style={styles.body}>服务端按智能体绑定安排运行。派发期间改绑可能迁移排队任务。</Text>
             <Button title={busy ? '正在提交并核对…' : retry ? '确认重新派发' : '确认并派发'}
-              disabled={busy || !canDispatch || !targetStillValid || snapshot.loading} onPress={() => void confirm()} />
+              disabled={busy || !canDispatch || !targetStillValid || snapshot.loading} onPress={confirm} />
             <Button title="返回选择" secondary disabled={busy} onPress={() => setTarget(undefined)} />
           </View>}
           {detail && <View style={styles.form}>
