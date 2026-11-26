@@ -3,7 +3,7 @@ import { assertWorkspace, requiredString, rows, type Workspace, type WorkspaceCo
 
 const projectPageSize = 30;
 
-function readProject(row: Record<string, unknown>, workspace: Workspace) {
+export function readProject(row: Record<string, unknown>, workspace: Workspace) {
   assertWorkspace(row, workspace);
   const id = requiredString(row.id);
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new AuthError('protocol');

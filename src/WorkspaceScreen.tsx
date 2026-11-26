@@ -15,12 +15,13 @@ import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
 import { handOffSidebarFocus } from './sidebarFocus';
 import { useRead } from './useRead';
+import { WorkspaceSearch, type SearchPosition } from './WorkspaceSearch';
 import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
 import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
 
 type DeviceSnapshot = ReturnType<typeof useRead<Awaited<ReturnType<typeof loadDevices>>>>;
 type StorageFactory = (key: string) => SessionStorage;
-type WorkspaceTab = 'devices' | 'issues' | 'projects';
+type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search';
 export type WorkspaceNavigation = {
   selected?: string;
   detail?: {
@@ -34,6 +35,9 @@ export type WorkspaceNavigation = {
     page: number;
     issueId: string;
     runId: string;
+    search?: SearchPosition;
+    fromSearch?: boolean;
+    issueScope?: { projectId: string | null };
   };
 };
 const sidebarWidth = 240;
@@ -62,6 +66,7 @@ function NavigationLinks({ tab, disabled, onNavigate, onSwitch, onClose }: {
       <NavigationRow title="切换工作区" onPress={onSwitch} disabled={disabled} />
       <View style={styles.drawerGroup}>
         <Text accessibilityRole="header" style={styles.label}>工作</Text>
+        <NavigationRow title="工作区搜索" selected={tab === 'search'} onPress={() => onNavigate('search')} disabled={disabled} />
         <NavigationRow title="项目" selected={tab === 'projects'} onPress={() => onNavigate('projects')} disabled={disabled} />
         <NavigationRow title="议题" selected={tab === 'issues'} onPress={() => onNavigate('issues')} disabled={disabled} />
       </View>
@@ -152,6 +157,9 @@ function WorkspaceHub({
   const [page, setPage] = useState(restored?.page ?? 0);
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
   const [runId, setRunId] = useState(restored?.runId ?? '');
+  const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
+  const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
+  const [issueScope, setIssueScope] = useState(restored?.issueScope);
   const [dispatching, setDispatching] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
@@ -160,8 +168,11 @@ function WorkspaceHub({
   const closeButton = useRef<View>(null);
   const listScroll = useRef<ScrollView>(null);
   const listOffset = useRef(0);
+  const searchScroll = useRef<ScrollView>(null);
+  const searchOffset = useRef(0);
   const detailScroll = useRef<IssueDetailScroll>(null);
   const listVisible = tab === 'issues' && (split || !issueId);
+  const searchVisible = tab === 'search' && !issueId;
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
   const creationKey = 'create.' + dispatchKey(origin, userId, workspace.id, '');
@@ -186,10 +197,10 @@ function WorkspaceHub({
     if (navigation) {
       navigation.detail = {
         workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
-        page, issueId, runId,
+        page, issueId, runId, search, fromSearch, issueScope,
       };
     }
-  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId]);
+  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search, fromSearch, issueScope]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -224,6 +235,12 @@ function WorkspaceHub({
     return () => cancelAnimationFrame(frame);
   }, [listVisible]);
 
+  useEffect(() => {
+    if (!searchVisible) return;
+    const frame = requestAnimationFrame(() => searchScroll.current?.scrollTo({ y: searchOffset.current, animated: false }));
+    return () => cancelAnimationFrame(frame);
+  }, [searchVisible]);
+
   const back = useCallback(() => {
     if (dispatching || createBusy) return;
     if (creating) {
@@ -235,27 +252,33 @@ function WorkspaceHub({
       setRunId('');
       detailScroll.current?.scrollToTop();
     }
-    else if (issueId) setIssueId('');
+    else if (issueId) {
+      setIssueScope(undefined);
+      setIssueId('');
+    }
     else if (projectId) {
       setProjectId('');
       setQuery('');
       setStatus('');
       setPage(0);
-      setTab('projects');
+      setTab(fromSearch ? 'search' : 'projects');
+      setFromSearch(false);
       listOffset.current = 0;
     } else onSwitch();
-  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, onSwitch]);
+  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, fromSearch, onSwitch]);
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => listener.remove();
   }, [back]);
 
-  function browseIssues(nextProjectId: string) {
+  function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
     Keyboard.dismiss();
     setTab('issues');
     setProjectId(nextProjectId);
+    setFromSearch(returnToSearch);
+    setIssueScope(undefined);
     setIssueId('');
     setRunId('');
     setQuery('');
@@ -267,6 +290,8 @@ function WorkspaceHub({
     if (next === 'issues' && projectId) browseIssues('');
     else if (next !== tab) {
       setTab(next);
+      setFromSearch(false);
+      setIssueScope(undefined);
       setIssueId('');
       setRunId('');
       if (projectId) {
@@ -279,9 +304,10 @@ function WorkspaceHub({
     if (drawerOpen) closeDrawer();
   }
 
-  function openIssue(id: string) {
+  function openIssue(id: string, expectedProjectId?: string | null) {
     if (dispatching || project.error || id === issueId) return;
     Keyboard.dismiss();
+    setIssueScope(expectedProjectId === undefined ? undefined : { projectId: expectedProjectId });
     setRunId('');
     setIssueId(id);
     detailScroll.current?.scrollToTop();
@@ -310,9 +336,10 @@ function WorkspaceHub({
   }
 
   const pageTitle = creating ? '新建议题' : tab === 'projects' ? '项目' :
+    tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'devices' ? '运行设备' : split || !issueId ? projectId ? '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
-  const backLabel = runId ? '返回议题' : '返回议题列表';
+  const backLabel = runId ? '返回议题' : tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
   const navigationLinks = <NavigationLinks tab={tab} disabled={dispatching} onNavigate={navigate}
     onSwitch={onSwitch} onClose={onClose} />;
@@ -352,7 +379,7 @@ function WorkspaceHub({
             <View style={styles.addIconVertical} />
           </View>
         </Pressable>}
-        {!creating && !!issueId && (!split || !!runId) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+        {!creating && ((!!issueId && (!split || !!runId)) || (!issueId && fromSearch)) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
           accessibilityState={{ disabled: dispatching }} disabled={dispatching} onPress={back}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
           <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
@@ -369,6 +396,21 @@ function WorkspaceHub({
         </View>}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
           invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
+        {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
+          style={[styles.workspaceFrame, !searchVisible && styles.hiddenPane]}
+          contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+          scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
+            if (searchVisible) searchOffset.current = nativeEvent.contentOffset.y;
+          }}>
+          <WorkspaceSearch workspace={workspace} connection={connection} position={search}
+            onSearch={(position) => {
+              searchOffset.current = 0;
+              searchScroll.current?.scrollTo({ y: 0, animated: false });
+              setSearch(position);
+            }}
+            invalidation={invalidation} disabled={dispatching || !searchVisible}
+            onIssue={openIssue} onProject={(id) => browseIssues(id, true)} />
+        </ScrollView>}
         {tab === 'issues' && (
           <ScrollView ref={listScroll} testID="issue-list-pane"
             style={[split ? [styles.splitList, { width: listWidth }] : styles.workspaceFrame, !listVisible && styles.hiddenPane]}
@@ -392,7 +434,7 @@ function WorkspaceHub({
           <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale}
             style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
-              projectId={projectId} projectError={project.error}
+              projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
               runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               setDispatching={setDispatching} onInvalidate={onInvalidate} />

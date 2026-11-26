@@ -318,9 +318,9 @@ export function IssueScreen({
     // Comments, runs and messages carry an issue ID but no project ID. Check
     // the issue after each response so newly moved content cannot use the old scope.
     const current = await readCurrentIssue();
-    if (current.id !== issueId || current.projectId !== projectId) throw new AuthError('missing');
+    if (current.id !== issueId || (current.projectId ?? null) !== projectId) throw new AuthError('missing');
   }, [readCurrentIssue, issueId, projectId]);
-  const verifyProject = projectId ? verifyIssueProject : undefined;
+  const verifyProject = projectId || projectId === null ? verifyIssueProject : undefined;
   const previewView = useMemo(() => ({ workspace, connection, userId, issueId, projectId, actualProjectId: issue?.projectId }),
     [workspace, connection, userId, issueId, projectId, issue?.projectId]);
   const [statusPreview, setStatusPreview] = useState<typeof previewView>();
@@ -376,7 +376,7 @@ type IssueScreenProps = {
   runId: string; onRun: (id: string) => void; invalidation: number; dispatchStorage: SessionStorage;
   storageKey: string; devices?: Devices; devicesFresh: boolean;
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
-  projectId?: string; projectError?: AuthError['kind'];
+  projectId?: string | null; projectError?: AuthError['kind'];
 };
 
 function IssueRuns({

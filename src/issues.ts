@@ -89,10 +89,10 @@ export async function listIssues(
   return { total: data.total, issues };
 }
 
-export async function getIssue(connection: WorkspaceConnection, workspace: Workspace, issueId: string, projectId = '') {
+export async function getIssue(connection: WorkspaceConnection, workspace: Workspace, issueId: string, projectId?: string | null) {
   const issue = readIssue(object(await connection.request(issuePath(issueId), 'GET', workspace.slug)), workspace);
   if (issue.id !== issueId) throw new AuthError('protocol');
-  if (projectId && issue.projectId !== projectId) throw new AuthError('missing');
+  if ((projectId || projectId === null) && (issue.projectId ?? null) !== projectId) throw new AuthError('missing');
   return issue;
 }
 

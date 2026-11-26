@@ -20,6 +20,63 @@ function issue(id: string, projectId: string) {
 }
 const storage = { read: async () => null, write: async () => {} };
 
+test('workspace search replaces delayed results and returns from typed targets to the submitted query', async () => {
+  let finishOld: ((value: unknown) => void) | undefined;
+  let denied = false;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path, _method, slug) => {
+    if (path === '/api/workspaces') return [workspace];
+    expect(slug).toBe(workspace.slug);
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path === '/api/projects/b') return projects[1];
+    if (path === '/api/issue-statuses') return { statuses: [] };
+    if (path.startsWith('/api/issues?')) return { issues: [], total: 0 };
+    if (path.startsWith('/api/issues/search')) {
+      if (path.includes('q=old')) return new Promise((resolve) => { finishOld = resolve; });
+      if (denied) throw new AuthError('forbidden');
+      return { issues: [issue('2', 'b')] };
+    }
+    if (path.startsWith('/api/projects/search')) return { projects: [projects[1]] };
+    if (path === '/api/issues/2') return issue('2', 'b');
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs') || path.includes('/comments?')) return [];
+    throw new Error(path);
+  });
+  const app = render(<SafeAreaProvider initialMetrics={{
+    frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  }}>
+    <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+      userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
+  </SafeAreaProvider>);
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => { fireEvent.press(button); });
+  }
+  await press(workspace.name);
+  await press('打开导航');
+  await press('工作区搜索');
+  fireEvent.changeText(app.getByLabelText('搜索当前工作区'), 'old');
+  await press('搜索');
+  expect(finishOld).toBeDefined();
+  fireEvent.changeText(app.getByLabelText('搜索当前工作区'), 'new & safe');
+  await press('搜索');
+  await act(async () => { finishOld?.({ issues: [issue('1', 'a')] }); });
+  expect(app.queryByText('a issue')).toBeNull();
+  expect(request.mock.calls.some(([path]) => path.includes('q=new%20%26%20safe'))).toBe(true);
+  await press('议题 DEMO-2 b issue');
+  await app.findByText('Readable body');
+  await press('返回搜索结果');
+  expect(app.getByLabelText('搜索当前工作区')).toHaveDisplayValue('new & safe');
+  await press('项目 Shared title');
+  await app.findByLabelText('搜索议题');
+  await press('返回搜索结果');
+  expect(app.getByLabelText('搜索当前工作区')).toHaveDisplayValue('new & safe');
+  denied = true;
+  await press('刷新搜索结果');
+  await app.findByRole('alert');
+  expect(app.queryByRole('button', { name: '议题 DEMO-2 b issue' })).toBeNull();
+  expect(app.queryByRole('button', { name: '项目 Shared title' })).toBeNull();
+});
+
 test('project pages and issue filters use server scope, ignoring an earlier project response', async () => {
   let finishA: ((value: unknown) => void) | undefined;
   let revoked = false;
