@@ -1,10 +1,10 @@
-import { useCallback, useContext, useLayoutEffect, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { AuthError } from './auth';
-import { listComments, type CommentCursor } from './comments';
+import { listComments, readReplyParent, type CommentCursor, type DiscussionComment } from './comments';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
-import { isRetryableReadError, useRead } from './useRead';
+import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
@@ -16,33 +16,56 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   const { styles } = useContext(ThemeContext);
   const [pages, setPages] = useState<CommentCursor[]>([]);
   const [visible, setVisible] = useState(20);
-  const [compose, setCompose] = useState<{ view: object; parentId?: string }>();
+  const [compose, setCompose] = useState<{ view: object; parent?: DiscussionComment }>();
+  const activeCompose = useRef<typeof compose>(undefined);
   const cursor = pages.at(-1);
   const read = useCallback(() => listComments(connection, workspace, issueId, cursor),
     [connection, workspace, issueId, cursor]);
   const snapshot = useRead(read, 60_000, invalidation, verifyProject);
   const comments = snapshot.data?.comments;
   const next = snapshot.data?.next;
-  const parentId = compose?.parentId;
-  const parent = parentId ? comments?.find((comment) => comment.id === parentId && !comment.deleted) : undefined;
+  const anchor = compose?.parent;
+  const listedParent = anchor && comments?.find((comment) => comment.id === anchor.id);
+  const parentOutsidePage = !!anchor && !listedParent;
   const refreshDiscussion = snapshot.refresh;
+  const refreshIssue = previewScope?.refreshIssue;
+  const expectedProject = previewScope?.issue.projectId;
   const verifyDiscussion = useCallback(async () => {
+    const checkCompose = () => {
+      if (!compose || activeCompose.current !== compose) throw new AuthError('sessionChange');
+    };
+    checkCompose();
     const result = await refreshDiscussion();
-    if (!result) throw new AuthError('sessionChange');
+    checkCompose();
+    if (!result) throw new AuthError('protocol');
     if ('error' in result) throw new AuthError(result.error);
-    if (parentId && !result.data.comments.some((comment) => comment.id === parentId && !comment.deleted)) {
-      throw new AuthError('missing');
+    if (!anchor) return undefined;
+    const parent = result.data.comments.find((comment) => comment.id === anchor.id);
+    if (parent) {
+      if (parent.deleted) throw new AuthError('missing');
+      return parent;
     }
-  }, [refreshDiscussion, parentId]);
+    const found = await readReplyParent(connection, workspace, issueId, anchor, checkCompose);
+    checkCompose();
+    const issue = await refreshIssue?.();
+    checkCompose();
+    if (!issue) throw new AuthError('protocol');
+    if (issue.id !== issueId || issue.projectId !== expectedProject) throw new AuthError('missing');
+    return found;
+    // A change in page membership invalidates the previous parent check.
+  }, [compose, anchor, parentOutsidePage, connection, workspace, issueId, refreshDiscussion, refreshIssue, expectedProject]);
   const canPreview = !!previewScope && !!comments && !snapshot.error && !scopeUnavailable;
-  const showPreview = !!previewScope && !!comments && (!snapshot.error || isRetryableReadError(snapshot.error)) &&
-    compose?.view === previewView && (!compose.parentId || !!parent);
+  const discussionDenied = isAccessError(snapshot.error) || snapshot.error === 'signedOut' || snapshot.error === 'sessionChange';
+  const showPreview = !!previewScope && !discussionDenied && compose?.view === previewView && !listedParent?.deleted;
   useLayoutEffect(() => {
+    activeCompose.current = showPreview ? compose : undefined;
     if (compose && !showPreview) setCompose(undefined);
+    return () => { activeCompose.current = undefined; };
   }, [compose, showPreview]);
   return <>
     {showPreview && previewScope && (
-      <IssuePreview action={{ kind: 'comment', parent }} scope={previewScope} onClose={() => setCompose(undefined)}
+      <IssuePreview key={anchor?.id ?? ''} action={{ kind: 'comment', parentId: anchor?.id }} scope={previewScope}
+        onClose={() => setCompose(undefined)}
         scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion} />
     )}
     {!hideDiscussion && <View style={styles.detailSection}>
@@ -65,7 +88,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
           {!comment.deleted && <Text selectable style={styles.body}>{comment.content}</Text>}
           {!comment.deleted && canPreview && <View style={styles.actions}>
             <Button title="预览回复" accessibilityLabel={`预览回复 · ${comment.content.trim().slice(0, 80) || comment.id}`}
-              secondary onPress={() => setCompose({ view: previewView, parentId: comment.id })} />
+              secondary onPress={() => setCompose({ view: previewView, parent: comment })} />
           </View>}
         </View>
       ))}

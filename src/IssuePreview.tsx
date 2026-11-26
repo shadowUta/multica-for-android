@@ -2,14 +2,15 @@ import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'reac
 import { Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthError } from './auth';
+import type { DiscussionComment } from './comments';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { previewComment, previewStatus, readPreviewMember } from './workflowPreviews';
 import { listIssueStatuses, type Issue } from './issues';
-import { isRetryableReadError, useRead } from './useRead';
+import { isAccessError, isRetryableReadError, useRead } from './useRead';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
-  kind: 'comment'; parent?: { id: string; authorId: string; content: string };
+  kind: 'comment'; parentId?: string;
 };
 
 type Preview = { revision: number; target: string } & (
@@ -40,7 +41,7 @@ export type IssuePreviewScope = {
 
 export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion }: {
   action: PreviewAction; scope: IssuePreviewScope; onClose: () => void; scopeUnavailable?: boolean;
-  verifyDiscussion?: () => Promise<void>;
+  verifyDiscussion?: () => Promise<DiscussionComment | undefined>;
 }) {
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
@@ -55,24 +56,26 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   const loadOptions = useCallback(async () => {
     if (scopeUnavailable) return undefined;
     const member = await readPreviewMember(connection, workspace, userId);
-    if (canPreview(member.role)) await verifyDiscussion?.();
+    const parent = canPreview(member.role) ? await verifyDiscussion?.() : undefined;
     const statuses = action.kind === 'status' && canPreview(member.role)
       ? await listIssueStatuses(connection, workspace) : [];
-    return { member, statuses };
+    return { member, statuses, parent };
   }, [connection, workspace, userId, action.kind, scopeUnavailable, verifyDiscussion]);
   const options = useRead(loadOptions, 30_000, invalidation);
   const member = options.error ? undefined : options.data?.member;
   const statuses = options.data?.statuses.filter((item) => item.key !== issue.status) ?? [];
   const allowed = canPreview(member?.role);
-  const retryableRoleError = isRetryableReadError(options.error);
-  const paused = action.kind === 'comment' && (retryableRoleError || scopeUnavailable);
-  const accessLost = (!!member && !allowed) || (!!options.error && !retryableRoleError);
-  const parent = action.kind === 'comment' ? action.parent : undefined;
-  const title = action.kind === 'status' ? '预览状态流转' : parent ? '预览回复' : '预览评论';
+  const confirmedLoss = isAccessError(options.error) || options.error === 'signedOut' || options.error === 'sessionChange';
+  const accessLost = (!!member && !allowed) || (action.kind === 'status'
+    ? !!options.error && !isRetryableReadError(options.error) : confirmedLoss);
+  const paused = action.kind === 'comment' && (scopeUnavailable || (!!options.error && !accessLost));
+  const parentId = action.kind === 'comment' ? action.parentId : undefined;
+  const parent = options.data?.parent;
+  const title = action.kind === 'status' ? '预览状态流转' : parentId ? '预览回复' : '预览评论';
   const stale = !!result && (result.revision !== issue.revision ||
     (result.kind === 'status' && !statuses.some((item) => item.key === result.target)));
   const ready = allowed && !paused && !options.loading && issue.revision !== undefined && !busy &&
-    (action.kind === 'status' ? statuses.some((item) => item.key === status) : !!draft.trim());
+    (action.kind === 'status' ? statuses.some((item) => item.key === status) : !!draft.trim() && (!parentId || parent?.id === parentId));
 
   useLayoutEffect(() => () => { request.current = null; }, []);
   useLayoutEffect(() => {
@@ -108,9 +111,13 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
     }
     try {
       await verify();
+      if (parentId) {
+        const checked = await options.refresh();
+        if (request.current !== ticket || !checked || 'error' in checked || checked.data?.parent?.id !== parentId) return;
+      }
       const data: Preview = action.kind === 'status'
         ? { kind: 'status', revision, target: status, value: await previewStatus(connection, workspace, issue, status) }
-        : { kind: 'comment', revision, target: '', value: await previewComment(connection, workspace, issue.id, draft, parent?.id) };
+        : { kind: 'comment', revision, target: '', value: await previewComment(connection, workspace, issue.id, draft, parentId) };
       await verify();
       setResult(data);
     } catch (failure) {

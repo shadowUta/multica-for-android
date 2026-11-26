@@ -7,6 +7,14 @@ import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
 import type { WorkspaceConnection } from '../src/workspaces';
 
+const olderReplyId = '12345678-0000-4000-8000-00000000000f';
+const olderReplyCreatedAt = '2026-11-26T08:00:00Z';
+const laterReplyCursor = '2026-11-26T08:00:00.123457Z';
+const laterReplyId = '12345678-0000-4000-8000-000000000010';
+const firstReplyPage = '/api/issues/issue/comments?thread=' + olderReplyId + '&tail=20&before=' +
+  encodeURIComponent('2026-11-26T08:00:01.000Z') + '&before_id=00000000-0000-0000-0000-000000000000&summary=true';
+const parentPath = '/api/issues/issue/comments?thread=parent&tail=0&summary=true';
+
 function setup(role = 'member') {
   const workspace = { id: 'workspace', slug: 'fixture', name: 'Fixture' };
   const issue = {
@@ -17,12 +25,20 @@ function setup(role = 'member') {
     handoff: true, handler_type: 'agent', handler_id: 'reviewer', from_status: 'todo', to_status: 'review',
     previous_runs: [],
   };
-  const service = { role, offline: false, parentDeleted: false };
+  const service = { role, offline: false, parentDeleted: false, parentOutsidePage: false };
+  const parentRow = () => ({
+    id: 'parent', issue_id: issue.id, workspace_id: workspace.id, content: 'Selected discussion',
+    author_id: 'author', author_type: 'member', deleted_at: service.parentDeleted ? '2026-11-26T11:00:00Z' : null,
+  });
+  const olderReply = { ...parentRow(), id: olderReplyId, parent_id: 'parent',
+    content: 'Older nested reply', created_at: olderReplyCreatedAt };
   const outcomes = {
     comment: async () => ({ agents: [{ id: 'reviewer', name: 'Review agent' }] }),
     handoff: async () => handoff,
+    thread: async (anchor: string, _path?: string, _headers?: Parameters<WorkspaceConnection['request']>[4]): Promise<unknown> =>
+      anchor === olderReplyId ? [parentRow(), olderReply] : [parentRow()],
   };
-  const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+  const request = jest.fn<WorkspaceConnection['request']>(async (path, _method, _slug, _body, headers) => {
     if (service.offline) throw new AuthError('network');
     if (path === '/api/workspaces/workspace/members') return [
       { user_id: 'viewer', workspace_id: workspace.id, role: service.role },
@@ -31,9 +47,9 @@ function setup(role = 'member') {
     if (path === '/api/issues/issue') return { ...issue };
     if (path.endsWith('/active-task')) return { tasks: [] };
     if (path.endsWith('/task-runs')) return [];
-    if (path.includes('/comments?')) return [
-      { id: 'parent', issue_id: issue.id, content: 'Selected discussion', author_id: 'author', author_type: 'member',
-        deleted_at: service.parentDeleted ? '2026-11-26T11:00:00Z' : null },
+    if (path.includes('/comments?thread=')) return outcomes.thread(path.split('thread=')[1].split('&')[0], path, headers);
+    if (path.includes('/comments?recent=10')) return [
+      ...(service.parentOutsidePage ? [] : [parentRow(), olderReply]),
       { id: 'other', issue_id: issue.id, content: 'Other discussion', author_id: 'author', author_type: 'member' },
       { id: 'deleted', issue_id: issue.id, content: '', deleted_at: '2026-11-26T11:00:00Z' },
     ];
@@ -65,7 +81,7 @@ function setup(role = 'member') {
     const button = await app.findByRole('button', { name });
     await act(async () => { fireEvent.press(button); });
   }
-  return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection };
+  return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection, parentRow };
 }
 
 const initialAppState = AppState.currentState;
@@ -126,7 +142,7 @@ test('reply preview freezes the selected parent and rechecks a disconnected prev
   expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([preview, preview]);
 });
 
-test('a complete outage through all read polls hides the composer and restores the same reply on recheck', async () => {
+test('a complete outage and a recent-page rollover restore the same reply after a scoped thread check', async () => {
   jest.useFakeTimers();
   AppState.currentState = 'active';
   const { app, request, press, service } = setup();
@@ -145,13 +161,119 @@ test('a complete outage through all read polls hides the composer and restores t
   expect(outage.some(([path]) => path.endsWith('/members'))).toBe(true);
   expect(outage.some(([path]) => path.includes('/comments?'))).toBe(true);
   expect(outage.every(([, method]) => method === 'GET')).toBe(true);
+  service.parentOutsidePage = true;
   service.offline = false;
   await press('重新核对访问');
   expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Keep this scoped reply');
+  expect(request.mock.calls.map(([path, method, slug]) => [path, method, slug])).toContainEqual([parentPath, 'GET', 'fixture']);
   await press('查看预览');
   await app.findByText('Review agent');
   expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([
     ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', { content: 'Keep this scoped reply', parent_id: 'parent' }],
+  ]);
+});
+
+test('an older reply is verified by exact UUID through same-second replies and a precise server cursor', async () => {
+  const { app, request, press, service, rerender, outcomes, parentRow } = setup();
+  const thread = outcomes.thread;
+  outcomes.thread = async (anchor, path, headers) => {
+    if (path === firstReplyPage) {
+      headers?.({ get: (key) => key === 'X-Multica-Next-Before' ? laterReplyCursor : laterReplyId });
+      return [parentRow(), { ...parentRow(), id: laterReplyId, parent_id: 'parent', created_at: olderReplyCreatedAt }];
+    }
+    return thread(anchor);
+  };
+  await press('预览回复 · Older nested reply');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Reply to the nested comment');
+  service.parentOutsidePage = true;
+  await act(async () => rerender());
+  const lookup = '/api/issues/issue/comments?thread=' + olderReplyId + '&tail=20&before=' +
+    encodeURIComponent(laterReplyCursor) + '&before_id=' + laterReplyId + '&summary=true';
+  await waitFor(() => expect(request.mock.calls.some(([path, method, slug]) =>
+    path === lookup && method === 'GET' && slug === 'fixture')).toBe(true));
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Reply to the nested comment');
+  await press('查看预览');
+  await app.findByText('Review agent');
+  expect(request.mock.calls.filter(([, method]) => method !== 'GET')).toEqual([
+    ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', {
+      content: 'Reply to the nested comment', parent_id: olderReplyId,
+    }],
+  ]);
+});
+
+test.each(['unclassified 404', 'wrong issue', 'wrong workspace', 'only the thread root'] as const)(
+  'an inconclusive parent check (%s) pauses and retains the draft until the exact reply is verified',
+  async (failure) => {
+    const { app, press, service, outcomes, rerender, parentRow, request } = setup();
+    const thread = outcomes.thread;
+    await press('预览回复 · Older nested reply');
+    fireEvent.changeText(await app.findByLabelText('评论内容'), 'Retain until verified');
+    service.parentOutsidePage = true;
+    outcomes.thread = async (anchor) => {
+      if (failure === 'unclassified 404') throw new AuthError('missing', { status: 404, body: { error: 'not found' } });
+      if (failure === 'wrong issue') return [{ ...parentRow(), id: anchor, issue_id: 'foreign' }];
+      if (failure === 'wrong workspace') return [{ ...parentRow(), id: anchor, workspace_id: 'foreign' }];
+      return [parentRow()];
+    };
+    await act(async () => rerender());
+    await app.findByRole('button', { name: '重新核对访问' });
+    expect(app.queryByLabelText('评论内容')).toBeNull();
+    expect(app.queryByRole('button', { name: '查看预览' })).toBeNull();
+    outcomes.thread = thread;
+    await press('重新核对访问');
+    expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Retain until verified');
+    expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true);
+  },
+);
+
+test.each(['deleted row', 'confirmed 404', '403'] as const)(
+  'a definitive parent check (%s) clears the draft even while the parent is off-page', async (failure) => {
+    const { app, press, service, outcomes, rerender, request, parentRow } = setup();
+    const thread = outcomes.thread;
+    await press('预览回复 · Selected discussion');
+    fireEvent.changeText(await app.findByLabelText('评论内容'), 'Clear this draft');
+    service.parentOutsidePage = true;
+    outcomes.thread = async () => {
+      if (failure === '403') throw new AuthError('forbidden');
+      if (failure === 'confirmed 404') throw new AuthError('missing', {
+        status: 404, body: { error: 'thread anchor not found in this issue' },
+      });
+      return [{ ...parentRow(), deleted_at: '2026-11-27T11:00:00Z' }];
+    };
+    await act(async () => rerender());
+    await app.findByRole('button', { name: '刷新预览权限' });
+    expect(app.queryByLabelText('评论内容')).toBeNull();
+    outcomes.thread = thread;
+    await press('刷新预览权限');
+    expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
+    expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true);
+  },
+);
+
+test('a late thread reply cannot restore a closed draft or change the next preview parent', async () => {
+  const { app, press, service, outcomes, rerender, parentRow, request } = setup();
+  let deliver: (value: unknown) => void = () => {};
+  const thread = jest.fn<typeof outcomes.thread>(() => new Promise((resolve) => { deliver = resolve; }));
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Old draft');
+  service.parentOutsidePage = true;
+  await act(async () => rerender());
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Old draft');
+  await waitFor(() => expect(app.getByRole('button', { name: '查看预览' })).toBeEnabled());
+  outcomes.thread = thread;
+  await press('查看预览');
+  await waitFor(() => expect(thread.mock.calls[0]?.[0]).toBe('parent'));
+  await press('关闭预览');
+  await press('预览回复 · Other discussion');
+  const input = await app.findByLabelText('评论内容');
+  expect(input).toHaveDisplayValue('');
+  fireEvent.changeText(input, 'New draft');
+  await act(async () => deliver([parentRow()]));
+  expect(app.getByLabelText('评论内容')).toHaveDisplayValue('New draft');
+  await press('查看预览');
+  await app.findByText('Review agent');
+  expect(request.mock.calls.filter(([, method]) => method !== 'GET')).toEqual([
+    ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', { content: 'New draft', parent_id: 'other' }],
   ]);
 });
 
