@@ -1,4 +1,4 @@
-import { AuthError, httpsOrigin, type Api, type User } from './auth.ts';
+import { AuthError, httpsOrigin, type Api, type StagedAttachment, type User } from './auth.ts';
 
 type StoredSession = { origin: string; token?: never; userId?: never } |
   { origin: string; token: string; userId: string };
@@ -137,8 +137,21 @@ export class PreviewSession {
         path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object,
         readHeaders?: Parameters<Api['workspaceRequest']>[6],
       ) => withSession(({ origin, token }) => this.api.workspaceRequest(origin, token, path, method, slug, body, readHeaders)),
-      downloadAttachment: (slug: string, id: string, size: number) => withSession(({ origin, token }) =>
-        this.api.downloadAttachment(origin, token, slug, id, size, currentSession)),
+      downloadAttachment: (slug: string, id: string, size: number, signal?: AbortSignal) =>
+        withSession(({ origin, token }) => this.api.downloadAttachment(origin, token, slug, id, size, currentSession, signal)),
+      downloadAttachmentFile: async (slug: string, id: string, name: string, size: number, signal?: AbortSignal) => {
+        let staged: StagedAttachment | undefined;
+        try {
+          return await withSession(async ({ origin, token }) => {
+            staged = await this.api.downloadAttachmentFile(origin, token, slug, id, name, size, currentSession, signal);
+            if (signal?.aborted) throw new AuthError('sessionChange');
+            return staged;
+          });
+        } catch (error) {
+          staged?.discard();
+          throw error;
+        }
+      },
       authenticateSocket: (send: (payload: string) => void) => {
         send(JSON.stringify({ type: 'auth', payload: { token: currentSession().token } }));
       },

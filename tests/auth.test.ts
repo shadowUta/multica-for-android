@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attachmentSizeLimit, httpsOrigin, makeApi, type Transport } from '../src/auth.ts';
+import { attachmentSizeLimit, httpsOrigin, makeApi, type AttachmentFileTransport, type StagedAttachment, type Transport } from '../src/auth.ts';
 import { PreviewSession, type SessionStorage } from '../src/session.ts';
 
 const first = 'https://first.example.test';
@@ -8,7 +8,7 @@ const second = 'https://second.example.test:8443';
 const email = 'tester@example.test';
 const user = { id: 'user-1', name: 'Preview User', email };
 
-function fixture(initial: string | null = null) {
+function fixture(initial: string | null = null, fileTransport?: AttachmentFileTransport) {
   const calls: { url: string; init: Parameters<Transport>[1] }[] = [];
   const responses: Array<Response | Error | Promise<Response>> = [];
   let persisted = initial;
@@ -26,7 +26,7 @@ function fixture(initial: string | null = null) {
     assert.ok(response, 'Unexpected request');
     if (response instanceof Error) throw response;
     return response;
-  }, '0.1.0');
+  }, '0.1.0', fileTransport);
   const launch = () => new PreviewSession(api, storage);
   const stored = () => JSON.parse(persisted ?? 'null');
   return {
@@ -91,6 +91,45 @@ test('attachment downloads send credentials only to the service and reject unsaf
   mock.responses.push(new Response(null, { status: 401 }));
   await assert.rejects(download(), { message: 'signedOut' });
   assert.equal(session.snapshot().phase, 'login');
+});
+
+test('file downloads honor the 100 MiB limit and discard staging if the session changes', async () => {
+  const calls: Parameters<AttachmentFileTransport>[] = [];
+  const writes: Array<[string, number]> = [];
+  let finish: ((file: StagedAttachment) => void) | undefined;
+  let discarded = 0;
+  const transport: AttachmentFileTransport = async (url, init) => {
+    calls.push([url, init]);
+    const signed = url.startsWith(second);
+    return {
+      status: signed ? 200 : 302,
+      headers: { get: () => signed ? null : second + '/signed' },
+      save(name, size) {
+        writes.push([name, size]);
+        return new Promise((resolve) => { finish = resolve; });
+      },
+      close() {},
+    };
+  };
+  const mock = fixture(JSON.stringify({ origin: first, token: 'token-a', userId: user.id }), transport);
+  const session = mock.launch();
+  mock.responses.push(json(user));
+  await session.restore();
+  const connection = session.workspaceConnection();
+  const download = (size: number) => connection.downloadAttachmentFile('fixture', 'att', 'large.png', size);
+  await assert.rejects(download(attachmentSizeLimit + 1), { message: 'protocol' });
+  assert.equal(calls.length, 0);
+  const pending = download(attachmentSizeLimit);
+  const rejected = assert.rejects(pending, { message: 'signedOut' });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(writes, [['large.png', attachmentSizeLimit]]);
+  assert.equal(calls[0][1].headers.Authorization, 'Bearer token-a');
+  assert.deepEqual(calls[1][1].headers, {});
+  await session.logout();
+  assert.ok(finish);
+  finish({ open() { assert.fail('A stale receipt was opened'); }, discard() { discarded += 1; } });
+  await rejected;
+  assert.equal(discarded, 1);
 });
 
 test('uses the OTP contract, blocks invalid codes, restores and logs out', async () => {

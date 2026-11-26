@@ -45,13 +45,13 @@ export function WorkspaceSearch({ workspace, connection, position, onSearch, inv
       {!!results.issues.length && <Text accessibilityRole="header" style={styles.label}>议题</Text>}
       {results.issues.map((issue) => <SearchRow key={issue.id} title={issue.title} caption={`议题 ${issue.identifier}`}
         disabled={disabled} onPress={() => onIssue(issue.id, issue.projectId ?? null)} />)}
-      <View style={styles.actions}>
-        {offset > 0 && <Button title="上一页搜索结果" secondary disabled={disabled}
-          onPress={() => onSearch({ query, offset: offset - searchPageSize })} />}
-        {results.hasMore && <Button title="下一页搜索结果" secondary disabled={disabled}
-          onPress={() => onSearch({ query, offset: offset + searchPageSize })} />}
-      </View>
     </>}
+    {(offset > 0 || results?.hasMore) && <View style={styles.actions}>
+      {offset > 0 && <Button title="上一页搜索结果" secondary disabled={disabled}
+        onPress={() => onSearch({ query, offset: offset - searchPageSize })} />}
+      {results?.hasMore && <Button title="下一页搜索结果" secondary disabled={disabled}
+        onPress={() => onSearch({ query, offset: offset + searchPageSize })} />}
+    </View>}
   </View>;
 }
 

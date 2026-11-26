@@ -1,0 +1,43 @@
+import { requireNativeModule } from 'expo';
+import { AuthError, type AttachmentFileTransport } from './auth';
+
+type NativeAttachmentViewer = {
+  begin(url: string, headers: Record<string, string>): string;
+  response(id: string): Promise<{ status: number; location?: string }>;
+  save(id: string, name: string, size: number): Promise<boolean>;
+  close(id: string): void;
+  discard(id: string): void;
+  open(id: string, mime: string): void;
+};
+
+export const attachmentFileTransport: AttachmentFileTransport = async (url, { headers, signal }) => {
+  const native = requireNativeModule<NativeAttachmentViewer>('MulticaAttachmentViewer');
+  if (signal.aborted) throw new AuthError('network');
+  const id = native.begin(url, headers);
+  const close = () => {
+    signal.removeEventListener('abort', close);
+    native.close(id);
+  };
+  signal.addEventListener('abort', close, { once: true });
+  try {
+    const { status, location } = await native.response(id);
+    return {
+      status,
+      headers: { get: (header: string) => header === 'location' ? location ?? null : null },
+      close,
+      async save(name, size) {
+        try {
+          if (!await native.save(id, name, size)) throw new AuthError('protocol');
+          if (signal.aborted) throw new AuthError('network');
+          return { open: (mime) => native.open(id, mime), discard: () => native.discard(id) };
+        } catch (error) {
+          native.discard(id);
+          throw error instanceof AuthError ? error : new AuthError('network');
+        }
+      },
+    };
+  } catch {
+    close();
+    throw new AuthError('network');
+  }
+};

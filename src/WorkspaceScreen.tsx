@@ -15,7 +15,8 @@ import { getProject } from './projects';
 import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
 import { handOffSidebarFocus } from './sidebarFocus';
-import { useRead } from './useRead';
+import { isAccessError, useRead } from './useRead';
+import { AuthError } from './auth';
 import { WorkspaceSearch, type SearchPosition } from './WorkspaceSearch';
 import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
 import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
@@ -198,6 +199,25 @@ function WorkspaceHub({
   const readProject = useCallback(() => projectId ? getProject(connection, workspace, projectId) : Promise.resolve(undefined),
     [connection, workspace, projectId]);
   const project = useRead(readProject, 20_000, invalidation);
+  const projectRead = useRef<typeof readProject>(undefined);
+  const { getCurrent: getProjectRead, revoke: revokeProject } = project;
+  useLayoutEffect(() => {
+    projectRead.current = readProject;
+    return () => { projectRead.current = undefined; };
+  }, [readProject]);
+  const verifyBoardProject = useCallback(async () => {
+    if (projectRead.current !== readProject) return;
+    const epoch = getProjectRead().epoch;
+    try {
+      await readProject();
+    } catch (error) {
+      if (error instanceof AuthError && isAccessError(error.kind) &&
+          projectRead.current === readProject && getProjectRead().epoch === epoch) {
+        revokeProject(error.kind);
+      }
+      throw error;
+    }
+  }, [readProject, getProjectRead, revokeProject]);
   const projectAvailable = !projectId || !!project.data;
   const projectLost = !!projectId && !!project.error && !project.data;
 
@@ -207,6 +227,7 @@ function WorkspaceHub({
     setRunId('');
     setRelatedBack([]);
     setResourcesOpen(false);
+    setBoardPosition(undefined);
   }, [projectLost]);
 
   useLayoutEffect(() => {
@@ -498,6 +519,7 @@ function WorkspaceHub({
             {projectAvailable && board && projectId !== '' && <ProjectBoard key={projectId}
               workspace={workspace} connection={connection} projectId={projectId} invalidation={invalidation}
               position={boardPosition} onPosition={setBoardPosition}
+              verifyProject={verifyBoardProject}
               disabled={dispatching || !!project.error} onIssue={openIssue} onResetScroll={resetListScroll} />}
             {projectAvailable && !board && <IssueList workspace={workspace} connection={connection} projectId={projectId}
               onOpen={openIssue} invalidation={invalidation} selectedId={issueId}

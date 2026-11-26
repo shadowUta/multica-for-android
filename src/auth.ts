@@ -14,6 +14,13 @@ type Reply = {
   body?: ReadableStream<Uint8Array> | null;
 };
 export type Transport = (url: string, init: Options) => Promise<Reply>;
+export type StagedAttachment = { open(mime: string): void; discard(): void };
+type AttachmentReply = Pick<Reply, 'status' | 'headers'>;
+type AttachmentRequest = Pick<Options, 'headers' | 'signal'>;
+export type AttachmentFileTransport = (url: string, init: AttachmentRequest) => Promise<AttachmentReply & {
+  save(name: string, size: number): Promise<StagedAttachment>;
+  close(): void;
+}>;
 type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
   'forbidden' | 'missing' | 'conflict' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
 
@@ -69,7 +76,8 @@ function readToken(value: unknown): string {
   return value;
 }
 
-export const attachmentSizeLimit = 20 * 1024 * 1024;
+export const attachmentSizeLimit = 100 * 1024 * 1024;
+export const attachmentPreviewLimit = 256 * 1024;
 
 function httpFailure(status: number): Failure {
   return status === 401 ? 'signedOut' : status === 403 ? 'forbidden' :
@@ -100,7 +108,7 @@ async function readAttachmentBytes(response: Reply, size: number) {
   }
 }
 
-export function makeApi(transport: Transport, version: string) {
+export function makeApi(transport: Transport, version: string, fileTransport?: AttachmentFileTransport) {
   function clientHeaders() {
     return {
       'X-Client-Platform': 'mobile',
@@ -115,6 +123,66 @@ export function makeApi(transport: Transport, version: string) {
       return await transport(url, { ...options, credentials: 'omit', redirect: 'manual' });
     } catch {
       throw new AuthError('network');
+    }
+  }
+
+  async function download<R extends AttachmentReply, T>(
+    origin: string, token: string, slug: string, id: string, size: number, verifySession: () => void,
+    signal: AbortSignal | undefined, transfer: {
+      request: (url: string, init: AttachmentRequest) => Promise<R>;
+      read: (reply: R) => Promise<T>;
+      close?: (reply: R) => void;
+      timeout: number;
+    },
+  ): Promise<T> {
+    if (!/^[a-zA-Z0-9_-]+$/.test(id) || !/^[a-zA-Z0-9_-]+$/.test(slug) ||
+        !Number.isSafeInteger(size) || size < 0 || size > attachmentSizeLimit) throw new AuthError('protocol');
+    const url = httpsOrigin(origin) + '/api/attachments/' + id + '/download';
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal?.aborted) throw new AuthError('sessionChange');
+    signal?.addEventListener('abort', abort, { once: true });
+    const timeout = setTimeout(abort, transfer.timeout);
+    const check = () => {
+      if (controller.signal.aborted) throw new AuthError('network');
+      verifySession();
+    };
+    try {
+      const initial = await transfer.request(url, {
+        signal: controller.signal,
+        headers: { ...clientHeaders(), Authorization: `Bearer ${token}`, 'X-Workspace-Slug': slug },
+      });
+      let target: URL;
+      try {
+        check();
+        if (initial.status >= 200 && initial.status < 300) return await transfer.read(initial);
+        if (![301, 302, 303, 307, 308].includes(initial.status)) throw new AuthError(httpFailure(initial.status));
+        const location = initial.headers?.get('location');
+        if (!location || /[\s\\]/.test(location)) throw new AuthError('redirect');
+        try { target = new URL(location, url); } catch { throw new AuthError('redirect'); }
+        if (target.protocol !== 'https:' || !target.hostname || target.username || target.password || target.hash) {
+          throw new AuthError('redirect');
+        }
+      } finally {
+        transfer.close?.(initial);
+      }
+      check();
+      // The signed URL is the only authorization on the storage hop.
+      const redirected = await transfer.request(target.href, { headers: {}, signal: controller.signal });
+      try {
+        check();
+        if (redirected.status >= 300 && redirected.status < 400) throw new AuthError('redirect');
+        if (redirected.status < 200 || redirected.status >= 300) {
+          throw new AuthError(redirected.status === 401 ? 'forbidden' : httpFailure(redirected.status));
+        }
+        return await transfer.read(redirected);
+      } finally {
+        transfer.close?.(redirected);
+      }
+    } finally {
+      controller.abort();
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', abort);
     }
   }
 
@@ -190,37 +258,26 @@ export function makeApi(transport: Transport, version: string) {
       return request(origin, path, method, { token, slug, body, readHeaders });
     },
     async downloadAttachment(
-      origin: string, token: string, slug: string, id: string, size: number, verifySession: () => void,
+      origin: string, token: string, slug: string, id: string, size: number, verifySession: () => void, signal?: AbortSignal,
     ) {
-      if (!/^[a-zA-Z0-9_-]+$/.test(id) || !/^[a-zA-Z0-9_-]+$/.test(slug) ||
-          !Number.isSafeInteger(size) || size < 0 || size > attachmentSizeLimit) throw new AuthError('protocol');
-      const url = httpsOrigin(origin) + '/api/attachments/' + id + '/download';
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30_000);
-      try {
-        const initial = await send(url, {
-          method: 'GET', signal: controller.signal,
-          headers: { ...clientHeaders(), Authorization: `Bearer ${token}`, 'X-Workspace-Slug': slug },
-        });
-        if (initial.ok) return await readAttachmentBytes(initial, size);
-        if (![301, 302, 303, 307, 308].includes(initial.status)) throw new AuthError(httpFailure(initial.status));
-        const location = initial.headers?.get('location');
-        if (!location || /[\s\\]/.test(location)) throw new AuthError('redirect');
-        let target: URL;
-        try { target = new URL(location, url); } catch { throw new AuthError('redirect'); }
-        if (target.protocol !== 'https:' || !target.hostname || target.username || target.password || target.hash) {
-          throw new AuthError('redirect');
-        }
-        verifySession();
-        // Storage or a CDN receives the signed URL alone, even on the same origin.
-        const redirected = await send(target.href, { method: 'GET', headers: {}, signal: controller.signal });
-        if (redirected.status >= 300 && redirected.status < 400) throw new AuthError('redirect');
-        if (!redirected.ok) throw new AuthError(redirected.status === 401 ? 'forbidden' : httpFailure(redirected.status));
-        return await readAttachmentBytes(redirected, size);
-      } finally {
-        controller.abort();
-        clearTimeout(timeout);
-      }
+      if (size > attachmentPreviewLimit) throw new AuthError('protocol');
+      return download(origin, token, slug, id, size, verifySession, signal, {
+        request: (url, init) => send(url, { ...init, method: 'GET' }),
+        read: (reply) => readAttachmentBytes(reply, size),
+        timeout: 30_000,
+      });
+    },
+    downloadAttachmentFile(
+      origin: string, token: string, slug: string, id: string, name: string, size: number,
+      verifySession: () => void, signal?: AbortSignal,
+    ) {
+      if (!fileTransport) throw new AuthError('storage');
+      return download(origin, token, slug, id, size, verifySession, signal, {
+        request: fileTransport,
+        read: (reply) => reply.save(name, size),
+        close: (reply) => reply.close(),
+        timeout: 300_000,
+      });
     },
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));

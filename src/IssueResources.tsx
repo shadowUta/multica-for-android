@@ -1,12 +1,11 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { attachmentSizeLimit, AuthError } from './auth';
+import { attachmentPreviewLimit, attachmentSizeLimit, AuthError, type StagedAttachment } from './auth';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { readIssueAttachments, readRelatedIssues, type IssueAttachment, type Relation } from './related';
 import { getIssue, type Issue } from './issues';
-import { openAttachment } from './openAttachment';
-import { useRead } from './useRead';
+import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 type Props = {
@@ -14,18 +13,27 @@ type Props = {
   refreshIssue: () => Promise<Issue>; onIssue: (id: string, projectId: string | null) => void;
 };
 
+function sameAttachment(a: IssueAttachment, b: IssueAttachment) {
+  return a.id === b.id && a.size === b.size && a.name === b.name && a.mime === b.mime;
+}
+
 export function IssueResources({ workspace, connection, invalidation, issue, disabled, refreshIssue, onIssue }: Props) {
   const { styles } = useContext(ThemeContext);
   const { id, projectId } = issue;
   const scope = useRef({ mounted: false, disabled });
   const action = useRef(false);
+  const pendingFile = useRef<{ file: IssueAttachment; controller: AbortController }>(undefined);
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [result, setResult] = useState('');
   const [preview, setPreview] = useState<{ attachment: IssueAttachment; content: string }>();
   useLayoutEffect(() => {
     scope.current = { mounted: true, disabled };
-    return () => { scope.current = { mounted: false, disabled: true }; };
-  }, [disabled]);
+    return () => {
+      scope.current = { mounted: false, disabled: true };
+      pendingFile.current?.controller.abort();
+    };
+  }, [connection, workspace, id, projectId, disabled, refreshIssue]);
   const verifyIssue = useCallback(async () => {
     const current = await refreshIssue();
     if (current.id !== id || current.projectId !== projectId) throw new AuthError('missing');
@@ -36,6 +44,18 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
     await verifyIssue();
     return files;
   }, [connection, workspace, id, verifyIssue]), 30_000, invalidation);
+  useLayoutEffect(() => {
+    const pending = pendingFile.current;
+    if (pending && (isAccessError(attachments.error) ||
+        (attachments.data && !attachments.data.some((file) => sameAttachment(file, pending.file))))) {
+      pending.controller.abort();
+      setResult('当前账号无权打开，或资源已移除。');
+    }
+    if (preview && (isAccessError(attachments.error) ||
+        (attachments.data && !attachments.data.some((file) => sameAttachment(file, preview.attachment))))) {
+      setPreview(undefined);
+    }
+  }, [attachments.data, attachments.error, preview]);
   const children = useRead(useCallback(async () => {
     const issues = await readRelatedIssues(connection, workspace, id, 'children');
     await verifyIssue();
@@ -84,35 +104,66 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
 
   function openFile(attachment: IssueAttachment) {
     if (attachment.size > attachmentSizeLimit) {
-      setResult('此文件超过 20 MB，手机预览无法打开。');
+      setResult('此文件超过 100 MiB，无法打开。');
       return;
     }
     setPreview(undefined);
     void withAction(async (isCurrent) => {
-      await verifyIssue();
-      const files = await readIssueAttachments(connection, workspace, id);
-      const file = files.find((item) => item.id === attachment.id);
-      if (!file || file.size !== attachment.size || file.name !== attachment.name || file.mime !== attachment.mime) {
-        throw new AuthError('missing');
-      }
-      if (!isCurrent()) return;
-      const bytes = await connection.downloadAttachment(workspace.slug, file.id, file.size);
-      await verifyIssue();
-      if (!isCurrent()) return;
-      if (/^text\//i.test(file.mime) && file.size <= 256 * 1024) {
-        setPreview({ attachment: file, content: new TextDecoder().decode(bytes) });
-      } else {
-        openAttachment(file.name, file.mime, bytes);
+      const controller = new AbortController();
+      pendingFile.current = { file: attachment, controller };
+      setDownloading(true);
+      const { signal } = controller;
+      const epoch = attachments.getCurrent().epoch;
+      let staged: StagedAttachment | undefined;
+      const checkCurrent = () => {
+        if (!isCurrent() || signal.aborted) throw new AuthError('sessionChange');
+        const current = attachments.getCurrent();
+        if (current.epoch !== epoch || (current.result && 'data' in current.result &&
+            !current.result.data.some((file) => sameAttachment(file, attachment)))) throw new AuthError('missing');
+      };
+      const verifyAttachment = async () => {
+        const files = await readIssueAttachments(connection, workspace, id);
+        if (!files.some((file) => sameAttachment(file, attachment))) throw new AuthError('missing');
+        checkCurrent();
+      };
+      const { mime, size, name } = attachment;
+      const inline = /^text\//i.test(mime) && size <= attachmentPreviewLimit;
+      try {
+        await verifyIssue();
+        await verifyAttachment();
+        const bytes = inline ? await connection.downloadAttachment(workspace.slug, attachment.id, size, signal) : undefined;
+        if (!inline) staged = await connection.downloadAttachmentFile(workspace.slug, attachment.id, name, size, signal);
+        checkCurrent();
+        await verifyAttachment();
+        await verifyIssue();
+        checkCurrent();
+        if (bytes) {
+          setPreview({ attachment, content: new TextDecoder().decode(bytes) });
+        } else {
+          staged!.open(mime);
+          staged = undefined;
+        }
+      } catch (error) {
+        if (isCurrent() && !signal.aborted) throw error;
+      } finally {
+        staged?.discard();
+        pendingFile.current = undefined;
+        if (scope.current.mounted) setDownloading(false);
       }
     }, attachments.refresh);
   }
 
-  const shownPreview = !attachments.error && preview && attachments.data?.some((file) => file.id === preview.attachment.id)
+  const shownPreview = !attachments.error && preview &&
+    attachments.data?.some((file) => sameAttachment(file, preview.attachment))
     ? preview : undefined;
   const closePreview = () => setPreview(undefined);
   return <View style={styles.form}>
     {result && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>{result}</Text>}
     {busy && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对并打开资源…</Text>}
+    {downloading && <Button title="取消下载" secondary onPress={() => {
+      pendingFile.current?.controller.abort();
+      setResult('已取消下载。');
+    }} />}
     <ResourceSection label="附件" empty="暂无附件。" snapshot={attachments}>
       {!attachments.error && attachments.data?.map((file) => <ResourceRow key={file.id} title={file.name}
         detail={`${file.mime} · ${file.size.toLocaleString()} B`} label={`打开附件 ${file.name}`}

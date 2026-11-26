@@ -84,6 +84,5 @@ export async function readBoardRows(
   if (response.group_key !== group.key || response.parent_id !== null || response.branch_total !== issues.length ||
       issues.length > boardPageSize || (nextCursor && (!issues.length || nextCursor === cursor)) ||
       new Set(issues.map(({ id }) => id)).size !== issues.length) throw new AuthError('protocol');
-  await getProject(connection, workspace, projectId);
   return { issues, nextCursor };
 }

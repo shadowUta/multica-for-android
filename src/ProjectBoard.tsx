@@ -10,6 +10,7 @@ export type BoardPosition = { groupKey: string; pages: Array<string | null> };
 type BoardProps = {
   workspace: Workspace; connection: WorkspaceConnection; projectId: string; invalidation: number;
   disabled: boolean; onIssue: (id: string) => void; onResetScroll: () => void;
+  verifyProject: () => Promise<void>;
   position?: BoardPosition; onPosition: (position: BoardPosition) => void;
 };
 
@@ -45,7 +46,8 @@ export function ProjectBoard(props: BoardProps) {
   </View>;
 }
 
-function BoardBranch({ workspace, connection, projectId, group, invalidation, disabled, onIssue, onResetScroll, position, onPosition }:
+function BoardBranch({ workspace, connection, projectId, group, invalidation, disabled, onIssue, onResetScroll, position,
+  onPosition, verifyProject }:
   BoardProps & { group: { key: string; status: string; count: number } }) {
   const { styles } = useContext(ThemeContext);
   const { key, status, count } = group;
@@ -58,7 +60,7 @@ function BoardBranch({ workspace, connection, projectId, group, invalidation, di
   const read = useCallback(() => count > 0 || cursor
     ? readBoardRows(connection, workspace, projectId, { key, status }, cursor)
     : Promise.resolve({ issues: [], nextCursor: null }), [count, cursor, connection, workspace, projectId, key, status]);
-  const snapshot = useRead(read, 20_000, invalidation);
+  const snapshot = useRead(read, 20_000, invalidation, verifyProject);
   const data = !snapshot.error && snapshot.data;
   const nextCursor = data && data.nextCursor;
   return <View style={styles.form}>
