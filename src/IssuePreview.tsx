@@ -1,0 +1,180 @@
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AuthError } from './auth';
+import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { previewComment, previewStatus, readPreviewMember } from './workflowPreviews';
+import { listIssueStatuses, type Issue } from './issues';
+import { useRead } from './useRead';
+import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
+
+export type PreviewAction = { kind: 'status' } | {
+  kind: 'comment'; parent?: { id: string; authorId: string; content: string };
+};
+
+type Preview = { revision: number; target: string } & (
+  { kind: 'status'; value: Awaited<ReturnType<typeof previewStatus>> } |
+  { kind: 'comment'; value: Awaited<ReturnType<typeof previewComment>> }
+);
+
+function canPreview(role?: string) {
+  return role === 'owner' || role === 'admin' || role === 'member';
+}
+
+function previewError(error: unknown) {
+  switch (error instanceof AuthError ? error.kind : 'protocol') {
+    case 'forbidden': return '当前账号无权读取此预览。';
+    case 'missing': return '服务找不到当前议题或预览接口。';
+    case 'conflict': return '议题已更新，请核对后重新预览。';
+    case 'network': return '手机无法连接服务。恢复网络后可重新预览。';
+    case 'request': return '服务拒绝了这个目标。请检查工作流或父评论是否仍可用。';
+    default: return '服务未返回可确认的预览。请稍后重试。';
+  }
+}
+
+export type IssuePreviewScope = {
+  workspace: Workspace; connection: WorkspaceConnection; userId: string; issue: Issue;
+  agents?: Agent[]; invalidation: number; refreshIssue: () => Promise<Issue>;
+  statusLabel: (key: string, name?: string) => string;
+};
+
+export function IssuePreview({ action, scope, onClose }: {
+  action: PreviewAction; scope: IssuePreviewScope; onClose: () => void;
+}) {
+  const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
+  const { styles, colors } = useContext(ThemeContext);
+  const [status, setStatus] = useState('');
+  const [draft, setDraft] = useState('');
+  const [focused, setFocused] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<Preview>();
+  const request = useRef<object | null>(null);
+  const inputStyle = useWorkspaceTextStyle([styles.input, styles.descriptionInput, focused && styles.inputFocused]);
+  const loadOptions = useCallback(async () => {
+    const member = await readPreviewMember(connection, workspace, userId);
+    const statuses = action.kind === 'status' && canPreview(member.role)
+      ? await listIssueStatuses(connection, workspace) : [];
+    return { member, statuses };
+  }, [connection, workspace, userId, action.kind]);
+  const options = useRead(loadOptions, 30_000, invalidation);
+  const member = options.error ? undefined : options.data?.member;
+  const statuses = options.data?.statuses.filter((item) => item.key !== issue.status) ?? [];
+  const allowed = canPreview(member?.role);
+  const parent = action.kind === 'comment' ? action.parent : undefined;
+  const title = action.kind === 'status' ? '预览状态流转' : parent ? '预览回复' : '预览评论';
+  const stale = !!result && (result.revision !== issue.revision ||
+    (result.kind === 'status' && !statuses.some((item) => item.key === result.target)));
+  const ready = allowed && !options.loading && issue.revision !== undefined && !busy &&
+    (action.kind === 'status' ? statuses.some((item) => item.key === status) : !!draft.trim());
+
+  useLayoutEffect(() => () => { request.current = null; }, []);
+  useLayoutEffect(() => {
+    if (!allowed) {
+      request.current = null;
+      setBusy(false);
+      setResult(undefined);
+      setError('');
+      setDraft('');
+      setStatus('');
+    }
+  }, [allowed]);
+
+  async function runPreview() {
+    const revision = issue.revision;
+    if (!ready || revision === undefined || request.current) return;
+    const ticket = {};
+    request.current = ticket;
+    setBusy(true);
+    setResult(undefined);
+    setError('');
+    Keyboard.dismiss();
+    async function verify() {
+      if (request.current !== ticket) throw new AuthError('sessionChange');
+      const current = await refreshIssue();
+      if (request.current !== ticket) throw new AuthError('sessionChange');
+      if (current.revision !== revision || current.status !== issue.status || current.projectId !== issue.projectId) {
+        throw new AuthError('conflict');
+      }
+    }
+    try {
+      await verify();
+      const data: Preview = action.kind === 'status'
+        ? { kind: 'status', revision, target: status, value: await previewStatus(connection, workspace, issue, status, verify) }
+        : { kind: 'comment', revision, target: '', value: await previewComment(connection, workspace, issue.id, draft, parent?.id) };
+      await verify();
+      setResult(data);
+    } catch (failure) {
+      if (request.current === ticket) setError(previewError(failure));
+    } finally {
+      if (request.current === ticket) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  function agentName(id: string) {
+    return agents?.find((agent) => agent.id === id)?.name || id;
+  }
+
+  function close() {
+    request.current = null;
+    Keyboard.dismiss();
+    onClose();
+  }
+
+  return <Modal visible animationType="none" onRequestClose={close}>
+    <SafeAreaView style={styles.root} accessibilityViewIsModal>
+      <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
+        <View style={styles.actions}><Button title="关闭预览" secondary onPress={close} /></View>
+        <Text accessibilityRole="header" style={styles.name}>{title}</Text>
+        <Text style={styles.body}>此版本仅提供预览。</Text>
+        {options.loading && !options.data && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对访问权限…</Text>}
+        {options.error && <ReadStatus {...options} label="预览权限" onRefresh={() => void options.refresh()} />}
+        {member && !allowed && <Text accessibilityRole="alert" style={styles.notice}>
+          {member.role === 'guest' ? '访客可阅读获分享项目的讨论，此账号无法使用预览。' : '当前角色无法使用预览。'}
+        </Text>}
+        {allowed && <>
+          {issue.revision === undefined && <Text style={styles.notice}>服务未提供议题修订号，无法核对预览。</Text>}
+          {action.kind === 'status' ? <>
+            <Text style={styles.label}>当前状态 {statusLabel(issue.status, issue.statusName)}</Text>
+            {statuses.length === 0 && <Text style={styles.body}>暂无可预览的其他状态。</Text>}
+            <View style={styles.actions}>
+              {statuses.map((item) => <Button key={item.key} secondary disabled={busy}
+                title={`${item.key === status ? '已选 · ' : ''}${statusLabel(item.key, item.name)}`}
+                onPress={() => { setStatus(item.key); setResult(undefined); setError(''); }} />)}
+            </View>
+          </> : <>
+            {parent && <View style={styles.rowDetails}>
+              <Text style={styles.label}>回复给 {member?.names.get(parent.authorId) || agentName(parent.authorId) || parent.id}</Text>
+              <Text style={styles.body}>{parent.content.slice(0, 180)}</Text>
+            </View>}
+            <TextInput accessibilityLabel="评论内容" multiline maxLength={8000} value={draft} editable={!busy}
+              {...inputStyle} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+              onChangeText={(value) => { setDraft(value.replaceAll('\0', '')); setResult(undefined); setError(''); }} />
+          </>}
+          <Button title={busy ? '正在读取预览…' : '查看预览'} disabled={!ready} onPress={() => void runPreview()} />
+          {(error || stale) && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
+            {error || '议题已更新，请核对后重新预览。'}
+          </Text>}
+          {result && !stale && <View style={styles.detailSection} accessibilityLiveRegion="polite">
+            {result.kind === 'status' ? <>
+              <Text style={styles.label}>目标状态 {statusLabel(result.target, statuses.find((item) => item.key === result.target)?.name)}</Text>
+              <Text style={styles.body}>{result.value.handler
+                ? `接手者 ${result.value.handler.type === 'member'
+                  ? member?.names.get(result.value.handler.id) || result.value.handler.id : agentName(result.value.handler.id)}`
+                : '指派保持不变。'}</Text>
+              <Text style={styles.body}>{result.value.agentId ? `预计启动 ${agentName(result.value.agentId)} 的运行。` : '预计不会启动运行。'}</Text>
+              {result.value.previousRuns > 0 && <Text style={styles.body}>原接手者有 {result.value.previousRuns} 条活动运行。</Text>}
+            </> : <>
+              <Text style={styles.label}>{result.value.agents.length ? '可能唤起的智能体' : '预计不会唤起智能体。'}</Text>
+              {result.value.agents.map((agent) => <Text key={agent.id} style={styles.body}>{agent.name}</Text>)}
+              {result.value.blocked > 0 && <Text style={styles.body}>服务标记了 {result.value.blocked} 个受限的提及目标。</Text>}
+            </>}
+          </View>}
+        </>}
+      </ScrollView>
+    </SafeAreaView>
+  </Modal>;
+}

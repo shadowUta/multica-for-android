@@ -1,27 +1,41 @@
-import { useCallback, useContext, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useState } from 'react';
 import { View } from 'react-native';
 import { listComments, type CommentCursor } from './comments';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
+import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
-export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject }: {
+export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
-  verifyProject?: () => Promise<void>;
+  verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
 }) {
   const { styles } = useContext(ThemeContext);
   const [pages, setPages] = useState<CommentCursor[]>([]);
   const [visible, setVisible] = useState(20);
+  const [compose, setCompose] = useState<{ view: object; parentId?: string }>();
   const cursor = pages.at(-1);
   const read = useCallback(() => listComments(connection, workspace, issueId, cursor),
     [connection, workspace, issueId, cursor]);
   const snapshot = useRead(read, 60_000, invalidation, verifyProject);
   const comments = snapshot.data?.comments;
   const next = snapshot.data?.next;
+  const parent = compose?.parentId ? comments?.find((comment) => comment.id === compose.parentId && !comment.deleted) : undefined;
+  const canPreview = !!previewScope && !!comments && !snapshot.error;
+  const showPreview = canPreview && compose?.view === previewView && (!compose.parentId || !!parent);
+  useLayoutEffect(() => {
+    if (compose && !showPreview) setCompose(undefined);
+  }, [compose, showPreview]);
   return (
     <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>讨论</Text>
       <ReadStatus {...snapshot} label="讨论" onRefresh={() => void snapshot.refresh()} />
+      {canPreview && <View style={styles.actions}>
+        <Button title="预览评论" secondary onPress={() => setCompose({ view: previewView })} />
+      </View>}
+      {showPreview && previewScope && (
+        <IssuePreview action={{ kind: 'comment', parent }} scope={previewScope} onClose={() => setCompose(undefined)} />
+      )}
       {comments?.length === 0 && <Text style={styles.body}>
         {cursor ? '没有更早的讨论。' : '暂无评论。'}
       </Text>}
@@ -34,6 +48,10 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
                 .filter(Boolean).join(' · ')}
           </Text>
           {!comment.deleted && <Text selectable style={styles.body}>{comment.content}</Text>}
+          {!comment.deleted && canPreview && <View style={styles.actions}>
+            <Button title="预览回复" accessibilityLabel={`预览回复 · ${comment.content.trim().slice(0, 80) || comment.id}`}
+              secondary onPress={() => setCompose({ view: previewView, parentId: comment.id })} />
+          </View>}
         </View>
       ))}
       {!!comments && comments.length > visible && <Button title="显示本页更多评论" secondary

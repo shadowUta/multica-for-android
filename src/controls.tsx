@@ -22,13 +22,14 @@ export function Text({ style, allowFontScaling, ref, ...props }: TextProps & { r
   return <NativeText ref={ref} {...props} {...useWorkspaceTextStyle(style, allowFontScaling)} />;
 }
 
-export function Button({ title, onPress, disabled, secondary, testID }: {
-  title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string;
+export function Button({ title, onPress, disabled, secondary, testID, accessibilityLabel }: {
+  title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string; accessibilityLabel?: string;
 }) {
   const { styles } = useContext(ThemeContext);
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
