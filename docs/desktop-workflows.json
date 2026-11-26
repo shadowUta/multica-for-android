@@ -1,0 +1,436 @@
+{
+  "issue": "AETHERA-29",
+  "as_of": "2026-11-26",
+  "upstream": {
+    "name": "@multica/desktop",
+    "version": "0.13.0",
+    "commit": "0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f",
+    "permalink_root": "https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/",
+    "sources": [
+      "apps/desktop/package.json",
+      "apps/docs/content/docs/desktop-app.mdx",
+      "apps/docs/content/docs/tutorial.mdx",
+      "apps/docs/content/docs/members-roles.mdx",
+      "packages/views/layout/app-rail.tsx",
+      "apps/desktop/src/renderer/src/components/workspace-route-layout.tsx",
+      "server/cmd/server/router.go",
+      "server/internal/middleware/workspace.go",
+      "server/internal/middleware/guest.go"
+    ],
+    "published_tutorial": "https://multica.ai/docs/tutorial"
+  },
+  "android": {
+    "previous": "480bce6a7db9f5bd979ddb9a0b2f6700a59384de",
+    "baseline": "2923b272952db6f6f3b18708d000f8a44e623040",
+    "version": "0.3.9",
+    "version_code": 16,
+    "hotfix_pr": "https://github.com/shadowUta/multica-for-android/pull/5",
+    "apk_sha256": "e519be99c03f2c3929453895fe230094396faba7d8703bd2fd3cc7a08945d72c",
+    "evidence_issue": "AETHERA-28",
+    "local_recheck": [
+      "Node 24.19.0 / npm run typecheck",
+      "npm test · 32/32",
+      "npm run test:ui -- --cacheDirectory ../.aethera29-jest · 20/20"
+    ]
+  },
+  "delivery": {
+    "owner": "高质量交付攻关",
+    "implementation": "功能开发",
+    "review": "代码审查",
+    "acceptance": "测试验收",
+    "first_issue": "AETHERA-30",
+    "first_run": "01a21865-4c0f-7312-ae80-eb33405a4000",
+    "gates": [
+      "各批依次通过相应权限与接口核对、独立代码审查和隔离设备验收后启动下一批。",
+      "每批记录私有 Draft PR、准确构建 SHA、同签名预览 APK、散列及覆盖升级结果。",
+      "无头 Pixel 7 / API 36、本地 HTTPS fixture：鉴权、403/404、断线与迟到响应、窄屏/横屏、明暗、键盘、200% 字号、无障碍节点与焦点。TalkBack 实际朗读单列。",
+      "真机蜂窝、OTP、Cloud 角色与撤权另列实测，使用获授权的隔离目标。"
+    ],
+    "milestones": [
+      {
+        "batch": 0,
+        "scope": "已有预览，回归基线"
+      },
+      {
+        "batch": 1,
+        "scope": "项目、项目内查找、议题讨论与既有运行，见 AETHERA-30"
+      },
+      {
+        "batch": 2,
+        "scope": "核对写入授权后支持状态和评论；依赖批 1 的详情与权限隔离"
+      },
+      {
+        "batch": 3,
+        "scope": "工作区搜索、附件和关联、项目工作流与按状态看板；可写状态依赖批 2"
+      },
+      {
+        "batch": 4,
+        "scope": "团队入口、运行设备与运行日志；沿用批 1 的详情边界"
+      },
+      {
+        "batch": 5,
+        "scope": "个人收件箱和聊天，发送依赖调用授权与单次提交验收"
+      },
+      {
+        "batch": 6,
+        "scope": "按部署能力与用户使用频率选择 PR、自动化、文档及设置"
+      }
+    ]
+  },
+  "license": {
+    "sources": [
+      "LICENSE",
+      "NOTICE",
+      "server/ee/LICENSE",
+      "packages/ee/LICENSE"
+    ],
+    "preflight": "AETHERA-26",
+    "disposition": "首批使用 Android 现有组件自行实现，比较交互与服务契约。逐项登记实际复用的代码、图标及字体。UI 衍生涉及名称、标志与版权保留；非 UI 的后端／CLI 等用途涉及署名和用户文档链接。适用分发须交付完整 Part I+II、NOTICE、版权及修改说明。第三方托管或商业嵌入、品牌豁免分别核准；EE 目录单独许可。",
+    "outstanding": "正式交付前由权利负责人确定项目许可、适用品牌与实际 APK 依赖归档。按最终 Metro、Maven/JNI、公共后缀表及现有补丁补齐第三方材料。"
+  },
+  "entries": [
+    {
+      "id": "session",
+      "batch": 0,
+      "status": "已覆盖",
+      "desktop": "工作区切换器／设置",
+      "android": "登录 → 查看工作区 → 切换工作区",
+      "api": [
+        "POST /auth/send-code",
+        "POST /auth/verify-code",
+        "GET /api/me",
+        "GET /api/workspaces"
+      ],
+      "access": "本人会话，切换服务须重新验证；按签入身份列工作区。",
+      "evidence": "0.3.9 auth 与 login 测试；前序 0.1.0 真机 OTP 见 AETHERA-14。",
+      "acceptance": "切账号或服务后旧凭据与页面清除。",
+      "source": "apps/docs/content/docs/members-roles.mdx"
+    },
+    {
+      "id": "issues",
+      "batch": 0,
+      "status": "已覆盖",
+      "desktop": "Work → Issues / Views",
+      "android": "议题 → 关键字、状态、分页 → 详情",
+      "api": [
+        "GET /api/issues",
+        "GET /api/issue-statuses",
+        "GET /api/issues/{id}"
+      ],
+      "access": "限当前成员可见议题；自定义状态使用服务端 key。",
+      "evidence": "0.3.9 src/issues.ts、IssueScreen.tsx；每页 30 条。",
+      "acceptance": "保留查询、页码、阅读位置及旧版入口。",
+      "source": "server/internal/handler/issue.go"
+    },
+    {
+      "id": "create",
+      "batch": 0,
+      "status": "已覆盖",
+      "desktop": "应用栏 → New issue",
+      "android": "议题 → 新建（无项目）",
+      "api": [
+        "GET /api/workspaces/{id}/members",
+        "POST /api/issues"
+      ],
+      "access": "owner/admin/member；guest 和未知身份禁止新建。项目内创建涉及工作流副作用，等待原子契约验证。",
+      "evidence": "AETHERA-20/24；0.3.9 createIssue.test.ts。",
+      "acceptance": "未知提交可按原记录找回，创建后另行确认派发。",
+      "source": "server/internal/handler/issue.go"
+    },
+    {
+      "id": "dispatch",
+      "batch": 0,
+      "status": "已覆盖",
+      "desktop": "Issue → Assignee / Runs",
+      "android": "议题 → 选择智能体和设备 → 确认 → 运行详情",
+      "api": [
+        "POST /api/issues/preview-trigger",
+        "PUT /api/issues/{id}",
+        "GET /api/issues/{id}/active-task",
+        "GET /api/issues/{id}/task-runs",
+        "GET /api/tasks/{taskId}/messages"
+      ],
+      "access": "须能调用该智能体、访问固定绑定且在线的设备；服务端最终决定。guest 无派发权。",
+      "evidence": "0.3.9 #5；AETHERA-28 断连/503 各 1 PUT，重启可追踪。AETHERA-27 有独立的真机服务端记录。",
+      "acceptance": "刷新中仍可确认，未知结果禁止重发；按实际 run 和 Runtime 对账。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "projects",
+      "batch": 1,
+      "status": "可迁移",
+      "desktop": "Work → Projects",
+      "android": "工作 → 项目 → 选择项目或返回全部议题",
+      "api": [
+        "GET /api/projects",
+        "GET /api/projects/{id}"
+      ],
+      "access": "按可见性后分页；guest 只看分享的项目；普通列表不借用 owner 管理接口。",
+      "evidence": "源代码 ListProjects 返回 projects、total、has_more；0.3.9 导航只有议题和运行设备。",
+      "acceptance": "两个同名项目可按 ID 区分，空/断线/撤权可区分；切工作区清理旧选择。",
+      "source": "server/internal/handler/project.go"
+    },
+    {
+      "id": "project-issues",
+      "batch": 1,
+      "status": "可迁移",
+      "desktop": "Projects → 项目议题列表",
+      "android": "项目 → 议题 → 状态和关键字 → 详情 → 返回",
+      "api": [
+        "GET /api/issues?project_id={id}&q={q}&statuses={key}&limit={n}&offset={n}"
+      ],
+      "access": "成员仅见可访问行。服务端过滤；响应验证 workspace_id、project_id；不能只过滤当前页。",
+      "evidence": "源代码 ListIssues 识别 project_id；0.3.9 listIssues 只有关键字、状态和分页。",
+      "acceptance": "A/B 交错请求、第二页、自定义状态、删除项目、旋转返回均保持正确边界。",
+      "source": "server/internal/handler/issue.go"
+    },
+    {
+      "id": "discussion",
+      "batch": 1,
+      "status": "可迁移",
+      "desktop": "Issue → Comments / Runs",
+      "android": "议题详情 → 讨论／运行 → 返回项目列表",
+      "api": [
+        "GET /api/issues/{id}/comments",
+        "GET /api/issues/{id}/task-runs"
+      ],
+      "access": "共享项目的 guest 可读评论；guest 白名单未开放 run 历史。按分区呈现权限。",
+      "evidence": "0.3.9 loadIssueRuns 聚合详情与运行历史；上游评论为数组，分页游标在响应头。",
+      "acceptance": "guest 读正文及讨论，即使 run 返回 403；多线程、删除占位、空结果、网络失败分别展示。",
+      "source": "server/internal/handler/comment.go"
+    },
+    {
+      "id": "transition",
+      "batch": 2,
+      "status": "需契约或授权",
+      "desktop": "Issue → Status / 工作流步骤",
+      "android": "议题 → 更改状态 → 预览接手者和副作用 → 确认",
+      "api": [
+        "GET /api/issues/{id}/workflow-handoff?status={key}",
+        "POST /api/issues/preview-trigger",
+        "PUT /api/issues/{id}"
+      ],
+      "access": "可见议题的非 guest 成员；检查目标部署的状态、工作流及调用授权。",
+      "evidence": "上游 UpdateIssue 接受 expected_revision；applyIssueWorkflow 可能改指派并启动运行。现有派发的单次写入不证明状态编辑权限。",
+      "acceptance": "隔离服务验证允许/拒绝、过期 revision 的 409、状态转移触发一条预期运行、响应丢失只读回。",
+      "source": "server/internal/handler/issue_workflow.go"
+    },
+    {
+      "id": "post-comment",
+      "batch": 2,
+      "status": "需契约或授权",
+      "desktop": "Issue → Comment / Reply",
+      "android": "议题 → 评论、回复 → 显示可能唤起的智能体 → 发送",
+      "api": [
+        "POST /api/issues/{id}/comments/trigger-preview",
+        "POST /api/issues/{id}/comments",
+        "GET /api/issues/{id}/comments/idempotent"
+      ],
+      "access": "普通成员和获分享项目 guest 可评；guest 的智能体提及及预览/回执路由另有限制。编辑/删除另核 author_type+author_id 或 owner/admin。",
+      "evidence": "上游回执按工作区和作者区分；同 key 的目标含议题、父评论和类型，指纹不含正文；保留期 7 天。",
+      "acceptance": "冻结提交内容与 key；隔离验证双击、断连、同 key 重放、撤权和过期；不支持回执的部署只读核对。",
+      "source": "server/internal/handler/comment_idempotency.go"
+    },
+    {
+      "id": "search",
+      "batch": 3,
+      "status": "可迁移",
+      "desktop": "应用栏 → Search",
+      "android": "工作区 → 搜索 → 选择项目或议题",
+      "api": [
+        "GET /api/issues/search",
+        "GET /api/projects/search"
+      ],
+      "access": "按当前会话权限查询；桌面本地索引需部署启用与独立失权清理。",
+      "evidence": "0.3.9 仅有议题内搜索；Desktop 教程的全局搜索可跨入口。",
+      "acceptance": "分别标明项目和议题；切工作区、撤权、乱序结果不泄漏；查无结果可回原页。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "related",
+      "batch": 3,
+      "status": "可迁移",
+      "desktop": "Issue → 附件、子议题和关联",
+      "android": "详情 → 附件／子议题／重复项 → 返回",
+      "api": [
+        "GET /api/issues/{id}/attachments",
+        "GET /api/attachments/{id}/download",
+        "GET /api/issues/{id}/children",
+        "GET /api/issues/{id}/duplicates"
+      ],
+      "access": "逐个资源核对当前账号及项目访问；上传和修改关联另验。",
+      "evidence": "guest 白名单和 router 有对应读取；0.3.9 无这些导航。",
+      "acceptance": "获得授权后打开附件；撤权或目标缺失时回原议题，拒绝外域凭据转发。",
+      "source": "server/internal/middleware/guest.go"
+    },
+    {
+      "id": "board",
+      "batch": 3,
+      "status": "可迁移",
+      "desktop": "Work → Views / Project → Board",
+      "android": "项目 → 列表／按状态看板；窄屏一次查看一组",
+      "api": [
+        "POST /api/issues/table/groups",
+        "POST /api/issues/table/rows",
+        "GET /api/issue-statuses",
+        "GET /api/issue-workflows"
+      ],
+      "access": "读取范围继承项目；workspace 目录和项目工作流共同约束状态。guest 的共享视图列表可为空。",
+      "evidence": "桌面有 BoardView；Android 现有列表对当前页分组，不代表整板或总数。",
+      "acceptance": "组计数与服务端一致；超一页、空组、键盘选择、200% 字号均可导航；状态写操作复用批 2。",
+      "source": "packages/views/issues/components/board-view.tsx"
+    },
+    {
+      "id": "devices",
+      "batch": 0,
+      "status": "已覆盖",
+      "desktop": "Team → Runtimes / Agents",
+      "android": "运行设备 → 展开查看绑定智能体",
+      "api": [
+        "GET /api/runtimes",
+        "GET /api/agents"
+      ],
+      "access": "owner/admin 不自动获得智能体调用权；guest 的 Runtime 列表可为空。",
+      "evidence": "0.3.9 workspaces.ts 校验归属、可见性、绑定和在线状态。",
+      "acceptance": "设备离线或改绑时禁止派发；实际位置来自 run。",
+      "source": "server/internal/middleware/guest.go"
+    },
+    {
+      "id": "team-runs",
+      "batch": 4,
+      "status": "可迁移",
+      "desktop": "Team → Agents / Runtimes → Run",
+      "android": "团队 → 智能体／设备 → 执行进度与消息",
+      "api": [
+        "GET /api/agents/{id}",
+        "GET /api/runtimes",
+        "GET /api/issues/{id}/task-runs",
+        "GET /api/tasks/{taskId}/messages"
+      ],
+      "access": "返回可见资源；输出须归属同一 issue、task。取消需另测目标角色与部署。",
+      "evidence": "已有逐议题运行、错误和最近文本；独立智能体入口与更完整日志仍待实现。",
+      "acceptance": "只读运行中的新增消息、顺序/去重、失败原因、重连；其他议题的消息不显示。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "inbox",
+      "batch": 5,
+      "status": "可迁移",
+      "desktop": "Work → Inbox",
+      "android": "工作 → 收件箱 → 原议题或讨论",
+      "api": [
+        "GET /api/inbox",
+        "GET /api/inbox/unread-count",
+        "POST /api/inbox/{id}/read"
+      ],
+      "access": "本人收件箱；已读写回按目标服务验证并与只读导航分开。",
+      "evidence": "router 公开未读计数和按项已读；0.3.9 无收件箱。",
+      "acceptance": "两个身份、未读分页、已撤权的目标和离线重开；未读数与服务端一致。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "chat",
+      "batch": 5,
+      "status": "需契约或授权",
+      "desktop": "Chat / Ask Multica",
+      "android": "聊天 → 本人可见会话 → 消息",
+      "api": [
+        "GET /api/chat/sessions",
+        "GET /api/chat/sessions/{sessionId}/messages/page",
+        "POST /api/chat/sessions/{sessionId}/messages"
+      ],
+      "access": "访问会话并拥有对应调用权；guest 的会话列表可返回空。发送可能启动付费运行。",
+      "evidence": "有独立会话及消息接口，Android 没有发送恢复契约。",
+      "acceptance": "先验只读历史和会话隔离；发送须验证断线不重复启动及正文回显。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "pr",
+      "batch": 6,
+      "status": "可迁移",
+      "desktop": "Issue → Pull requests",
+      "android": "议题 → 关联 PR 状态",
+      "api": [
+        "GET /api/issues/{id}/pull-requests"
+      ],
+      "access": "可见议题与已同步集成；手机只读服务端关联和快照。",
+      "evidence": "AETHERA-28 记录 #5，平台链接表曾为空；实际存在的 PR 和同步状态可能不同步。",
+      "acceptance": "无关联、未同步、过期快照和已合并分别呈现；无需手机 GitHub 凭据。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "automation",
+      "batch": 6,
+      "status": "需契约或授权",
+      "desktop": "Auto → Autopilots / Issue → Wakeups / Quick Actions",
+      "android": "议题 → 自动化与触发历史，后评估手动执行",
+      "api": [
+        "GET /api/autopilots",
+        "GET /api/issues/{id}/wakeups",
+        "POST /api/issues/{id}/quick-actions/{quickActionId}/run"
+      ],
+      "access": "须检查规则所有权、范围及运行授权；启动、修改或关闭规则影响后续任务。",
+      "evidence": "上游有读取和触发端点，首版未提供。",
+      "acceptance": "只读状态与历史先核对；无运行授权或未知副作用时不发送执行请求。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "docs",
+      "batch": 6,
+      "status": "需契约或授权",
+      "desktop": "Work → Docs",
+      "android": "工作 → 文档树 → 阅读",
+      "api": [
+        "GET /api/docs",
+        "GET /api/docs/{id}",
+        "GET /api/docs/search"
+      ],
+      "access": "需 docs_v1、工作区身份及文档可见性；协同编辑要另验票据及版本。",
+      "evidence": "router 以 RequireDocsV1 包围文档路由。",
+      "acceptance": "关闭功能、空树、失权、读取成功四种结果可区分。",
+      "source": "server/cmd/server/router.go"
+    },
+    {
+      "id": "team-config",
+      "batch": 6,
+      "status": "暂缓",
+      "desktop": "Team → Squads / Skills；Settings → Members / Code",
+      "android": "保留账号设置；团队配置与第三方集成暂缓",
+      "api": [
+        "GET /api/squads",
+        "GET /api/skills",
+        "GET /api/workspaces/{id}/members"
+      ],
+      "access": "配置会影响团队或连接外部资源，按对象所有者及管理权限审查。",
+      "evidence": "教程含配置流程；手机高频派发和读取不依赖编辑配置。",
+      "acceptance": "如纳入批次，先取目标权限与用户任务，再以隔离对象验证读写双方。",
+      "source": "apps/docs/content/docs/tutorial.mdx"
+    },
+    {
+      "id": "host",
+      "batch": null,
+      "status": "宿主限定",
+      "desktop": "Desktop → 内置 daemon、选目录、安装工具和应用更新",
+      "android": "运行设备 → 查看远端状态；宿主的安装与本机路径选择保留在该设备",
+      "api": [
+        "GET /api/runtimes"
+      ],
+      "access": "电脑由其持有人注册并管理；手机仅用 Multica 会话。",
+      "evidence": "Desktop 文档及 daemon-manager.ts 说明机器本地进程与配置。",
+      "acceptance": "移动端流程不依赖连接电脑本地路径或终端。",
+      "source": "apps/docs/content/docs/desktop-app.mdx"
+    },
+    {
+      "id": "desktop-input",
+      "batch": null,
+      "status": "暂缓",
+      "desktop": "Desktop → 每工作区标签、全局快捷键及语音输入",
+      "android": "系统返回／列表详情／Android 输入法；独立桌面标签与录音暂缓",
+      "api": [],
+      "access": "保持当前账号和工作区边界。桌面语音历史属于本机数据。",
+      "evidence": "Desktop 文档列出标签、录音历史和快捷键；现有 Android 导航支持列表返回。",
+      "acceptance": "窄屏焦点返回来源，宽屏保留选中项，系统键盘可收起和继续输入。",
+      "source": "apps/docs/content/docs/desktop-app.mdx"
+    }
+  ]
+}
