@@ -7,16 +7,18 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { makeApi, type AuthError } from './auth';
-import { PreviewSession } from './session';
+import { PreviewSession, type SessionStorage } from './session';
 import { previewTheme } from './theme';
 import { Button, ThemeContext } from './controls';
 import { WorkspaceScreen } from './WorkspaceScreen';
+import config from '../app.json';
 
 const storageKey = 'multica.preview.session.v1';
-const session = new PreviewSession(makeApi(expoFetch, '0.1.2'), {
-  read: () => getItemAsync(storageKey),
-  write: (value) => setItemAsync(storageKey, value),
+const storageFor = (key: string): SessionStorage => ({
+  read: () => getItemAsync(key),
+  write: (value) => setItemAsync(key, value),
 });
+const session = new PreviewSession(makeApi(expoFetch, config.expo.version), storageFor(storageKey));
 
 const messages: Record<AuthError['kind'], string> = {
   address: '请输入 HTTPS 服务源地址，例如 https://multica.example.com，地址无需路径。',
@@ -26,6 +28,7 @@ const messages: Record<AuthError['kind'], string> = {
   signedOut: '会话已失效，请重新登录。',
   forbidden: '此账号当前无法访问服务。请检查账号权限。',
   missing: '服务未找到请求的资源。请检查服务地址及部署版本。',
+  conflict: '数据已被更新，请刷新后再试。',
   rateLimit: '请求过于频繁，请稍后重试。',
   server: '服务暂时不可用，请稍后重试。',
   protocol: '服务返回了无法识别的数据，请确认该地址支持 Multica 移动 API。',
@@ -177,9 +180,10 @@ function LoginForm({ busy }: { busy: boolean }) {
   );
 }
 
-function AccountWorkspaces({ userId, onClose }: { userId: string; onClose: () => void }) {
+function AccountWorkspaces({ userId, origin, onClose }: { userId: string; origin: string; onClose: () => void }) {
   const [connection] = useState(() => session.workspaceConnection());
-  return <WorkspaceScreen connection={connection} userId={userId} onClose={onClose} />;
+  return <WorkspaceScreen connection={connection} userId={userId} origin={origin}
+    storageFor={storageFor} onClose={onClose} />;
 }
 
 function Preview() {
@@ -272,7 +276,8 @@ function Preview() {
           ) : phase === 'login' ? (
             <LoginForm key={origin} busy={busy} />
           ) : phase === 'account' && user ? (
-            browsing ? <AccountWorkspaces key={user.id} userId={user.id} onClose={closeWorkspaces} /> :
+            browsing ? <AccountWorkspaces key={origin + ':' + user.id} origin={origin} userId={user.id}
+              onClose={closeWorkspaces} /> :
             <View style={styles.form}>
               <View style={styles.account}>
                 <Text style={styles.name}>{user.name || user.email}</Text>

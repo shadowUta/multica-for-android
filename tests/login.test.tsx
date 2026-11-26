@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import React from 'react';
-import { BackHandler, Dimensions, useColorScheme } from 'react-native';
+import { AppState, BackHandler, Dimensions, useColorScheme } from 'react-native';
 import App from '../src/App';
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
@@ -19,6 +19,7 @@ const account = { id: 'account-1', email, name: 'Test Account' };
 const fetchMock = jest.mocked(expoFetch);
 const getItem = jest.mocked(getItemAsync);
 const setItem = jest.mocked(setItemAsync);
+const appStateDescriptor = Object.getOwnPropertyDescriptor(AppState, 'currentState');
 
 function reply(data: object, status = 200) {
   return {
@@ -35,7 +36,10 @@ beforeEach(() => {
   setItem.mockResolvedValue(undefined);
 });
 
-afterEach(() => { jest.restoreAllMocks(); });
+afterEach(() => {
+  jest.restoreAllMocks();
+  if (appStateDescriptor) Object.defineProperty(AppState, 'currentState', appStateDescriptor);
+});
 
 test.each<{ mode: 'light' | 'dark'; backgroundColor: string; errorColor: string }>([
   { mode: 'light', backgroundColor: '#ffffff', errorColor: '#9f2028' },
@@ -169,4 +173,95 @@ test('opens scoped Runtime and agent data and clears it when access is revoked',
   expect(await screen.findByText('当前账号无权访问，或资源已移除。')).toBeOnTheScreen();
   expect(screen.queryByText('Desktop')).not.toBeOnTheScreen();
   expect(screen.queryByText('Runner')).not.toBeOnTheScreen();
+});
+
+test('confirms a scoped dispatch once and shows the server-recorded Runtime when it differs', async () => {
+  Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+  const socket = { send: jest.fn(), close: jest.fn() } as unknown as WebSocket;
+  const websocket = jest.spyOn(globalThis, 'WebSocket').mockImplementation(() => socket);
+  const stored = new Map([
+    ['multica.preview.session.v1', JSON.stringify({ origin, token: 'test-token', userId: account.id })],
+  ]);
+  getItem.mockImplementation(async (key) => stored.get(key) ?? null);
+  setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
+  const workspace = { id: 'ws-1', slug: 'test-space', name: 'Test Space' };
+  const issue = {
+    id: 'issue-1', identifier: 'TEST-5', title: 'Preview task', status: 'todo', workspace_id: workspace.id,
+    revision: 5, assignee_id: null, assignee_type: null,
+  };
+  const runtimes = [
+    { id: 'r-a', workspace_id: workspace.id, name: 'Desktop A', status: 'online', owner_id: account.id },
+    { id: 'r-b', workspace_id: workspace.id, name: 'Desktop B', status: 'online', owner_id: account.id },
+  ];
+  const assignedIssue = { ...issue, revision: 6, assignee_id: 'agent-1', assignee_type: 'agent' };
+  const run = {
+    id: 'task-1', workspace_id: workspace.id, issue_id: issue.id, agent_id: 'agent-1',
+    runtime_id: 'r-b', status: 'failed', started_at: '2026-11-25T18:00:00Z',
+    error: 'Controlled failure', failure_reason: 'test_failure',
+    attribution: {
+      source: 'direct_human', precise: true, originator: { id: account.id },
+      evidence: { kind: 'issue_assignment', ref_id: issue.id },
+    },
+  };
+  let writes = 0;
+  fetchMock.mockImplementation(async (input, options) => {
+    const path = String(input).slice(origin.length);
+    const agent = {
+      id: 'agent-1', workspace_id: workspace.id, name: 'Test Runner', owner_id: account.id,
+      runtime_id: writes ? 'r-b' : 'r-a', runtime_bound: true,
+    };
+    switch (path) {
+      case '/api/me': return reply(account);
+      case '/api/workspaces': return reply([workspace]);
+      case '/api/runtimes': return reply(runtimes);
+      case '/api/agents': return reply([agent]);
+      case '/api/agents/agent-1': return reply(agent);
+      case '/api/issues?limit=30&offset=0': return reply({ issues: [issue], total: 1 });
+      case '/api/issues/issue-1/active-task': return reply({ tasks: [] });
+      case '/api/issues/issue-1/task-runs': return reply(writes ? [run] : []);
+      case '/api/issues/preview-trigger':
+        return reply({ total_count: 1, triggers: [{ issue_id: issue.id, agent_id: agent.id }] });
+      case '/api/issues/issue-1':
+        if (options?.method !== 'PUT') return reply(writes ? assignedIssue : issue);
+        writes += 1;
+        return reply({
+          ...assignedIssue, run_outcome: { target_type: 'agent', target_id: agent.id, status: 'queued' },
+        });
+      case '/api/tasks/task-1/messages':
+        return reply([{ task_id: run.id, issue_id: issue.id, seq: 1, type: 'text', content: 'Evidence output' }]);
+      default: throw new Error('Unexpected mock request ' + path);
+    }
+  });
+  render(<App />);
+  fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
+  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  await waitFor(() => expect(websocket).toHaveBeenCalledWith(
+    'wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=0.2.0',
+  ));
+  act(() => {
+    socket.onopen?.(new Event('open'));
+    socket.onmessage?.({ data: '{"type":"auth_ack"}' } as MessageEvent);
+  });
+  expect(socket.send).toHaveBeenCalledWith('{"type":"auth","payload":{"token":"test-token"}}');
+  fireEvent.press(await screen.findByRole('button', { name: '议题' }));
+  fireEvent.press(await screen.findByRole('button', { name: /TEST-5 · Preview task/ }));
+  fireEvent.press(await screen.findByRole('button', { name: 'Desktop A · 在线' }));
+  fireEvent.press(await screen.findByRole('button', { name: 'Test Runner' }));
+  expect(screen.getByText('Test Runner → Desktop A')).toBeOnTheScreen();
+  expect(writes).toBe(0);
+  const submit = screen.getByRole('button', { name: '确认并派发' });
+  act(() => {
+    fireEvent.press(submit);
+    fireEvent.press(submit);
+  });
+  const details = await screen.findByRole('button', { name: '查看可能关联的运行' });
+  await waitFor(() => expect(screen.getByText(/当前绑定或可用权限已变更/)).toBeOnTheScreen());
+  expect(writes).toBe(1);
+  fireEvent.press(details);
+  expect(await screen.findByText('Controlled failure')).toBeOnTheScreen();
+  expect(screen.getByText(/服务端记录的执行 Runtime.*Desktop B/s)).toBeOnTheScreen();
+  expect(screen.getByText('运行记录中的 Runtime 与提交时选择的设备不同。')).toBeOnTheScreen();
+  expect(await screen.findByText('Evidence output')).toBeOnTheScreen();
+  fireEvent.press(screen.getByRole('button', { name: '返回议题' }));
+  expect(await screen.findByRole('header', { name: '运行历史' })).toBeOnTheScreen();
 });

@@ -11,7 +11,7 @@ type Options = {
 type Reply = { status: number; ok: boolean; text(): Promise<string> };
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
-  'forbidden' | 'missing' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
+  'forbidden' | 'missing' | 'conflict' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
 
 export class AuthError extends Error {
   readonly kind: Failure;
@@ -108,6 +108,7 @@ export function makeApi(transport: Transport, version: string) {
       if (response.status === 401) throw new AuthError('signedOut');
       if (response.status === 403) throw new AuthError('forbidden');
       if (response.status === 404) throw new AuthError('missing');
+      if (response.status === 409) throw new AuthError('conflict');
       if (response.status === 429) throw new AuthError('rateLimit');
       if (response.status >= 500) throw new AuthError('server');
       if (!response.ok) throw new AuthError('request');

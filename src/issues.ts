@@ -1,0 +1,138 @@
+import { AuthError, object } from './auth.ts';
+import {
+  assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceConnection,
+} from './workspaces.ts';
+
+export type Issue = {
+  id: string;
+  identifier: string;
+  title: string;
+  status: string;
+  revision?: number;
+  assigneeId: string;
+  assigneeType: string;
+  assignmentKnown: boolean;
+};
+
+export type Run = {
+  id: string;
+  agentId: string;
+  runtimeId: string;
+  status: string;
+  startedAt: string;
+  createdAt: string;
+  completedAt: string;
+  result: string;
+  error: string;
+  reason: string;
+  originatorId: string;
+  retryOf: string;
+  directAssignment: boolean;
+};
+
+export const issuePageSize = 30;
+
+function readIssue(row: Record<string, unknown>, workspace: Workspace): Issue {
+  assertWorkspace(row, workspace);
+  return {
+    id: requiredString(row.id),
+    identifier: requiredString(row.identifier),
+    title: requiredString(row.title),
+    status: textField(row.status_name) || requiredString(row.status),
+    revision: typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1
+      ? row.revision : undefined,
+    assigneeId: textField(row.assignee_id),
+    assigneeType: textField(row.assignee_type),
+    assignmentKnown: (row.assignee_id === null || typeof row.assignee_id === 'string') &&
+      (row.assignee_type === null || typeof row.assignee_type === 'string'),
+  };
+}
+
+export function issuePath(issueId: string) {
+  // Every resource ID in these paths originates from a scoped server response.
+  if (!/^[a-zA-Z0-9_-]+$/.test(issueId)) throw new AuthError('protocol');
+  return '/api/issues/' + issueId;
+}
+
+export async function listIssues(connection: WorkspaceConnection, workspace: Workspace, query: string, page: number) {
+  const search = query ? '&q=' + encodeURIComponent(query) : '';
+  const data = object(await connection.request(
+    `/api/issues?limit=${issuePageSize}&offset=${page * issuePageSize}${search}`, 'GET', workspace.slug,
+  ));
+  if (typeof data.total !== 'number' || !Number.isSafeInteger(data.total) || data.total < 0) {
+    throw new AuthError('protocol');
+  }
+  return { total: data.total, issues: rows(data.issues).map((row) => readIssue(row, workspace)) };
+}
+
+export async function getIssue(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {
+  const issue = readIssue(object(await connection.request(issuePath(issueId), 'GET', workspace.slug)), workspace);
+  if (issue.id !== issueId) throw new AuthError('protocol');
+  return issue;
+}
+
+function readableResult(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'string') return value.slice(0, 16_000);
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const row = object(value);
+    const summary = textField(row.summary) || textField(row.text) || textField(row.output);
+    if (summary) return summary.slice(0, 16_000);
+  }
+  return JSON.stringify(value).slice(0, 16_000);
+}
+
+function readRun(row: Record<string, unknown>, workspace: Workspace, issueId: string): Run {
+  assertWorkspace(row, workspace);
+  if (row.issue_id !== issueId) throw new AuthError('protocol');
+  const attribution = row.attribution ? object(row.attribution) : {};
+  const originator = attribution.originator ? object(attribution.originator) : {};
+  const evidence = attribution.evidence ? object(attribution.evidence) : {};
+  return {
+    id: requiredString(row.id),
+    agentId: textField(row.agent_id),
+    runtimeId: textField(row.runtime_id),
+    status: requiredString(row.status),
+    createdAt: textField(row.created_at),
+    startedAt: textField(row.started_at),
+    completedAt: textField(row.completed_at),
+    result: readableResult(row.result),
+    error: textField(row.error).slice(0, 4_000),
+    reason: textField(row.failure_reason),
+    originatorId: textField(originator.id),
+    retryOf: textField(attribution.retry_of_task_id),
+    directAssignment: attribution.source === 'direct_human' && attribution.precise === true &&
+      evidence.kind === 'issue_assignment' && evidence.ref_id === issueId &&
+      !attribution.retry_of_task_id && !attribution.rerun_of_task_id &&
+      !attribution.delegated_from_task_id && !row.trigger_comment_id,
+  };
+}
+
+export async function loadIssueRuns(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {
+  const issue = await getIssue(connection, workspace, issueId);
+  const path = issuePath(issueId);
+  const [activeResponse, historyResponse] = await Promise.all([
+    connection.request(path + '/active-task', 'GET', workspace.slug),
+    connection.request(path + '/task-runs', 'GET', workspace.slug),
+  ]);
+  const active = rows(object(activeResponse).tasks).map((row) => readRun(row, workspace, issueId));
+  const history = rows(historyResponse).map((row) => readRun(row, workspace, issueId));
+  const runs = new Map([...active, ...history].map((run) => [run.id, run]));
+  return { issue, active, runs: [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
+}
+
+export async function loadRunMessages(
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, runId: string,
+) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(runId)) throw new AuthError('protocol');
+  const response = await connection.request(`/api/tasks/${runId}/messages`, 'GET', workspace.slug);
+  const messages = new Map<number, string>();
+  for (const row of rows(response)) {
+    if (row.issue_id !== issueId || row.task_id !== runId ||
+        typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq)) throw new AuthError('protocol');
+    if (row.type === 'text' && typeof row.content === 'string' && row.content.trim()) {
+      messages.set(row.seq, row.content.slice(0, 8_000));
+    }
+  }
+  return [...messages.entries()].sort(([a], [b]) => a - b).slice(-30);
+}

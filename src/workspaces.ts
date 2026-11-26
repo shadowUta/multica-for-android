@@ -17,6 +17,13 @@ export type Agent = {
   runtimeId: string;
   callable: boolean;
 };
+export type Devices = Awaited<ReturnType<typeof loadDevices>>;
+
+export function runtimeStatus(runtime: Runtime) {
+  if (runtime.status === 'online') return '在线';
+  if (runtime.status === 'offline') return '离线';
+  return `服务端状态：${runtime.status}`;
+}
 
 export function requiredString(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) throw new AuthError('protocol');
@@ -52,8 +59,8 @@ export function readRuntime(row: Record<string, unknown>, workspace: Workspace, 
     device: textField(row.device_info),
     status: requiredString(row.status),
     lastSeen: textField(row.last_seen_at),
-    selectable: row.owner_id === userId || row.visibility === 'public' ||
-      (Array.isArray(row.shared_with) && row.shared_with.includes(userId)),
+    selectable: !!textField(row.owner_id) && (row.owner_id === userId || row.visibility === 'public' ||
+      (row.visibility === 'private' && Array.isArray(row.shared_with) && row.shared_with.includes(userId))),
   };
 }
 
@@ -63,7 +70,7 @@ export function readAgent(row: Record<string, unknown>, workspace: Workspace, us
     row.owner_id === userId || (row.permission_mode === 'public_to' &&
       Array.isArray(row.invocation_targets) && row.invocation_targets.some((value: unknown) => {
         const target = object(value);
-        return target.target_type === 'workspace' ||
+        return (target.target_type === 'workspace' && target.target_id === workspace.id) ||
           (target.target_type === 'member' && target.target_id === userId);
       }))
   );

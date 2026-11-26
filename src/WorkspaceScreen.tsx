@@ -1,39 +1,20 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Text, View } from 'react-native';
-import { Button, ThemeContext } from './controls';
+import { Button, ReadStatus, ThemeContext } from './controls';
+import { dispatchKey } from './dispatch';
+import { IssueList, IssueScreen } from './IssueScreen';
+import { useWorkspaceRealtime } from './realtime';
+import type { SessionStorage } from './session';
 import { useRead } from './useRead';
-import { listWorkspaces, loadDevices, type Runtime, type Workspace, type WorkspaceConnection } from './workspaces';
+import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
 
-export function runtimeStatus(runtime: Runtime) {
-  if (runtime.status === 'online') return '在线';
-  if (runtime.status === 'offline') return '离线';
-  return `服务端状态：${runtime.status}`;
-}
+type DeviceSnapshot = ReturnType<typeof useRead<Awaited<ReturnType<typeof loadDevices>>>>;
+type StorageFactory = (key: string) => SessionStorage;
 
-export function ReadStatus({ error, loading, updated, onRefresh }: {
-  error?: string; loading: boolean; updated: number; onRefresh: () => void;
+function Devices({ workspace, snapshot }: {
+  workspace: Workspace; snapshot: DeviceSnapshot;
 }) {
   const { styles } = useContext(ThemeContext);
-  const accessLost = error === 'forbidden' || error === 'missing';
-  return (
-    <View style={styles.field}>
-      {error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
-        {accessLost ? '当前账号无权访问，或资源已移除。' :
-          error === 'network' ? '手机无法连接服务。' : '无法读取数据，请检查服务或稍后重试。'}
-        {updated ? ' 下方为上次获取的数据。' : ''}
-      </Text>}
-      {updated > 0 && <Text style={styles.body}>上次同步 {new Date(updated).toLocaleTimeString()}</Text>}
-      <Button title={loading ? '正在刷新…' : '刷新'} secondary disabled={loading} onPress={onRefresh} />
-    </View>
-  );
-}
-
-function Devices({ workspace, connection, userId }: {
-  workspace: Workspace; connection: WorkspaceConnection; userId: string;
-}) {
-  const { styles } = useContext(ThemeContext);
-  const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
-  const snapshot = useRead(read);
   const devices = snapshot.data;
   return (
     <View style={styles.form}>
@@ -60,17 +41,27 @@ function Devices({ workspace, connection, userId }: {
   );
 }
 
-export function WorkspaceScreen({ connection, userId, onClose }: {
-  connection: WorkspaceConnection; userId: string; onClose: () => void;
+function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwitch, invalidation, onInvalidate }: {
+  workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
+  onSwitch: () => void; invalidation: number; onInvalidate: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  const [workspace, setWorkspace] = useState<Workspace>();
-  const read = useCallback(() => listWorkspaces(connection), [connection]);
-  const snapshot = useRead(read);
+  const [tab, setTab] = useState<'devices' | 'issues'>('devices');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const [issueId, setIssueId] = useState('');
+  const [runId, setRunId] = useState('');
+  const [dispatching, setDispatching] = useState(false);
+  const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
+  const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
+  const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
+  const devices = useRead(read, 20_000, invalidation);
   const back = useCallback(() => {
-    if (workspace) setWorkspace(undefined);
-    else onClose();
-  }, [workspace, onClose]);
+    if (dispatching) return;
+    if (runId) setRunId('');
+    else if (issueId) setIssueId('');
+    else onSwitch();
+  }, [dispatching, runId, issueId, onSwitch]);
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
@@ -80,13 +71,90 @@ export function WorkspaceScreen({ connection, userId, onClose }: {
   return (
     <View style={styles.form}>
       <View style={styles.actions}>
-        <Button title={workspace ? '切换工作区' : '返回账号'} secondary onPress={back} />
+        <Button title={runId ? '返回议题' : issueId ? '返回议题列表' : '切换工作区'}
+          secondary onPress={back} disabled={dispatching} />
       </View>
-      {workspace ? <Devices key={workspace.id} workspace={workspace} connection={connection} userId={userId} /> : <>
+      {!issueId && <View style={styles.actions}>
+        <Button title="运行设备" secondary={tab !== 'devices'} onPress={() => setTab('devices')} />
+        <Button title="议题" secondary={tab !== 'issues'} onPress={() => setTab('issues')} />
+      </View>}
+      {issueId ? (
+        <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
+          runId={runId} onRun={setRunId} invalidation={invalidation} storageKey={storageKey}
+          dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
+          setDispatching={setDispatching} onInvalidate={onInvalidate} />
+      ) : tab === 'issues' ? (
+        <IssueList key={`${query}:${page}`} workspace={workspace} connection={connection} onOpen={setIssueId}
+          invalidation={invalidation} query={query} page={page} onPage={setPage}
+          onSearch={(value) => { setQuery(value); setPage(0); }} />
+      ) : <Devices workspace={workspace} snapshot={devices} />}
+    </View>
+  );
+}
+
+export function WorkspaceScreen({ connection, userId, origin, storageFor, onClose }: {
+  connection: WorkspaceConnection; userId: string; origin: string; storageFor: StorageFactory; onClose: () => void;
+}) {
+  const { styles } = useContext(ThemeContext);
+  const [selected, setSelected] = useState('');
+  const [invalidation, setInvalidation] = useState(0);
+  const [storageError, setStorageError] = useState(false);
+  const selectionVersion = useRef(0);
+  const selectionWrite = useRef(Promise.resolve());
+  const selection = useMemo(() => storageFor(dispatchKey(origin, userId, '', '')), [storageFor, origin, userId]);
+  const read = useCallback(() => listWorkspaces(connection), [connection]);
+  const snapshot = useRead(read, 20_000, invalidation);
+  const workspace = snapshot.data?.find((item) => item.id === selected);
+  // The workspace picker refreshes independently of the mounted resource screen.
+  // Reuse the same object on unchanged server responses so polling does not reset navigation.
+  const selectedId = workspace?.id;
+  const selectedSlug = workspace?.slug;
+  const selectedName = workspace?.name;
+  const activeWorkspace = useMemo(() => selectedId && selectedSlug && selectedName
+    ? { id: selectedId, slug: selectedSlug, name: selectedName } : undefined,
+  [selectedId, selectedSlug, selectedName]);
+  const onInvalidate = useCallback(() => setInvalidation((value) => value + 1), []);
+  useWorkspaceRealtime(connection, origin, activeWorkspace?.slug ?? '', onInvalidate);
+
+  useEffect(() => {
+    let live = true;
+    const version = selectionVersion.current;
+    void selection.read().then((value) => {
+      if (live && version === selectionVersion.current && value) setSelected(value);
+    }).catch(() => { if (live && version === selectionVersion.current) setStorageError(true); });
+    return () => { live = false; };
+  }, [selection]);
+
+  const choose = useCallback((id: string) => {
+    const version = ++selectionVersion.current;
+    setSelected(id);
+    setStorageError(false);
+    selectionWrite.current = selectionWrite.current.then(() => selection.write(id)).catch(() => {
+      if (version === selectionVersion.current) setStorageError(true);
+    });
+  }, [selection]);
+  const switchWorkspace = useCallback(() => choose(''), [choose]);
+
+  useEffect(() => {
+    if (activeWorkspace) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
+    return () => listener.remove();
+  }, [activeWorkspace, onClose]);
+
+  return (
+    <View style={styles.form}>
+      {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
+      {activeWorkspace ? <WorkspaceHub key={activeWorkspace.id + ':' + activeWorkspace.slug}
+        workspace={activeWorkspace} connection={connection} origin={origin} userId={userId} storageFor={storageFor}
+        onSwitch={switchWorkspace} invalidation={invalidation} onInvalidate={onInvalidate} /> : <>
+        <Button title="返回账号" secondary onPress={onClose} />
         <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
+        {selected && snapshot.data && !workspace && <Text accessibilityRole="alert" style={styles.notice}>
+          当前账号无权访问，或资源已移除。
+        </Text>}
         {snapshot.data?.length === 0 && <Text style={styles.body}>当前账号暂无可访问的工作区。</Text>}
         {snapshot.data?.map((item) => <Button key={item.id} title={item.name} secondary
-          disabled={!!snapshot.error} onPress={() => setWorkspace(item)} />)}
+          disabled={!!snapshot.error} onPress={() => choose(item.id)} />)}
       </>}
     </View>
   );
