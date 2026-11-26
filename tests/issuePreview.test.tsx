@@ -1,5 +1,6 @@
 import { expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { Keyboard, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
@@ -107,4 +108,25 @@ test('a guest sees the preview limit while shared discussion stays readable', as
   expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toHaveLength(0);
   await press('关闭预览');
   expect(app.getByText('Selected discussion')).toBeVisible();
+});
+
+test('Android back dismisses the keyboard before closing a comment preview', async () => {
+  const { app, press } = setup();
+  await press('预览评论');
+  const input = await app.findByLabelText('评论内容');
+  fireEvent(input, 'focus');
+  fireEvent.changeText(input, 'Keep this draft when hiding the keyboard');
+  const visible = jest.spyOn(Keyboard, 'isVisible').mockReturnValue(false);
+  const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {});
+  try {
+    fireEvent(app.UNSAFE_getByType(Modal), 'requestClose');
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(app.getByLabelText('评论内容')).toHaveDisplayValue('Keep this draft when hiding the keyboard');
+    fireEvent(input, 'blur');
+    fireEvent(app.UNSAFE_getByType(Modal), 'requestClose');
+    expect(app.queryByLabelText('评论内容')).toBeNull();
+  } finally {
+    visible.mockRestore();
+    dismiss.mockRestore();
+  }
 });

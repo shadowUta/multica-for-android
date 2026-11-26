@@ -124,7 +124,10 @@ export function IssuePreview({ action, scope, onClose }: {
     onClose();
   }
 
-  return <Modal visible animationType="none" onRequestClose={close}>
+  return <Modal visible animationType="none" onRequestClose={() => {
+    if (focused || Keyboard.isVisible()) Keyboard.dismiss();
+    else close();
+  }}>
     <SafeAreaView style={styles.root} accessibilityViewIsModal>
       <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
         <View style={styles.actions}><Button title="关闭预览" secondary onPress={close} /></View>
