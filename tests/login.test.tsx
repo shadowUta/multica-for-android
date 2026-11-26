@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { requireNativeModule } from 'expo';
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import React from 'react';
-import { AppState, BackHandler, Dimensions, useColorScheme, type View } from 'react-native';
+import { AppState, BackHandler, Dimensions, Platform, useColorScheme, type View } from 'react-native';
 import App from '../src/App';
 import config from '../app.json';
 import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
 import * as sidebarFocus from '../src/sidebarFocus';
+import * as workspaceFontScale from '../src/useWorkspaceFontScale';
 import { WorkspaceScreen } from '../src/WorkspaceScreen';
 
+jest.mock('expo', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
 jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn() }));
 jest.mock('react-native-safe-area-context', () => {
@@ -420,6 +423,105 @@ test('returns only sidebar focus to the menu across width, font and repeated col
   } finally {
     app.unmount();
     resize(window.width, window.fontScale);
+  }
+});
+
+test('uses native font-scale snapshots and events with stale Dimensions and restores the Android route', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const window = Dimensions.get('window');
+  act(() => Dimensions.set({ window: { ...window, width: 1040, fontScale: 1 } }));
+  let systemFontScale = 1;
+  const listeners = new Set<() => void>();
+  const native = {
+    getFontScale: jest.fn(() => systemFontScale),
+    addListener: jest.fn((event: string, listener: () => void) => {
+      expect(event).toBe('onFontScaleChanged');
+      listeners.add(listener);
+      return { remove: () => listeners.delete(listener) };
+    }),
+  };
+  jest.mocked(requireNativeModule).mockReturnValue(native);
+  const android = jest.requireActual<typeof import('../src/useWorkspaceFontScale.android')>('../src/useWorkspaceFontScale.android');
+  jest.spyOn(workspaceFontScale, 'useWorkspaceFontScale').mockImplementation(android.useWorkspaceFontScale);
+  const handoff = jest.spyOn(sidebarFocus, 'handOffSidebarFocus');
+
+  const workspace = { id: 'ws-font', slug: 'font', name: 'Font test workspace' };
+  const issue = {
+    id: 'font-issue', workspace_id: workspace.id, identifier: 'FONT-1', title: 'Inspect font layout',
+    status: 'done', assignee_id: 'test-member', assignee_type: 'member',
+  };
+  const run = { id: 'font-run', workspace_id: workspace.id, issue_id: issue.id, status: 'completed' };
+  let authenticated = account;
+  getItem.mockImplementation(async (key) => key === 'multica.preview.session.v1'
+    ? JSON.stringify({ origin, token: 'font-token', userId: authenticated.id }) : null);
+  fetchMock.mockImplementation(async (input) => {
+    const path = String(input).slice(origin.length);
+    if (path === '/api/me') return reply(authenticated);
+    if (path === '/api/auth/refresh') return reply({ renewed: false, check_again_in_seconds: 60 });
+    if (path === '/api/workspaces') return reply([workspace]);
+    if (path === '/api/runtimes' || path === '/api/agents') return reply([]);
+    if (path.startsWith('/api/issues?')) return reply({ issues: [issue], total: 1 });
+    if (path === '/api/issues/font-issue') return reply(issue);
+    if (path.endsWith('/active-task')) return reply({ tasks: [] });
+    if (path.endsWith('/task-runs')) return reply([run]);
+    if (path.endsWith('/messages')) return reply([]);
+    throw new Error('Unexpected font-scale request ' + path);
+  });
+
+  const emitNativeChange = () => act(() => { for (const listener of listeners) listener(); });
+  let app = render(<App />);
+  try {
+    fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
+    fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+    fireEvent.press(screen.getByRole('button', { name: '议题' }));
+    fireEvent.changeText(screen.getByLabelText('搜索议题'), 'font');
+    fireEvent.press(screen.getByRole('button', { name: '搜索' }));
+    fireEvent.press(await screen.findByRole('button', { name: /FONT-1/ }));
+    fireEvent.press(await screen.findByRole('button', { name: /成功 · font-run/ }));
+    expect(await screen.findByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    expect(listeners.size).toBe(1);
+
+    // Simulate the native configuration callback with the Activity still active.
+    systemFontScale = 2;
+    emitNativeChange();
+    expect(Dimensions.get('window').fontScale).toBe(1);
+    expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
+    expect(handoff).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /FONT-1/, selected: true })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    emitNativeChange();
+    expect(handoff).toHaveBeenCalledTimes(1);
+
+    // The native foreground callback uses the same notification path.
+    systemFontScale = 1;
+    emitNativeChange();
+    expect(screen.getByTestId('workspace-sidebar')).toBeOnTheScreen();
+
+    app.unmount();
+    expect(listeners.size).toBe(0);
+    systemFontScale = 2;
+    app = render(<App />);
+    expect(await screen.findByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
+    expect(listeners.size).toBe(1);
+    fireEvent.press(screen.getByRole('button', { name: '返回议题' }));
+    expect(screen.getByRole('header', { name: issue.title })).toBeOnTheScreen();
+    expect(screen.getByLabelText('搜索议题')).toHaveProp('value', 'font');
+
+    fireEvent.press(screen.getByRole('button', { name: '展开侧栏' }));
+    fireEvent.press(screen.getByRole('button', { name: '账号与设置' }));
+    fireEvent.press(await screen.findByRole('button', { name: '退出登录' }));
+    expect(await screen.findByLabelText('邮箱')).toBeOnTheScreen();
+    expect(listeners.size).toBe(0);
+    app.unmount();
+    authenticated = { ...account, id: 'another-account', name: 'Another account' };
+    app = render(<App />);
+    expect(await screen.findByText('Another account')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: '查看工作区' })).toBeOnTheScreen();
+    expect(screen.queryByText(issue.title)).not.toBeOnTheScreen();
+  } finally {
+    app.unmount();
+    act(() => Dimensions.set({ window }));
   }
 });
 

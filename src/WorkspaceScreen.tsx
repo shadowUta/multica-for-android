@@ -10,11 +10,24 @@ import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
 import { handOffSidebarFocus } from './sidebarFocus';
 import { useRead } from './useRead';
+import { useWorkspaceFontScale } from './useWorkspaceFontScale';
 import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
 
 type DeviceSnapshot = ReturnType<typeof useRead<Awaited<ReturnType<typeof loadDevices>>>>;
 type StorageFactory = (key: string) => SessionStorage;
 type WorkspaceTab = 'devices' | 'issues';
+export type WorkspaceNavigation = {
+  selected?: string;
+  detail?: {
+    workspaceId: string;
+    workspaceSlug: string;
+    tab: WorkspaceTab;
+    query: string;
+    page: number;
+    issueId: string;
+    runId: string;
+  };
+};
 const sidebarWidth = 240;
 const minimumDockWidth = 840;
 const minimumSplitWidth = 760;
@@ -93,17 +106,23 @@ function Devices({ snapshot }: { snapshot: DeviceSnapshot }) {
   );
 }
 
-function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwitch, onClose, invalidation, onInvalidate }: {
+function WorkspaceHub({
+  workspace, origin, connection, userId, storageFor, navigation, onSwitch, onClose, invalidation, onInvalidate,
+}: {
   workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
+  navigation?: WorkspaceNavigation;
   onSwitch: () => void; onClose: () => void; invalidation: number; onInvalidate: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  const { width, fontScale } = useWindowDimensions();
+  const { width, fontScale: windowFontScale } = useWindowDimensions();
+  const fontScale = useWorkspaceFontScale(windowFontScale);
   const insets = useSafeAreaInsets();
   const usableWidth = width - insets.left - insets.right;
   const splitWidth = minimumSplitWidth + Math.max(0, fontScale - 1) * 120;
   const canDock = usableWidth >= minimumDockWidth;
-  const [tab, setTab] = useState<WorkspaceTab>('devices');
+  const previous = navigation?.detail;
+  const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
+  const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarPreference, setSidebarPreference] = useState<boolean>();
   const docked = canDock && (sidebarPreference ?? usableWidth >= splitWidth + sidebarWidth);
@@ -112,10 +131,10 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
   const contentWidth = usableWidth - (sidebarVisible ? sidebarWidth : 0);
   const split = tab === 'issues' && contentWidth >= splitWidth;
   const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
-  const [issueId, setIssueId] = useState('');
-  const [runId, setRunId] = useState('');
+  const [query, setQuery] = useState(restored?.query ?? '');
+  const [page, setPage] = useState(restored?.page ?? 0);
+  const [issueId, setIssueId] = useState(restored?.issueId ?? '');
+  const [runId, setRunId] = useState(restored?.runId ?? '');
   const [dispatching, setDispatching] = useState(false);
   const menuButton = useRef<View>(null);
   const sidebar = useRef<View>(null);
@@ -128,6 +147,12 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
   const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
   const devices = useRead(read, 20_000, invalidation);
+
+  useLayoutEffect(() => {
+    if (navigation) {
+      navigation.detail = { workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, page, issueId, runId };
+    }
+  }, [navigation, workspace, tab, query, page, issueId, runId]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -298,11 +323,12 @@ function WorkspaceHub({ workspace, origin, connection, userId, storageFor, onSwi
   );
 }
 
-export function WorkspaceScreen({ connection, userId, origin, storageFor, onClose }: {
+export function WorkspaceScreen({ connection, userId, origin, storageFor, navigation, onClose }: {
   connection: WorkspaceConnection; userId: string; origin: string; storageFor: StorageFactory; onClose: () => void;
+  navigation?: WorkspaceNavigation;
 }) {
   const { styles } = useContext(ThemeContext);
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(navigation?.selected ?? '');
   const [invalidation, setInvalidation] = useState(0);
   const [storageError, setStorageError] = useState(false);
   const selectionVersion = useRef(0);
@@ -323,22 +349,34 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, onClos
   useWorkspaceRealtime(connection, origin, activeWorkspace?.slug ?? '', onInvalidate);
 
   useEffect(() => {
+    if (navigation?.selected !== undefined) return;
     let live = true;
     const version = selectionVersion.current;
     void selection.read().then((value) => {
-      if (live && version === selectionVersion.current && value) setSelected(value);
+      if (live && version === selectionVersion.current && value) {
+        if (navigation) navigation.selected = value;
+        setSelected(value);
+      }
     }).catch(() => { if (live && version === selectionVersion.current) setStorageError(true); });
     return () => { live = false; };
-  }, [selection]);
+  }, [selection, navigation]);
+
+  useEffect(() => {
+    if (navigation && selected && snapshot.data && !activeWorkspace) navigation.detail = undefined;
+  }, [navigation, selected, snapshot.data, activeWorkspace]);
 
   const choose = useCallback((id: string) => {
     const version = ++selectionVersion.current;
+    if (navigation) {
+      navigation.selected = id;
+      navigation.detail = undefined;
+    }
     setSelected(id);
     setStorageError(false);
     selectionWrite.current = selectionWrite.current.then(() => selection.write(id)).catch(() => {
       if (version === selectionVersion.current) setStorageError(true);
     });
-  }, [selection]);
+  }, [selection, navigation]);
   const switchWorkspace = useCallback(() => choose(''), [choose]);
 
   useEffect(() => {
@@ -351,7 +389,8 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, onClos
     <View style={styles.workspaceFrame}>
       {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
       {activeWorkspace ? <WorkspaceHub key={activeWorkspace.id + ':' + activeWorkspace.slug}
-        workspace={activeWorkspace} connection={connection} origin={origin} userId={userId} storageFor={storageFor}
+        workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
+        storageFor={storageFor} navigation={navigation}
         onSwitch={switchWorkspace} onClose={onClose} invalidation={invalidation} onInvalidate={onInvalidate} /> : (
         <ScrollView style={styles.scroll} contentContainerStyle={styles.paneContent}>
           <View style={styles.syncRow}>

@@ -2,7 +2,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import {
-  ActivityIndicator, AppState, BackHandler, Keyboard, ScrollView, StatusBar,
+  ActivityIndicator, AppState, BackHandler, Keyboard, Platform, ScrollView, StatusBar,
   Text, TextInput, useColorScheme, useWindowDimensions, View, type TextInputProps,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -10,7 +10,7 @@ import { makeApi, type AuthError } from './auth';
 import { PreviewSession, type SessionStorage } from './session';
 import { previewTheme } from './theme';
 import { Button, ThemeContext } from './controls';
-import { WorkspaceScreen } from './WorkspaceScreen';
+import { WorkspaceScreen, type WorkspaceNavigation } from './WorkspaceScreen';
 import config from '../app.json';
 
 const storageKey = 'multica.preview.session.v1';
@@ -19,6 +19,15 @@ const storageFor = (key: string): SessionStorage => ({
   write: (value) => setItemAsync(key, value),
 });
 const session = new PreviewSession(makeApi(expoFetch, config.expo.version), storageFor(storageKey));
+// The Android Activity may recreate its React surface during the same authenticated session.
+let androidWorkspace: { origin: string; userId: string; navigation: WorkspaceNavigation } | undefined;
+session.subscribe(() => {
+  if (!androidWorkspace) return;
+  const { phase, origin, user } = session.snapshot();
+  if (phase !== 'account' || origin !== androidWorkspace.origin || user?.id !== androidWorkspace.userId) {
+    androidWorkspace = undefined;
+  }
+});
 
 const messages: Record<AuthError['kind'], string> = {
   address: '请输入 HTTPS 服务源地址，例如 https://multica.example.com，地址无需路径。',
@@ -180,10 +189,12 @@ function LoginForm({ busy }: { busy: boolean }) {
   );
 }
 
-function AccountWorkspaces({ userId, origin, onClose }: { userId: string; origin: string; onClose: () => void }) {
+function AccountWorkspaces({ userId, origin, navigation, onClose }: {
+  userId: string; origin: string; navigation?: WorkspaceNavigation; onClose: () => void;
+}) {
   const [connection] = useState(() => session.workspaceConnection());
   return <WorkspaceScreen connection={connection} userId={userId} origin={origin}
-    storageFor={storageFor} onClose={onClose} />;
+    storageFor={storageFor} navigation={navigation} onClose={onClose} />;
 }
 
 function Preview() {
@@ -192,16 +203,20 @@ function Preview() {
   const { width, height } = useWindowDimensions();
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
   const [editing, setEditing] = useState(false);
-  const [browsing, setBrowsing] = useState(false);
+  const [browsing, setBrowsing] = useState(() => !!androidWorkspace);
   const { busy, origin, notice, phase, user } = state;
-  const closeWorkspaces = useCallback(() => setBrowsing(false), []);
+  const closeWorkspaces = useCallback(() => {
+    androidWorkspace = undefined;
+    setBrowsing(false);
+  }, []);
 
   useEffect(() => {
     if (phase !== 'account') closeWorkspaces();
   }, [phase, closeWorkspaces]);
 
   useEffect(() => {
-    void session.restore();
+    if (androidWorkspace) void session.refresh(true);
+    else void session.restore();
     const appState = AppState.addEventListener('change', (value) => {
       if (value === 'active') void session.refresh();
     });
@@ -248,7 +263,8 @@ function Preview() {
             {messages[notice]}
           </Text>
         )}
-        <AccountWorkspaces key={origin + ':' + user.id} origin={origin} userId={user.id} onClose={closeWorkspaces} />
+        <AccountWorkspaces key={origin + ':' + user.id} origin={origin} userId={user.id}
+          navigation={androidWorkspace?.navigation} onClose={closeWorkspaces} />
       </SafeAreaView>
     );
   }
@@ -295,7 +311,10 @@ function Preview() {
                 <Text style={styles.name}>{user.name || user.email}</Text>
                 {user.name !== '' && <Text style={styles.body}>{user.email}</Text>}
               </View>
-              <Button title="查看工作区" disabled={busy} onPress={() => setBrowsing(true)} />
+              <Button title="查看工作区" disabled={busy} onPress={() => {
+                if (Platform.OS === 'android') androidWorkspace = { origin, userId: user.id, navigation: {} };
+                setBrowsing(true);
+              }} />
               {notice && notice !== 'sessionChange' && <Button title="重试检查" secondary disabled={busy}
                 onPress={() => { void session.refresh(true); }} />}
               <Button title="退出登录" testID="logout" secondary disabled={busy}
