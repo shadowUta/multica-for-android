@@ -12,8 +12,9 @@ import {
 } from './issues';
 import { IssueComments } from './IssueComments';
 import { RunOutputParagraphContext } from './IssueDetailScroll';
+import { IssuePreview } from './IssuePreview';
 import type { SessionStorage } from './session';
-import { isAccessError, useRead } from './useRead';
+import { isAccessError, isRetryableReadError, useRead } from './useRead';
 import { runtimeStatus, type Devices, type Workspace, type WorkspaceConnection } from './workspaces';
 
 const statusNames: Record<string, string> = {
@@ -299,7 +300,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectFresh = true,
+  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -307,15 +308,32 @@ export function IssueScreen({
   const snapshot = useRead(read, 12_000, invalidation);
   const issue = snapshot.data;
   const refreshIssue = snapshot.refresh;
-  const verifyIssueProject = useCallback(async () => {
-    // Comments, runs and messages carry an issue ID but no project ID. Check
-    // the issue after each response so newly moved content cannot use the old scope.
+  const readCurrentIssue = useCallback(async () => {
     const result = await refreshIssue();
     if (!result) throw new AuthError('sessionChange');
     if ('error' in result) throw new AuthError(result.error);
-    if (result.data.id !== issueId || result.data.projectId !== projectId) throw new AuthError('missing');
-  }, [refreshIssue, issueId, projectId]);
+    return result.data;
+  }, [refreshIssue]);
+  const verifyIssueProject = useCallback(async () => {
+    // Comments, runs and messages carry an issue ID but no project ID. Check
+    // the issue after each response so newly moved content cannot use the old scope.
+    const current = await readCurrentIssue();
+    if (current.id !== issueId || current.projectId !== projectId) throw new AuthError('missing');
+  }, [readCurrentIssue, issueId, projectId]);
   const verifyProject = projectId ? verifyIssueProject : undefined;
+  const previewView = useMemo(() => ({ workspace, connection, userId, issueId, projectId, actualProjectId: issue?.projectId }),
+    [workspace, connection, userId, issueId, projectId, issue?.projectId]);
+  const [statusPreview, setStatusPreview] = useState<typeof previewView>();
+  const scopeUnavailable = !!snapshot.error || !!projectError;
+  const scopeLost = [snapshot.error, projectError].some((error) => error && !isRetryableReadError(error));
+  const canOpenPreview = !!issue && !runId && !scopeUnavailable;
+  const previewScope = issue && !runId && !scopeLost ? {
+    workspace, connection, userId, issue, agents: devices?.agents, invalidation,
+    refreshIssue: readCurrentIssue, statusLabel: workflowLabel, onRetry: onInvalidate,
+  } : undefined;
+  useLayoutEffect(() => {
+    if (statusPreview && (statusPreview !== previewView || !canOpenPreview)) setStatusPreview(undefined);
+  }, [statusPreview, previewView, canOpenPreview]);
 
   return (
     <View style={styles.form}>
@@ -331,16 +349,24 @@ export function IssueScreen({
         {!runId && !!issue.description && <Text selectable style={styles.body}>{issue.description}</Text>}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
-      {issue && (!verifyProject || !snapshot.error) && <>
+      {canOpenPreview && previewScope && <View style={styles.actions}>
+        <Button title="预览状态流转" secondary onPress={() => setStatusPreview(previewView)} />
+        {statusPreview === previewView && <IssuePreview action={{ kind: 'status' }} scope={previewScope}
+          onClose={() => setStatusPreview(undefined)} />}
+      </View>}
+      {issue && (!verifyProject || !snapshot.error) && (
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
           workspace={workspace} connection={connection} userId={userId} issueId={issueId}
           runId={runId} onRun={onRun} invalidation={invalidation} dispatchStorage={dispatchStorage}
           storageKey={storageKey} devices={devices} devicesFresh={devicesFresh}
-          setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={projectFresh}
+          setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={!projectError}
           verifyProject={verifyProject} />
-        {!runId && <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}`} connection={connection} workspace={workspace}
-          issueId={issueId} invalidation={invalidation} verifyProject={verifyProject} />}
-      </>}
+      )}
+      {issue && !runId && (!verifyProject || !snapshot.error || isRetryableReadError(snapshot.error)) && (
+        <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}`} connection={connection} workspace={workspace}
+          issueId={issueId} invalidation={invalidation} verifyProject={verifyProject} previewScope={previewScope}
+          previewView={previewView} scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error} />
+      )}
     </View>
   );
 }
@@ -350,14 +376,14 @@ type IssueScreenProps = {
   runId: string; onRun: (id: string) => void; invalidation: number; dispatchStorage: SessionStorage;
   storageKey: string; devices?: Devices; devicesFresh: boolean;
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
-  projectId?: string; projectFresh?: boolean;
+  projectId?: string; projectError?: AuthError['kind'];
 };
 
 function IssueRuns({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject,
 }: IssueScreenProps & {
-  issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>;
+  issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>; projectFresh: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
   const [runtimeId, setRuntimeId] = useState('');

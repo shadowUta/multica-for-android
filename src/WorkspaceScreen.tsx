@@ -392,7 +392,7 @@ function WorkspaceHub({
           <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale}
             style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
-              projectId={projectId} projectFresh={!project.error}
+              projectId={projectId} projectError={project.error}
               runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               setDispatching={setDispatching} onInvalidate={onInvalidate} />

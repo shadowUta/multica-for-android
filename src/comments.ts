@@ -4,24 +4,29 @@ import { requiredString, rows, textField, type Workspace, type WorkspaceConnecti
 
 export type CommentCursor = { before: string; id: string };
 
-export async function listComments(
-  connection: WorkspaceConnection, workspace: Workspace, issueId: string, cursor?: CommentCursor,
-) {
-  const query = cursor ? `&before=${encodeURIComponent(cursor.before)}&before_id=${encodeURIComponent(cursor.id)}` : '';
-  let next: CommentCursor | undefined;
-  const response = await connection.request(
-    issuePath(issueId) + '/comments?recent=10' + query, 'GET', workspace.slug, undefined, (headers) => {
-      const before = headers?.get('X-Multica-Next-Before');
-      const id = headers?.get('X-Multica-Next-Before-Id');
-      if (!before && !id) return;
-      if (!before || !Number.isFinite(Date.parse(before)) || !id || !/^[a-zA-Z0-9_-]+$/.test(id) ||
-          (before === cursor?.before && id === cursor.id)) throw new AuthError('protocol');
-      next = { before, id };
-    },
-  );
+function cursorQuery(cursor?: CommentCursor) {
+  return cursor ? `&before=${encodeURIComponent(cursor.before)}&before_id=${encodeURIComponent(cursor.id)}` : '';
+}
+
+function cursorTime(value: string) {
+  return Date.parse(value.replace(/(\.\d{3})\d+/, '$1'));
+}
+
+function nextCursor(headers: Pick<Headers, 'get'> | undefined, cursor?: CommentCursor) {
+  const before = headers?.get('X-Multica-Next-Before');
+  const id = headers?.get('X-Multica-Next-Before-Id');
+  if (!before && !id) return undefined;
+  if (!before || !Number.isFinite(cursorTime(before)) || !id || !/^[a-zA-Z0-9_-]+$/.test(id) ||
+      (before === cursor?.before && id === cursor.id)) throw new AuthError('protocol');
+  return { before, id };
+}
+
+function readComments(response: unknown, workspace: Workspace, issueId: string) {
   const seen = new Set<string>();
-  const comments = rows(response).map((row) => {
+  return rows(response).map((row) => {
     const id = requiredString(row.id);
+    // Both reads use the authenticated workspace route. Upstream's shared
+    // CommentResponse can omit workspace_id, but a supplied ID must agree.
     if (row.issue_id !== issueId || (row.workspace_id !== undefined && row.workspace_id !== workspace.id) ||
         seen.has(id) || typeof row.content !== 'string') throw new AuthError('protocol');
     seen.add(id);
@@ -31,6 +36,59 @@ export async function listComments(
       createdAt: textField(row.created_at), deleted: !!row.deleted_at,
     };
   });
+}
+
+export type DiscussionComment = ReturnType<typeof readComments>[number];
+
+export async function readReplyParent(
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, anchor: DiscussionComment, checkCompose: () => void,
+) {
+  const second = Math.floor(cursorTime(anchor.createdAt) / 1000) * 1000;
+  // Comment timestamps on the wire omit fractions. Start just above the
+  // selected reply's second, then preserve the server's exact reply cursors.
+  let cursor = anchor.parentId && Number.isFinite(second) ? {
+    before: new Date(second + 1000).toISOString(), id: '00000000-0000-0000-0000-000000000000',
+  } : undefined;
+  const tail = !anchor.parentId ? '&tail=0' : cursor ? '&tail=20' : '';
+  const path = `${issuePath(issueId)}/comments?thread=${encodeURIComponent(anchor.id)}${tail}`;
+  const seenCursors = new Set<string>();
+  for (;;) {
+    checkCompose();
+    let next: CommentCursor | undefined;
+    let response: unknown;
+    try {
+      response = await connection.request(path + cursorQuery(cursor) + '&summary=true', 'GET', workspace.slug,
+        undefined, (headers) => { next = nextCursor(headers, cursor); });
+    } catch (error) {
+      if (!(error instanceof AuthError) || error.kind !== 'missing') throw error;
+      const body = error.http?.body;
+      const message = body && typeof body === 'object' && 'error' in body ? body.error : undefined;
+      if (message === 'thread anchor not found in this issue' || message === 'issue not found') throw error;
+      // A gateway or older endpoint can also return 404 for this query.
+      throw new AuthError('protocol');
+    }
+    checkCompose();
+    const parent = readComments(response, workspace, issueId).find((comment) => comment.id === anchor.id);
+    if (parent?.deleted) throw new AuthError('missing');
+    if (parent) return parent;
+    if (!next || !cursor || cursorTime(next.before) < second) throw new AuthError('protocol');
+    const key = cursorQuery(next);
+    if (seenCursors.has(key)) throw new AuthError('protocol');
+    seenCursors.add(key);
+    cursor = next;
+  }
+}
+
+export async function listComments(
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, cursor?: CommentCursor,
+) {
+  let next: CommentCursor | undefined;
+  const response = await connection.request(
+    issuePath(issueId) + '/comments?recent=10' + cursorQuery(cursor), 'GET', workspace.slug,
+    undefined, (headers) => { next = nextCursor(headers, cursor); },
+  );
+  const comments = readComments(response, workspace, issueId);
+  const seen = new Set(comments.map((comment) => comment.id));
   if (comments.some((comment) => comment.parentId && !seen.has(comment.parentId))) throw new AuthError('protocol');
   return { comments, next };
 }

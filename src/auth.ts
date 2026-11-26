@@ -114,7 +114,9 @@ export function makeApi(transport: Transport, version: string) {
         const kind = status === 401 ? 'signedOut' : status === 403 ? 'forbidden' :
           status === 404 ? 'missing' : status === 409 ? 'conflict' :
           status === 429 ? 'rateLimit' : status >= 500 ? 'server' : 'request';
-        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues')) &&
+        const threadNotFound = method === 'GET' && status === 404 &&
+          /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
+        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || threadNotFound) &&
             status >= 400 && status < 500) {
           let body: unknown;
           try {

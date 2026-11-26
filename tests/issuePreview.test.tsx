@@ -1,0 +1,355 @@
+import { afterEach, expect, jest, test } from '@jest/globals';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import type { ComponentProps } from 'react';
+import { AppState, Keyboard, Modal } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AuthError } from '../src/auth';
+import { IssueScreen } from '../src/IssueScreen';
+import type { WorkspaceConnection } from '../src/workspaces';
+
+const olderReplyId = '12345678-0000-4000-8000-00000000000f';
+const olderReplyCreatedAt = '2026-11-26T08:00:00Z';
+const laterReplyCursor = '2026-11-26T08:00:00.123457Z';
+const laterReplyId = '12345678-0000-4000-8000-000000000010';
+const firstReplyPage = '/api/issues/issue/comments?thread=' + olderReplyId + '&tail=20&before=' +
+  encodeURIComponent('2026-11-26T08:00:01.000Z') + '&before_id=00000000-0000-0000-0000-000000000000&summary=true';
+const parentPath = '/api/issues/issue/comments?thread=parent&tail=0&summary=true';
+
+function setup(role = 'member') {
+  const workspace = { id: 'workspace', slug: 'fixture', name: 'Fixture' };
+  const issue = {
+    id: 'issue', identifier: 'TEST-5', title: 'Fixture issue', status: 'todo', revision: 3,
+    project_id: 'project', workspace_id: workspace.id, assignee_id: null, assignee_type: null,
+  };
+  const handoff = {
+    handoff: true, handler_type: 'agent', handler_id: 'reviewer', from_status: 'todo', to_status: 'review',
+    previous_runs: [],
+  };
+  const service = { role, offline: false, parentDeleted: false, parentOutsidePage: false };
+  const parentRow = () => ({
+    id: 'parent', issue_id: issue.id, content: 'Selected discussion',
+    author_id: 'author', author_type: 'member', deleted_at: service.parentDeleted ? '2026-11-26T11:00:00Z' : null,
+  });
+  const olderReply = { ...parentRow(), id: olderReplyId, parent_id: 'parent',
+    content: 'Older nested reply', created_at: olderReplyCreatedAt };
+  const outcomes = {
+    comment: async () => ({ agents: [{ id: 'reviewer', name: 'Review agent' }] }),
+    handoff: async () => handoff,
+    thread: async (anchor: string, _path?: string, _headers?: Parameters<WorkspaceConnection['request']>[4]): Promise<unknown> =>
+      anchor === olderReplyId ? [parentRow(), olderReply] : [parentRow()],
+  };
+  const request = jest.fn<WorkspaceConnection['request']>(async (path, _method, _slug, _body, headers) => {
+    if (service.offline) throw new AuthError('network');
+    if (path === '/api/workspaces/workspace/members') return [
+      { user_id: 'viewer', workspace_id: workspace.id, role: service.role },
+      { user_id: 'author', workspace_id: workspace.id, role: 'member', name: 'Fixture author' },
+    ];
+    if (path === '/api/issues/issue') return { ...issue };
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs')) return [];
+    if (path.includes('/comments?thread=')) return outcomes.thread(path.split('thread=')[1].split('&')[0], path, headers);
+    if (path.includes('/comments?recent=10')) return [
+      ...(service.parentOutsidePage ? [] : [parentRow(), olderReply]),
+      { id: 'other', issue_id: issue.id, content: 'Other discussion', author_id: 'author', author_type: 'member' },
+      { id: 'deleted', issue_id: issue.id, content: '', deleted_at: '2026-11-26T11:00:00Z' },
+    ];
+    if (path === '/api/issue-statuses') return { statuses: [{ key: 'review', name: '独立复核' }] };
+    if (path.endsWith('/workflow-handoff?status=review')) return outcomes.handoff();
+    if (path.endsWith('/comments/trigger-preview')) return outcomes.comment();
+    if (path === '/api/issues/preview-trigger') return { total_count: 1, triggers: [{ issue_id: issue.id, agent_id: 'new-handler' }] };
+    throw new Error(path);
+  });
+  const connection = { request, authenticateSocket: jest.fn() };
+  const props: ComponentProps<typeof IssueScreen> = {
+    workspace, connection, userId: 'viewer', issueId: 'issue', projectId: 'project', runId: '',
+    onRun: jest.fn(), invalidation: 0, dispatchStorage: { read: async () => null, write: async () => {} },
+    storageKey: 'fixture', devicesFresh: true, setDispatching: jest.fn(),
+    onInvalidate: () => rerender(),
+    devices: { agents: [{ id: 'reviewer', name: 'Review agent', runtimeId: '', callable: false }], runtimes: [] },
+  };
+  const view = () => <SafeAreaProvider initialMetrics={{
+    frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  }}>
+    <IssueScreen {...props} />
+  </SafeAreaProvider>;
+  const app = render(view());
+  function rerender(overrides?: Partial<typeof props>) {
+    Object.assign(props, { invalidation: props.invalidation + 1 }, overrides);
+    app.rerender(view());
+  }
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => { fireEvent.press(button); });
+  }
+  return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection, parentRow };
+}
+
+const initialAppState = AppState.currentState;
+afterEach(() => {
+  AppState.currentState = initialAppState;
+  jest.useRealTimers();
+});
+
+test('a workflow change at the same issue revision cannot combine a handoff with an independent trigger preview', async () => {
+  const { app, request, press, outcomes, handoff, issue } = setup();
+  outcomes.handoff = jest.fn<typeof outcomes.handoff>().mockResolvedValueOnce(handoff)
+    .mockResolvedValue({ ...handoff, handler_id: 'new-handler' });
+  await press('预览状态流转');
+  await press('独立复核');
+  await press('查看预览');
+  await app.findByText('接手者 Review agent');
+  expect(app.getByText('目标状态 独立复核')).toBeVisible();
+  expect(app.getByText('当前服务未在同一工作流快照中返回运行信息，预计运行暂不可用。')).toBeVisible();
+  expect(app.queryByText(/预计启动|预计不会启动|new-handler/)).toBeNull();
+  await press('查看预览');
+  await app.findByText('接手者 new-handler');
+  expect(issue.revision).toBe(3);
+  expect(app.queryByText('接手者 Review agent')).toBeNull();
+  expect(app.queryByText(/预计启动|预计不会启动/)).toBeNull();
+  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toHaveLength(0);
+  await press('关闭预览');
+  expect(app.queryByText('接手者 new-handler')).toBeNull();
+});
+
+test('cross-project movement during handoff discards the result', async () => {
+  const { app, request, issue, outcomes, handoff, press } = setup();
+  let release: (value: typeof handoff) => void = () => {};
+  outcomes.handoff = () => new Promise((resolve) => { release = resolve; });
+  await press('预览状态流转');
+  await press('独立复核');
+  await press('查看预览');
+  issue.project_id = 'other-project';
+  await act(async () => { release(handoff); });
+  expect(app.queryByText('接手者 Review agent')).toBeNull();
+  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toHaveLength(0);
+});
+
+test('reply preview freezes the selected parent and rechecks a disconnected preview without sending', async () => {
+  const { app, request, outcomes, press } = setup();
+  outcomes.comment = jest.fn<typeof outcomes.comment>()
+    .mockRejectedValueOnce(new AuthError('network'))
+    .mockResolvedValue({ agents: [{ id: 'reviewer', name: 'Review agent' }] });
+  await press('预览回复 · Selected discussion');
+  await app.findByText('回复给 Fixture author');
+  fireEvent.changeText(app.getByLabelText('评论内容'), 'Fixture reply');
+  await press('查看预览');
+  await app.findByText('手机无法连接服务。恢复网络后可重新预览。');
+  await press('查看预览');
+  await app.findByText('Review agent');
+  const preview = ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', {
+    content: 'Fixture reply', parent_id: 'parent',
+  }];
+  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([preview, preview]);
+});
+
+test('a root draft survives an outage and page rollover when the scoped thread response omits workspace_id', async () => {
+  jest.useFakeTimers();
+  AppState.currentState = 'active';
+  const { app, request, press, service } = setup();
+  await press('预览回复 · Selected discussion');
+  const input = await app.findByLabelText('评论内容');
+  fireEvent.changeText(input, 'Keep this scoped reply');
+  const start = request.mock.calls.length;
+  service.offline = true;
+  await act(async () => { jest.advanceTimersByTime(60_000); });
+  await app.findByText('暂时无法核对访问权限。草稿已暂存，恢复后可继续预览。');
+  expect(app.queryByLabelText('评论内容')).toBeNull();
+  expect(app.queryByText('回复给 Fixture author')).toBeNull();
+  expect(app.queryByRole('button', { name: '查看预览' })).toBeNull();
+  const outage = request.mock.calls.slice(start);
+  expect(outage.some(([path]) => path === '/api/issues/issue')).toBe(true);
+  expect(outage.some(([path]) => path.endsWith('/members'))).toBe(true);
+  expect(outage.some(([path]) => path.includes('/comments?'))).toBe(true);
+  expect(outage.every(([, method]) => method === 'GET')).toBe(true);
+  service.parentOutsidePage = true;
+  service.offline = false;
+  await press('重新核对访问');
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Keep this scoped reply');
+  expect(request.mock.calls.map(([path, method, slug]) => [path, method, slug])).toContainEqual([parentPath, 'GET', 'fixture']);
+  await press('查看预览');
+  await app.findByText('Review agent');
+  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([
+    ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', { content: 'Keep this scoped reply', parent_id: 'parent' }],
+  ]);
+});
+
+test('an older reply is verified through same-second thread pages without workspace_id', async () => {
+  const { app, request, press, service, rerender, outcomes, parentRow } = setup();
+  const thread = outcomes.thread;
+  outcomes.thread = async (anchor, path, headers) => {
+    if (path === firstReplyPage) {
+      headers?.({ get: (key) => key === 'X-Multica-Next-Before' ? laterReplyCursor : laterReplyId });
+      return [parentRow(), { ...parentRow(), id: laterReplyId, parent_id: 'parent', created_at: olderReplyCreatedAt }];
+    }
+    return thread(anchor);
+  };
+  await press('预览回复 · Older nested reply');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Reply to the nested comment');
+  service.parentOutsidePage = true;
+  await act(async () => rerender());
+  const lookup = '/api/issues/issue/comments?thread=' + olderReplyId + '&tail=20&before=' +
+    encodeURIComponent(laterReplyCursor) + '&before_id=' + laterReplyId + '&summary=true';
+  await waitFor(() => expect(request.mock.calls.some(([path, method, slug]) =>
+    path === lookup && method === 'GET' && slug === 'fixture')).toBe(true));
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Reply to the nested comment');
+  await press('查看预览');
+  await app.findByText('Review agent');
+  expect(request.mock.calls.filter(([, method]) => method !== 'GET')).toEqual([
+    ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', {
+      content: 'Reply to the nested comment', parent_id: olderReplyId,
+    }],
+  ]);
+});
+
+test.each(['unclassified 404', 'wrong issue', 'wrong workspace', 'only the thread root'] as const)(
+  'an inconclusive parent check (%s) pauses and retains the draft until the exact reply is verified',
+  async (failure) => {
+    const { app, press, service, outcomes, rerender, parentRow, request } = setup();
+    const thread = outcomes.thread;
+    await press('预览回复 · Older nested reply');
+    fireEvent.changeText(await app.findByLabelText('评论内容'), 'Retain until verified');
+    service.parentOutsidePage = true;
+    outcomes.thread = async (anchor) => {
+      if (failure === 'unclassified 404') throw new AuthError('missing', { status: 404, body: { error: 'not found' } });
+      if (failure === 'wrong issue') return [{ ...parentRow(), id: anchor, issue_id: 'foreign' }];
+      if (failure === 'wrong workspace') return [{ ...parentRow(), id: anchor, workspace_id: 'foreign' }];
+      return [parentRow()];
+    };
+    await act(async () => rerender());
+    await app.findByRole('button', { name: '重新核对访问' });
+    expect(app.queryByLabelText('评论内容')).toBeNull();
+    expect(app.queryByRole('button', { name: '查看预览' })).toBeNull();
+    outcomes.thread = thread;
+    await press('重新核对访问');
+    expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Retain until verified');
+    expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true);
+  },
+);
+
+test.each(['deleted row', 'confirmed 404', '403'] as const)(
+  'a definitive parent check (%s) clears the draft even while the parent is off-page', async (failure) => {
+    const { app, press, service, outcomes, rerender, request, parentRow } = setup();
+    const thread = outcomes.thread;
+    await press('预览回复 · Selected discussion');
+    fireEvent.changeText(await app.findByLabelText('评论内容'), 'Clear this draft');
+    service.parentOutsidePage = true;
+    outcomes.thread = async () => {
+      if (failure === '403') throw new AuthError('forbidden');
+      if (failure === 'confirmed 404') throw new AuthError('missing', {
+        status: 404, body: { error: 'thread anchor not found in this issue' },
+      });
+      return [{ ...parentRow(), deleted_at: '2026-11-27T11:00:00Z' }];
+    };
+    await act(async () => rerender());
+    await app.findByRole('button', { name: '刷新预览权限' });
+    expect(app.queryByLabelText('评论内容')).toBeNull();
+    outcomes.thread = thread;
+    await press('刷新预览权限');
+    expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
+    expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true);
+  },
+);
+
+test('a late thread reply cannot restore a closed draft or change the next preview parent', async () => {
+  const { app, press, service, outcomes, rerender, parentRow, request } = setup();
+  let deliver: (value: unknown) => void = () => {};
+  const thread = jest.fn<typeof outcomes.thread>(() => new Promise((resolve) => { deliver = resolve; }));
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Old draft');
+  service.parentOutsidePage = true;
+  await act(async () => rerender());
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Old draft');
+  await waitFor(() => expect(app.getByRole('button', { name: '查看预览' })).toBeEnabled());
+  outcomes.thread = thread;
+  await press('查看预览');
+  await waitFor(() => expect(thread.mock.calls[0]?.[0]).toBe('parent'));
+  await press('关闭预览');
+  await press('预览回复 · Other discussion');
+  const input = await app.findByLabelText('评论内容');
+  expect(input).toHaveDisplayValue('');
+  fireEvent.changeText(input, 'New draft');
+  await act(async () => deliver([parentRow()]));
+  expect(app.getByLabelText('评论内容')).toHaveDisplayValue('New draft');
+  await press('查看预览');
+  await app.findByText('Review agent');
+  expect(request.mock.calls.filter(([, method]) => method !== 'GET')).toEqual([
+    ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', { content: 'New draft', parent_id: 'other' }],
+  ]);
+});
+
+test('a role downgrade clears the suspended reply before access can be restored', async () => {
+  const { app, press, service, rerender, request } = setup();
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Revoked draft');
+  service.offline = true;
+  await act(async () => rerender({ projectError: 'network' }));
+  await app.findByRole('button', { name: '重新核对访问' });
+  service.offline = false;
+  service.role = 'guest';
+  await act(async () => rerender({ projectError: undefined }));
+  await app.findByText('访客可阅读获分享项目的讨论，此账号无法使用预览。');
+  expect(app.queryByLabelText('评论内容')).toBeNull();
+  service.role = 'member';
+  await act(async () => rerender());
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
+  expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true);
+});
+
+test('a deleted reply parent discards its draft and leaves another parent empty', async () => {
+  const { app, press, service, rerender } = setup();
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'First parent draft');
+  service.parentDeleted = true;
+  await act(async () => rerender());
+  await waitFor(() => expect(app.queryByRole('button', { name: '关闭预览' })).toBeNull());
+  await press('预览回复 · Other discussion');
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
+});
+
+test.each(['service', 'viewer', 'workspace', 'issue'] as const)('switching %s removes the previous reply draft', async (boundary) => {
+  const { app, press, rerender, workspace, connection } = setup();
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Previous scope draft');
+  const next = {
+    service: { connection: { ...connection } },
+    viewer: { userId: 'other-viewer' },
+    workspace: { workspace: { ...workspace, id: 'other-workspace' } },
+    issue: { issueId: 'other-issue' },
+  }[boundary];
+  await act(async () => rerender(next));
+  expect(app.queryByRole('button', { name: '关闭预览' })).toBeNull();
+  await act(async () => rerender({ connection, workspace, issueId: 'issue', userId: 'viewer' }));
+  await press('预览回复 · Selected discussion');
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
+});
+
+test('a guest sees the preview limit while shared discussion stays readable', async () => {
+  const { app, request, press } = setup('guest');
+  await press('预览评论');
+  await app.findByText('访客可阅读获分享项目的讨论，此账号无法使用预览。');
+  expect(app.queryByLabelText('评论内容')).toBeNull();
+  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toHaveLength(0);
+  await press('关闭预览');
+  expect(app.getByText('Selected discussion')).toBeVisible();
+});
+
+test('Android back dismisses the keyboard before closing a comment preview', async () => {
+  const { app, press } = setup();
+  await press('预览评论');
+  const input = await app.findByLabelText('评论内容');
+  fireEvent(input, 'focus');
+  fireEvent.changeText(input, 'Keep this draft when hiding the keyboard');
+  const visible = jest.spyOn(Keyboard, 'isVisible').mockReturnValue(false);
+  const dismiss = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {});
+  try {
+    fireEvent(app.UNSAFE_getByType(Modal), 'requestClose');
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(app.getByLabelText('评论内容')).toHaveDisplayValue('Keep this draft when hiding the keyboard');
+    fireEvent(input, 'blur');
+    fireEvent(app.UNSAFE_getByType(Modal), 'requestClose');
+    expect(app.queryByLabelText('评论内容')).toBeNull();
+  } finally {
+    visible.mockRestore();
+    dismiss.mockRestore();
+  }
+});
