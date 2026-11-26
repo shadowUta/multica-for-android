@@ -1,10 +1,10 @@
 # Multica Android 预览
 
-版本 0.3.3（versionCode 10），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
+版本 0.3.4（versionCode 11），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
 
 ## 安装与测试
 
-1. 下载 AETHERA-21 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.3.3.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
+1. 下载 AETHERA-21 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.3.4.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -66,6 +66,8 @@ Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` �
 验证 Android 字号时，可在约 1040 dp 的可用宽度、100% 字号及默认侧栏状态下打开一条运行记录。直接拉下快捷设置，把字号升至 200% 再收起面板，检查侧栏收起、原运行仍显示。调回 100% 后检查侧栏恢复。也可在系统设置调整字号后返回、在同一进程重建 Activity，以及冷启动后重新进入工作区，确认布局采用当时的系统字号。同一登录会话内重建 Activity 会恢复当前工作区、议题及运行。 [Android 快捷设置中的字号](https://support.google.com/accessibility/android/answer/11183305)
 
 独立实现的 React Native 界面参考 Multica Mobile 的中性色层级、反色主按钮、次级操作、输入框和错误状态。Android 控件尺寸、布局及交互按本项目调整。 [主题](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/global.css) · [按钮](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/button.tsx) · [输入框](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/input.tsx) · [上游许可](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/LICENSE)
+
+在竖屏打开一条带多行输出的运行，从 100% 切换到 200% 再切回，检查标题、状态、时间、输出和返回控件。保持应用在前台以及从系统设置返回各复测一次，再以 200% 冷启动进入同一运行作对照。Android 使用系统的 SP 换算，输出可继续滚动和选择。 [Android 非线性字体缩放](https://developer.android.com/about/versions/14/features#non-linear-font-scaling)
 
 ## 协议参考
 
