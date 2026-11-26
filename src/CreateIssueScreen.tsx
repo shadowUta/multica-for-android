@@ -3,7 +3,8 @@ import { AppState, Keyboard, ScrollView, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
-  findCreationCandidates, finishCreationAttempt, loadCreateOptions, readCreationAttempt, submitIssue,
+  creationRole, findCreationCandidateByIdentifier, findCreationCandidates, finishCreationAttempt,
+  readCreationAttempt, submitIssue,
   type CreationAttempt, type IssueDraft,
 } from './createIssue';
 import type { Issue } from './issues';
@@ -12,14 +13,14 @@ import { useRead } from './useRead';
 function notice(error: unknown) {
   if (error instanceof AuthError) {
     switch (error.kind) {
-      case 'forbidden': return '服务端拒绝了创建。请核对账号和项目权限。';
+      case 'forbidden': return '服务端拒绝了操作。请核对工作区权限。';
       case 'signedOut': return '会话已失效，请重新登录。';
-      case 'missing': return '工作区或项目已不可访问，或服务未提供此接口。';
-      case 'conflict': return '服务端报告冲突。请刷新，核对是否已有同名议题或工作流是否已变化。';
+      case 'missing': return '工作区或议题已不可访问，或服务未提供此接口。';
+      case 'conflict': return '服务端记录可能已变化。请刷新后再核对。';
       case 'rateLimit': return '请求过于频繁，请稍后再试。';
       case 'storage': return '无法读取或保存本机创建记录，请重新读取。';
       case 'network': return '无法连接服务。请确认网络后再试。';
-      case 'request': return '本次创建未提交成功。请检查内容、项目设置和应用是否在前台。';
+      case 'request': return '请求未完成。请检查输入内容，并确保应用在前台。';
     }
   }
   return '无法完成操作，请检查服务并重试。';
@@ -28,25 +29,28 @@ function notice(error: unknown) {
 export function CreateIssueScreen({ scope, onCreated, onBusy }: {
   scope: Parameters<typeof submitIssue>[0]; onCreated: (issue: Issue) => void; onBusy: (busy: boolean) => void;
 }) {
-  const { colors, styles } = useContext(ThemeContext);
+  const { styles } = useContext(ThemeContext);
   const titleStyle = useWorkspaceTextStyle(styles.input);
   const descriptionStyle = useWorkspaceTextStyle([styles.input, styles.descriptionInput]);
-  const [draft, setDraft] = useState<IssueDraft>({ title: '', description: '', projectId: '' });
+  const [draft, setDraft] = useState<IssueDraft>({ title: '', description: '' });
   const [review, setReview] = useState<IssueDraft>();
-  const [projectOpen, setProjectOpen] = useState(false);
   const [pending, setPending] = useState<CreationAttempt | null>();
-  const [candidates, setCandidates] = useState<Issue[]>();
+  const [search, setSearch] = useState<Awaited<ReturnType<typeof findCreationCandidates>>>();
+  const [identifier, setIdentifier] = useState('');
+  const [direct, setDirect] = useState<Issue>();
   const [failure, setFailure] = useState('');
   const [reading, setReading] = useState(true);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const live = useRef(false);
   const scroll = useRef<ScrollView>(null);
-  const read = useCallback(() => loadCreateOptions(scope), [scope]);
-  const options = useRead(read, 60_000);
-  const role = options.error ? undefined : options.data?.role;
-  const project = options.data?.projects.find((item) => item.id === draft.projectId);
-  const allowed = role === 'member' && !options.loading && (!draft.projectId || !!project?.available);
+  const read = useCallback(() => creationRole(scope), [scope]);
+  const permission = useRead(read, 60_000);
+  const role = permission.error ? undefined : permission.data;
+  const allowed = role === 'member' && !permission.loading;
+  const candidates = direct
+    ? [direct, ...(search?.candidates ?? []).filter((issue) => issue.id !== direct.id)]
+    : search?.candidates ?? [];
 
   const readPending = useCallback(async () => {
     setReading(true);
@@ -108,7 +112,7 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
         else {
           setReview(undefined);
           setPending(result.attempt);
-          setCandidates(undefined);
+          setSearch(undefined);
           moveToTop();
         }
       } catch (error) {
@@ -116,7 +120,7 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
           // A journal error may follow a failed write or a failed cleanup.
           if (error instanceof AuthError && error.kind === 'storage') setPending(undefined);
           setReview(undefined);
-          void options.refresh();
+          void permission.refresh();
         }
         throw error;
       }
@@ -126,12 +130,14 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
   function reconcile(issueId?: string) {
     if (!pending) return;
     void run(async () => {
-      setCandidates(undefined);
+      setSearch(undefined);
+      setDirect(undefined);
       const issue = await finishCreationAttempt(scope, pending, issueId);
       if (!live.current) return;
       if (issue) onCreated(issue);
       else {
-        setDraft({ title: '', description: '', projectId: '' });
+        setDraft({ title: '', description: '' });
+        setIdentifier('');
         setPending(null);
       }
     });
@@ -152,14 +158,37 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
             <Text style={styles.body}>服务可能已创建议题。请先查询服务端记录。</Text>
             <Button title={busy ? '正在核对…' : '查询服务端记录'} secondary disabled={busy}
               onPress={() => void run(async () => {
-                setCandidates(undefined);
+                setSearch(undefined);
                 const result = await findCreationCandidates(scope, pending);
-                if (live.current) setCandidates(result);
+                if (live.current) setSearch(result);
               })} />
-            {candidates?.map((issue) => <Button key={issue.id} secondary
-              title={`确认并打开 ${issue.identifier}`} disabled={busy} onPress={() => reconcile(issue.id)} />)}
-            {!!candidates?.length && <Text style={styles.body}>请按议题编号在服务端核对后，确认对应的记录。</Text>}
-            {candidates?.length === 0 && <View style={styles.field}>
+            {search?.complete === false && <Text accessibilityLiveRegion="polite" style={styles.notice}>
+              本次查询范围不完整，待核对记录已保留。可以重新查询或按议题编号核对。
+            </Text>}
+            <View style={styles.field}>
+              <Text style={styles.label}>按议题编号核对</Text>
+              <TextInput accessibilityLabel="议题编号" {...titleStyle} value={identifier} editable={!busy}
+                autoCapitalize="characters" autoCorrect={false}
+                onChangeText={(value) => { setIdentifier(value); setDirect(undefined); }} />
+              <Button title="查询议题编号" secondary disabled={busy || !/^[a-z0-9]+-[0-9]+$/i.test(identifier.trim())}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  void run(async () => {
+                    setDirect(undefined);
+                    const issue = await findCreationCandidateByIdentifier(scope, pending, identifier);
+                    if (!live.current) return;
+                    if (issue) setDirect(issue);
+                    else setFailure('该议题与本次尝试的创建账号或提交基线不符。');
+                  });
+                }} />
+            </View>
+            {candidates.map((issue) => <View key={issue.id} style={styles.field}>
+              <Text style={styles.label}>{issue.title}</Text>
+              {issue.description !== pending.description && <Text style={styles.body}>当前描述与提交内容不同。</Text>}
+              <Button secondary title={`确认并打开 ${issue.identifier}`} disabled={busy} onPress={() => reconcile(issue.id)} />
+            </View>)}
+            {!!candidates.length && <Text style={styles.body}>请按议题编号在服务端核对后，确认对应的记录。</Text>}
+            {search?.complete && candidates.length === 0 && <View style={styles.field}>
               <Text style={styles.body}>
                 暂未找到匹配议题，旧请求仍可能完成。由管理员确认旧请求已结束且未创建后，再结束本机记录。
               </Text>
@@ -167,15 +196,15 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
             </View>}
           </View> : <>
             <Text accessibilityLiveRegion="polite" style={role === 'member' ? styles.body : styles.notice}>
-              {options.loading ? '正在核对工作区权限…' : options.error ? notice(new AuthError(options.error)) :
+              {permission.loading ? '正在核对工作区权限…' : permission.error ? notice(new AuthError(permission.error)) :
                 role === 'member' ? '当前工作区成员角色允许创建，提交时由服务端重新授权。' :
                   role === 'guest' ? '访客角色无权在此工作区创建议题。' : '未查到可写的工作区成员角色。'}
             </Text>
-            {role !== 'member' && !options.loading && <Button title="刷新权限" secondary
-              onPress={() => void options.refresh()} />}
+            {role !== 'member' && !permission.loading && <Button title="刷新权限" secondary
+              onPress={() => void permission.refresh()} />}
             {role === 'member' && (review ? <View style={styles.confirmation}>
               <Text accessibilityRole="header" style={styles.name}>确认新建议题</Text>
-              <Text style={styles.body}>{scope.workspace.name} · {project?.title ?? '无项目'}</Text>
+              <Text style={styles.body}>{scope.workspace.name} · 无项目</Text>
               <Text style={styles.detailTitle}>{review.title}</Text>
               {!!review.description && <Text style={styles.body}>{review.description}</Text>}
               <Button title={busy ? '正在创建…' : '确认并创建'} disabled={busy || !allowed} onPress={confirm} />
@@ -183,7 +212,7 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
             </View> : <View style={styles.form}>
               <View style={styles.field}>
                 <Text style={styles.label}>标题（必填）</Text>
-                <TextInput accessibilityLabel="议题标题" {...titleStyle} placeholderTextColor={colors.muted}
+                <TextInput accessibilityLabel="议题标题" {...titleStyle}
                   value={draft.title} onChangeText={(title) => setDraft({ ...draft, title })} />
               </View>
               <View style={styles.field}>
@@ -191,26 +220,7 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
                 <TextInput accessibilityLabel="议题描述" multiline {...descriptionStyle}
                   value={draft.description} onChangeText={(description) => setDraft({ ...draft, description })} />
               </View>
-              <View style={styles.field}>
-                <Text style={styles.label}>项目（选填）</Text>
-                <Button title={project?.title ?? (draft.projectId ? '已选项目不可用' : '无项目')} secondary
-                  onPress={() => { Keyboard.dismiss(); setProjectOpen(!projectOpen); }} />
-                {options.data?.projectError && <View style={styles.field}>
-                  <Text style={styles.body}>暂时无法核对项目或其工作流。可以选择无项目。</Text>
-                  <Button title="刷新项目" secondary disabled={options.loading} onPress={() => void options.refresh()} />
-                </View>}
-                {projectOpen && <View style={styles.rowGroup}>
-                  <Button title="无项目" secondary onPress={() => {
-                    setDraft({ ...draft, projectId: '' });
-                    setProjectOpen(false);
-                  }} />
-                  {options.data?.projects.map((item) => <Button key={item.id} secondary disabled={!item.available}
-                    title={item.available ? item.title : `${item.title} · 不支持未指派待办`}
-                    onPress={() => { setDraft({ ...draft, projectId: item.id }); setProjectOpen(false); }} />)}
-                </View>}
-                {!!draft.projectId && !project?.available &&
-                  <Text style={styles.notice}>项目或工作流已变化，请重新选择项目。</Text>}
-              </View>
+              <Text style={styles.body}>此版本支持无项目创建。</Text>
               <Button title="继续" disabled={!allowed || !draft.title.trim()} onPress={preview} />
             </View>)}
           </>}
