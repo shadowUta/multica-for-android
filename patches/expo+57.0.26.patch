@@ -5,20 +5,27 @@ diff --git a/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRe
  import okhttp3.RequestBody.Companion.toRequestBody
 +import okio.BufferedSink
  import java.net.URL
-@@ -40,2 +41,6 @@
+@@ -19,1 +20,2 @@
+ internal val METHODS_REQUIRING_BODY = arrayOf("POST", "PUT", "PATCH")
++private val ISSUE_DETAIL_PATH = Regex("/api/issues/[A-Za-z0-9_-]+")
+@@ -40,2 +42,10 @@
      val clientBuilder = client.newBuilder()
-+    val creatingIssue = requestInit.method == "POST" && url.path == "/api/issues"
-+    if (creatingIssue) {
++    val singleTransmission = when (requestInit.method) {
++      "POST" -> url.path == "/api/issues"
++      "PUT" -> ISSUE_DETAIL_PATH.matches(url.path)
++      else -> false
++    }
++    if (singleTransmission) {
 +      clientBuilder.retryOnConnectionFailure(false)
 +    }
      if (requestInit.credentials != NativeRequestCredentials.INCLUDE) {
-@@ -53,3 +58,15 @@
+@@ -53,3 +63,15 @@
      val mediaType = headers["Content-Type"]?.toMediaTypeOrNull()
 -    val reqBody = buildRequestBody(requestInit.method, requestBody, mediaType)
 +    val body = buildRequestBody(requestInit.method, requestBody, mediaType)
 +    // The server can commit before the response reaches Android. Prevent
 +    // automatic replays, including HTTP follow-ups such as Retry-After: 0.
-+    val reqBody = if (creatingIssue && body != null) {
++    val reqBody = if (singleTransmission && body != null) {
 +      object : RequestBody() {
 +        override fun contentType() = body.contentType()
 +        override fun contentLength() = body.contentLength()
