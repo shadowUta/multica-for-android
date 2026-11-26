@@ -487,9 +487,14 @@ test('updates measured text and retains the Android run when native font size ch
     expect(listeners.size).toBe(1);
 
     // Simulate the native configuration callback with the Activity still active.
+    let finishHandOff = () => {};
+    handoff.mockReturnValueOnce(new Promise<void>((resolve) => { finishHandOff = resolve; }));
     systemFontScale = 2;
     emitNativeChange();
     expect(Dimensions.get('window').fontScale).toBe(1);
+    expect(screen.getByTestId('workspace-sidebar')).toBeVisible();
+    expect(screen.getByLabelText('搜索议题')).toBeVisible();
+    await act(async () => { finishHandOff(); });
     expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
     expect(handoff).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: /FONT-1/, selected: true })).toBeOnTheScreen();

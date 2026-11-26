@@ -130,7 +130,8 @@ function WorkspaceHub({
   const docked = canDock && (sidebarPreference ?? usableWidth >= splitWidth + sidebarWidth);
   const [keepSidebar, setKeepSidebar] = useState(docked);
   const sidebarVisible = docked || keepSidebar;
-  const contentWidth = usableWidth - (sidebarVisible ? sidebarWidth : 0);
+  // A retiring sidebar stays mounted for focus handoff, so keep the final panes visible.
+  const contentWidth = usableWidth - (docked ? sidebarWidth : 0);
   const split = tab === 'issues' && contentWidth >= splitWidth;
   const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
   const [query, setQuery] = useState(restored?.query ?? '');
