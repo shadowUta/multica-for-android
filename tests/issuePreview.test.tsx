@@ -27,7 +27,7 @@ function setup(role = 'member') {
   };
   const service = { role, offline: false, parentDeleted: false, parentOutsidePage: false };
   const parentRow = () => ({
-    id: 'parent', issue_id: issue.id, workspace_id: workspace.id, content: 'Selected discussion',
+    id: 'parent', issue_id: issue.id, content: 'Selected discussion',
     author_id: 'author', author_type: 'member', deleted_at: service.parentDeleted ? '2026-11-26T11:00:00Z' : null,
   });
   const olderReply = { ...parentRow(), id: olderReplyId, parent_id: 'parent',
@@ -142,7 +142,7 @@ test('reply preview freezes the selected parent and rechecks a disconnected prev
   expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([preview, preview]);
 });
 
-test('a complete outage and a recent-page rollover restore the same reply after a scoped thread check', async () => {
+test('a root draft survives an outage and page rollover when the scoped thread response omits workspace_id', async () => {
   jest.useFakeTimers();
   AppState.currentState = 'active';
   const { app, request, press, service } = setup();
@@ -173,7 +173,7 @@ test('a complete outage and a recent-page rollover restore the same reply after 
   ]);
 });
 
-test('an older reply is verified by exact UUID through same-second replies and a precise server cursor', async () => {
+test('an older reply is verified through same-second thread pages without workspace_id', async () => {
   const { app, request, press, service, rerender, outcomes, parentRow } = setup();
   const thread = outcomes.thread;
   outcomes.thread = async (anchor, path, headers) => {

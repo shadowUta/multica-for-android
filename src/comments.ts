@@ -21,11 +21,13 @@ function nextCursor(headers: Pick<Headers, 'get'> | undefined, cursor?: CommentC
   return { before, id };
 }
 
-function readComments(response: unknown, workspace: Workspace, issueId: string, requireWorkspace = false) {
+function readComments(response: unknown, workspace: Workspace, issueId: string) {
   const seen = new Set<string>();
   return rows(response).map((row) => {
     const id = requiredString(row.id);
-    if (row.issue_id !== issueId || ((requireWorkspace || row.workspace_id !== undefined) && row.workspace_id !== workspace.id) ||
+    // Both reads use the authenticated workspace route. Upstream's shared
+    // CommentResponse can omit workspace_id, but a supplied ID must agree.
+    if (row.issue_id !== issueId || (row.workspace_id !== undefined && row.workspace_id !== workspace.id) ||
         seen.has(id) || typeof row.content !== 'string') throw new AuthError('protocol');
     seen.add(id);
     return {
@@ -66,7 +68,7 @@ export async function readReplyParent(
       throw new AuthError('protocol');
     }
     checkCompose();
-    const parent = readComments(response, workspace, issueId, true).find((comment) => comment.id === anchor.id);
+    const parent = readComments(response, workspace, issueId).find((comment) => comment.id === anchor.id);
     if (parent?.deleted) throw new AuthError('missing');
     if (parent) return parent;
     if (!next || !cursor || cursorTime(next.before) < second) throw new AuthError('protocol');
