@@ -1,10 +1,10 @@
 # Multica Android 预览
 
-版本 0.3.1（versionCode 8），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
+版本 0.3.2（versionCode 9），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
 
 ## 安装与测试
 
-1. 下载 AETHERA-21 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.3.1.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
+1. 下载 AETHERA-21 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.3.2.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -60,6 +60,8 @@ Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` �
 窄屏顶部菜单打开覆盖式抽屉。遮罩、关闭按钮和系统返回都可关闭抽屉。议题详情单独显示，返回后保留搜索、页码和列表位置。宽屏可常驻或收起侧栏。扣除侧栏和安全区后，空间足够时同时显示议题列表和详情，大字号会提高双栏所需宽度。调整窗口后继续显示已选议题或运行详情。新建议题后续接入议题页顶部的搜索操作区。 [Android 列表与详情布局](https://developer.android.com/develop/ui/views/layout/canonical-layouts#list-detail)
 
 真机焦点验收可用物理键盘 Tab 将焦点放到「账号与设置」，然后缩窄窗口，确认顶部菜单接续焦点。恢复宽屏，在搜索框聚焦后重复，确认搜索框继续接收输入。开启 TalkBack 后对侧栏内外分别复测，并在放大系统字体触发侧栏收起时核对当前议题和运行详情。反复折叠、展开和切换工作区时也可核对焦点。
+
+验证 Android 字号时，可在约 1040 dp 的可用宽度、100% 字号及默认侧栏状态下打开一条运行记录。直接拉下快捷设置，把字号升至 200% 再收起面板，检查侧栏收起、原运行仍显示。调回 100% 后检查侧栏恢复。也可在系统设置调整字号后返回、在同一进程重建 Activity，以及冷启动后重新进入工作区，确认布局采用当时的系统字号。同一登录会话内重建 Activity 会恢复当前工作区、议题及运行。 [Android 快捷设置中的字号](https://support.google.com/accessibility/android/answer/11183305)
 
 独立实现的 React Native 界面参考 Multica Mobile 的中性色层级、反色主按钮、次级操作、输入框和错误状态。Android 控件尺寸、布局及交互按本项目调整。 [主题](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/global.css) · [按钮](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/button.tsx) · [输入框](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/input.tsx) · [上游许可](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/LICENSE)
 
