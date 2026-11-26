@@ -1,6 +1,7 @@
-import { expect, jest, test } from '@jest/globals';
-import { act, fireEvent, render } from '@testing-library/react-native';
-import { Keyboard, Modal } from 'react-native';
+import { afterEach, expect, jest, test } from '@jest/globals';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import type { ComponentProps } from 'react';
+import { AppState, Keyboard, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
@@ -16,60 +17,85 @@ function setup(role = 'member') {
     handoff: true, handler_type: 'agent', handler_id: 'reviewer', from_status: 'todo', to_status: 'review',
     previous_runs: [],
   };
+  const service = { role, offline: false, parentDeleted: false };
   const outcomes = {
     comment: async () => ({ agents: [{ id: 'reviewer', name: 'Review agent' }] }),
     handoff: async () => handoff,
   };
   const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+    if (service.offline) throw new AuthError('network');
     if (path === '/api/workspaces/workspace/members') return [
-      { user_id: 'viewer', workspace_id: workspace.id, role },
+      { user_id: 'viewer', workspace_id: workspace.id, role: service.role },
       { user_id: 'author', workspace_id: workspace.id, role: 'member', name: 'Fixture author' },
     ];
     if (path === '/api/issues/issue') return { ...issue };
     if (path.endsWith('/active-task')) return { tasks: [] };
     if (path.endsWith('/task-runs')) return [];
     if (path.includes('/comments?')) return [
-      { id: 'parent', issue_id: issue.id, content: 'Selected discussion', author_id: 'author', author_type: 'member' },
+      { id: 'parent', issue_id: issue.id, content: 'Selected discussion', author_id: 'author', author_type: 'member',
+        deleted_at: service.parentDeleted ? '2026-11-26T11:00:00Z' : null },
+      { id: 'other', issue_id: issue.id, content: 'Other discussion', author_id: 'author', author_type: 'member' },
       { id: 'deleted', issue_id: issue.id, content: '', deleted_at: '2026-11-26T11:00:00Z' },
     ];
     if (path === '/api/issue-statuses') return { statuses: [{ key: 'review', name: '独立复核' }] };
     if (path.endsWith('/workflow-handoff?status=review')) return outcomes.handoff();
     if (path.endsWith('/comments/trigger-preview')) return outcomes.comment();
-    if (path === '/api/issues/preview-trigger') return { total_count: 1, triggers: [{ issue_id: issue.id, agent_id: 'reviewer' }] };
+    if (path === '/api/issues/preview-trigger') return { total_count: 1, triggers: [{ issue_id: issue.id, agent_id: 'new-handler' }] };
     throw new Error(path);
   });
-  const app = render(<SafeAreaProvider initialMetrics={{
+  const connection = { request, authenticateSocket: jest.fn() };
+  const props: ComponentProps<typeof IssueScreen> = {
+    workspace, connection, userId: 'viewer', issueId: 'issue', projectId: 'project', runId: '',
+    onRun: jest.fn(), invalidation: 0, dispatchStorage: { read: async () => null, write: async () => {} },
+    storageKey: 'fixture', devicesFresh: true, setDispatching: jest.fn(),
+    onInvalidate: () => rerender(),
+    devices: { agents: [{ id: 'reviewer', name: 'Review agent', runtimeId: '', callable: false }], runtimes: [] },
+  };
+  const view = () => <SafeAreaProvider initialMetrics={{
     frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
   }}>
-    <IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
-      userId="viewer" issueId="issue" projectId="project" runId="" onRun={jest.fn()} invalidation={0}
-      dispatchStorage={{ read: async () => null, write: async () => {} }} storageKey="fixture"
-      devices={{ agents: [{ id: 'reviewer', name: 'Review agent', runtimeId: '', callable: false }], runtimes: [] }}
-      devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />
-  </SafeAreaProvider>);
+    <IssueScreen {...props} />
+  </SafeAreaProvider>;
+  const app = render(view());
+  function rerender(overrides?: Partial<typeof props>) {
+    Object.assign(props, { invalidation: props.invalidation + 1 }, overrides);
+    app.rerender(view());
+  }
   async function press(name: string) {
     const button = await app.findByRole('button', { name });
     await act(async () => { fireEvent.press(button); });
   }
-  return { app, request, outcomes, handoff, issue, press };
+  return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection };
 }
 
-test('a status preview uses the service catalog and reports handoff and run without updating the issue', async () => {
-  const { app, request, press } = setup();
+const initialAppState = AppState.currentState;
+afterEach(() => {
+  AppState.currentState = initialAppState;
+  jest.useRealTimers();
+});
+
+test('a workflow change at the same issue revision cannot combine a handoff with an independent trigger preview', async () => {
+  const { app, request, press, outcomes, handoff, issue } = setup();
+  outcomes.handoff = jest.fn<typeof outcomes.handoff>().mockResolvedValueOnce(handoff)
+    .mockResolvedValue({ ...handoff, handler_id: 'new-handler' });
   await press('预览状态流转');
   await press('独立复核');
   await press('查看预览');
   await app.findByText('接手者 Review agent');
   expect(app.getByText('目标状态 独立复核')).toBeVisible();
-  expect(app.getByText('预计启动 Review agent 的运行。')).toBeVisible();
-  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([
-    ['/api/issues/preview-trigger', 'POST', 'fixture', { issue_ids: ['issue'], status: 'review' }],
-  ]);
-  await press('关闭预览');
+  expect(app.getByText('当前服务未在同一工作流快照中返回运行信息，预计运行暂不可用。')).toBeVisible();
+  expect(app.queryByText(/预计启动|预计不会启动|new-handler/)).toBeNull();
+  await press('查看预览');
+  await app.findByText('接手者 new-handler');
+  expect(issue.revision).toBe(3);
   expect(app.queryByText('接手者 Review agent')).toBeNull();
+  expect(app.queryByText(/预计启动|预计不会启动/)).toBeNull();
+  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toHaveLength(0);
+  await press('关闭预览');
+  expect(app.queryByText('接手者 new-handler')).toBeNull();
 });
 
-test('cross-project movement during handoff discards the response before the run preview', async () => {
+test('cross-project movement during handoff discards the result', async () => {
   const { app, request, issue, outcomes, handoff, press } = setup();
   let release: (value: typeof handoff) => void = () => {};
   outcomes.handoff = () => new Promise((resolve) => { release = resolve; });
@@ -98,6 +124,81 @@ test('reply preview freezes the selected parent and rechecks a disconnected prev
     content: 'Fixture reply', parent_id: 'parent',
   }];
   expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([preview, preview]);
+});
+
+test('a complete outage through all read polls hides the composer and restores the same reply on recheck', async () => {
+  jest.useFakeTimers();
+  AppState.currentState = 'active';
+  const { app, request, press, service } = setup();
+  await press('预览回复 · Selected discussion');
+  const input = await app.findByLabelText('评论内容');
+  fireEvent.changeText(input, 'Keep this scoped reply');
+  const start = request.mock.calls.length;
+  service.offline = true;
+  await act(async () => { jest.advanceTimersByTime(60_000); });
+  await app.findByText('暂时无法核对访问权限。草稿已暂存，恢复后可继续预览。');
+  expect(app.queryByLabelText('评论内容')).toBeNull();
+  expect(app.queryByText('回复给 Fixture author')).toBeNull();
+  expect(app.queryByRole('button', { name: '查看预览' })).toBeNull();
+  const outage = request.mock.calls.slice(start);
+  expect(outage.some(([path]) => path === '/api/issues/issue')).toBe(true);
+  expect(outage.some(([path]) => path.endsWith('/members'))).toBe(true);
+  expect(outage.some(([path]) => path.includes('/comments?'))).toBe(true);
+  expect(outage.every(([, method]) => method === 'GET')).toBe(true);
+  service.offline = false;
+  await press('重新核对访问');
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('Keep this scoped reply');
+  await press('查看预览');
+  await app.findByText('Review agent');
+  expect(request.mock.calls.filter(([, method]) => method === 'POST' || method === 'PUT')).toEqual([
+    ['/api/issues/issue/comments/trigger-preview', 'POST', 'fixture', { content: 'Keep this scoped reply', parent_id: 'parent' }],
+  ]);
+});
+
+test('a role downgrade clears the suspended reply before access can be restored', async () => {
+  const { app, press, service, rerender, request } = setup();
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Revoked draft');
+  service.offline = true;
+  await act(async () => rerender({ projectError: 'network' }));
+  await app.findByRole('button', { name: '重新核对访问' });
+  service.offline = false;
+  service.role = 'guest';
+  await act(async () => rerender({ projectError: undefined }));
+  await app.findByText('访客可阅读获分享项目的讨论，此账号无法使用预览。');
+  expect(app.queryByLabelText('评论内容')).toBeNull();
+  service.role = 'member';
+  await act(async () => rerender());
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
+  expect(request.mock.calls.every(([, method]) => method === 'GET')).toBe(true);
+});
+
+test('a deleted reply parent discards its draft and leaves another parent empty', async () => {
+  const { app, press, service, rerender } = setup();
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'First parent draft');
+  service.parentDeleted = true;
+  await act(async () => rerender());
+  await waitFor(() => expect(app.queryByRole('button', { name: '关闭预览' })).toBeNull());
+  await press('预览回复 · Other discussion');
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
+});
+
+test.each(['service', 'viewer', 'workspace', 'issue'] as const)('switching %s removes the previous reply draft', async (boundary) => {
+  const { app, press, rerender, workspace, connection } = setup();
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), 'Previous scope draft');
+  const next = {
+    service: { connection: { ...connection } },
+    viewer: { userId: 'other-viewer' },
+    workspace: { workspace: { ...workspace, id: 'other-workspace' } },
+    issue: { issueId: 'other-issue' },
+  }[boundary];
+  await act(async () => rerender(next));
+  expect(app.queryByRole('button', { name: '关闭预览' })).toBeNull();
+  await act(async () => rerender({ connection, workspace, issueId: 'issue', userId: 'viewer' }));
+  await press('预览回复 · Selected discussion');
+  expect(await app.findByLabelText('评论内容')).toHaveDisplayValue('');
 });
 
 test('a guest sees the preview limit while shared discussion stays readable', async () => {

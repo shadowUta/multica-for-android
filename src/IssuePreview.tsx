@@ -5,7 +5,7 @@ import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { previewComment, previewStatus, readPreviewMember } from './workflowPreviews';
 import { listIssueStatuses, type Issue } from './issues';
-import { useRead } from './useRead';
+import { isRetryableReadError, useRead } from './useRead';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
@@ -35,11 +35,12 @@ function previewError(error: unknown) {
 export type IssuePreviewScope = {
   workspace: Workspace; connection: WorkspaceConnection; userId: string; issue: Issue;
   agents?: Agent[]; invalidation: number; refreshIssue: () => Promise<Issue>;
-  statusLabel: (key: string, name?: string) => string;
+  statusLabel: (key: string, name?: string) => string; onRetry: () => void;
 };
 
-export function IssuePreview({ action, scope, onClose }: {
-  action: PreviewAction; scope: IssuePreviewScope; onClose: () => void;
+export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion }: {
+  action: PreviewAction; scope: IssuePreviewScope; onClose: () => void; scopeUnavailable?: boolean;
+  verifyDiscussion?: () => Promise<void>;
 }) {
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
@@ -52,33 +53,41 @@ export function IssuePreview({ action, scope, onClose }: {
   const request = useRef<object | null>(null);
   const inputStyle = useWorkspaceTextStyle([styles.input, styles.descriptionInput, focused && styles.inputFocused]);
   const loadOptions = useCallback(async () => {
+    if (scopeUnavailable) return undefined;
     const member = await readPreviewMember(connection, workspace, userId);
+    if (canPreview(member.role)) await verifyDiscussion?.();
     const statuses = action.kind === 'status' && canPreview(member.role)
       ? await listIssueStatuses(connection, workspace) : [];
     return { member, statuses };
-  }, [connection, workspace, userId, action.kind]);
+  }, [connection, workspace, userId, action.kind, scopeUnavailable, verifyDiscussion]);
   const options = useRead(loadOptions, 30_000, invalidation);
   const member = options.error ? undefined : options.data?.member;
   const statuses = options.data?.statuses.filter((item) => item.key !== issue.status) ?? [];
   const allowed = canPreview(member?.role);
+  const retryableRoleError = isRetryableReadError(options.error);
+  const paused = action.kind === 'comment' && (retryableRoleError || scopeUnavailable);
+  const accessLost = (!!member && !allowed) || (!!options.error && !retryableRoleError);
   const parent = action.kind === 'comment' ? action.parent : undefined;
   const title = action.kind === 'status' ? '预览状态流转' : parent ? '预览回复' : '预览评论';
   const stale = !!result && (result.revision !== issue.revision ||
     (result.kind === 'status' && !statuses.some((item) => item.key === result.target)));
-  const ready = allowed && !options.loading && issue.revision !== undefined && !busy &&
+  const ready = allowed && !paused && !options.loading && issue.revision !== undefined && !busy &&
     (action.kind === 'status' ? statuses.some((item) => item.key === status) : !!draft.trim());
 
   useLayoutEffect(() => () => { request.current = null; }, []);
   useLayoutEffect(() => {
-    if (!allowed) {
+    if (!allowed || paused) {
       request.current = null;
+      setFocused(false);
       setBusy(false);
       setResult(undefined);
       setError('');
+    }
+    if (accessLost) {
       setDraft('');
       setStatus('');
     }
-  }, [allowed]);
+  }, [allowed, paused, accessLost]);
 
   async function runPreview() {
     const revision = issue.revision;
@@ -100,12 +109,18 @@ export function IssuePreview({ action, scope, onClose }: {
     try {
       await verify();
       const data: Preview = action.kind === 'status'
-        ? { kind: 'status', revision, target: status, value: await previewStatus(connection, workspace, issue, status, verify) }
+        ? { kind: 'status', revision, target: status, value: await previewStatus(connection, workspace, issue, status) }
         : { kind: 'comment', revision, target: '', value: await previewComment(connection, workspace, issue.id, draft, parent?.id) };
       await verify();
       setResult(data);
     } catch (failure) {
-      if (request.current === ticket) setError(previewError(failure));
+      if (request.current === ticket) {
+        setError(previewError(failure));
+        if (action.kind === 'comment' && failure instanceof AuthError) {
+          if (failure.kind === 'forbidden') setDraft('');
+          if (failure.kind === 'missing' || failure.kind === 'forbidden') scope.onRetry();
+        }
+      }
     } finally {
       if (request.current === ticket) {
         request.current = null;
@@ -134,11 +149,17 @@ export function IssuePreview({ action, scope, onClose }: {
         <Text accessibilityRole="header" style={styles.name}>{title}</Text>
         <Text style={styles.body}>此版本仅提供预览。</Text>
         {options.loading && !options.data && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对访问权限…</Text>}
-        {options.error && <ReadStatus {...options} label="预览权限" onRefresh={() => void options.refresh()} />}
+        {options.error && !paused && <ReadStatus {...options} label="预览权限" onRefresh={() => void options.refresh()} />}
+        {paused && <>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
+            暂时无法核对访问权限。草稿已暂存，恢复后可继续预览。
+          </Text>
+          <Button title="重新核对访问" secondary onPress={scope.onRetry} />
+        </>}
         {member && !allowed && <Text accessibilityRole="alert" style={styles.notice}>
           {member.role === 'guest' ? '访客可阅读获分享项目的讨论，此账号无法使用预览。' : '当前角色无法使用预览。'}
         </Text>}
-        {allowed && <>
+        {allowed && !paused && <>
           {issue.revision === undefined && <Text style={styles.notice}>服务未提供议题修订号，无法核对预览。</Text>}
           {action.kind === 'status' ? <>
             <Text style={styles.label}>当前状态 {statusLabel(issue.status, issue.statusName)}</Text>
@@ -168,7 +189,7 @@ export function IssuePreview({ action, scope, onClose }: {
                 ? `接手者 ${result.value.handler.type === 'member'
                   ? member?.names.get(result.value.handler.id) || result.value.handler.id : agentName(result.value.handler.id)}`
                 : '指派保持不变。'}</Text>
-              <Text style={styles.body}>{result.value.agentId ? `预计启动 ${agentName(result.value.agentId)} 的运行。` : '预计不会启动运行。'}</Text>
+              <Text style={styles.body}>当前服务未在同一工作流快照中返回运行信息，预计运行暂不可用。</Text>
               {result.value.previousRuns > 0 && <Text style={styles.body}>原接手者有 {result.value.previousRuns} 条活动运行。</Text>}
             </> : <>
               <Text style={styles.label}>{result.value.agents.length ? '可能唤起的智能体' : '预计不会唤起智能体。'}</Text>

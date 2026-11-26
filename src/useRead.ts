@@ -10,6 +10,10 @@ export function isAccessError(kind: AuthError['kind'] | undefined): kind is Acce
   return kind === 'forbidden' || kind === 'missing';
 }
 
+export function isRetryableReadError(kind: AuthError['kind'] | undefined) {
+  return kind === 'network' || kind === 'server' || kind === 'rateLimit';
+}
+
 export function useRead<T>(
   read: () => Promise<T>, pollMs = 20_000, invalidation = 0, verify?: () => Promise<void>,
 ) {
@@ -35,7 +39,7 @@ export function useRead<T>(
       const result = { error: kind };
       current.current = { epoch: current.current.epoch + Number(isAccessError(kind)), result };
       setError(kind);
-      if (kind !== 'network' && kind !== 'server' && kind !== 'rateLimit') {
+      if (!isRetryableReadError(kind)) {
         setData(undefined);
         setUpdated(0);
       }

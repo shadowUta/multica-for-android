@@ -16,7 +16,7 @@ export async function readPreviewMember(connection: WorkspaceConnection, workspa
 }
 
 export async function previewStatus(
-  connection: WorkspaceConnection, workspace: Workspace, issue: Issue, status: string, verify: () => Promise<void>,
+  connection: WorkspaceConnection, workspace: Workspace, issue: Issue, status: string,
 ) {
   const handoff = object(await connection.request(
     issuePath(issue.id) + '/workflow-handoff?status=' + encodeURIComponent(status), 'GET', workspace.slug,
@@ -26,16 +26,9 @@ export async function previewStatus(
   const handler = handoff.handoff ? {
     type: requiredString(handoff.handler_type), id: requiredString(handoff.handler_id),
   } : undefined;
-  const previousRuns = rows(handoff.previous_runs).length;
-  await verify();
-  const trigger = object(await connection.request('/api/issues/preview-trigger', 'POST', workspace.slug, {
-    issue_ids: [issue.id], status,
-  }));
-  const runs = rows(trigger.triggers);
-  if (trigger.total_count !== runs.length || runs.length > 1 || runs.some((row) => row.issue_id !== issue.id)) {
-    throw new AuthError('protocol');
-  }
-  return { handler, previousRuns, agentId: runs[0] ? requiredString(runs[0].agent_id) : undefined };
+  // Handoff and trigger preview resolve the workflow independently. Issue
+  // revision does not identify the workflow version used by either endpoint.
+  return { handler, previousRuns: rows(handoff.previous_runs).length };
 }
 
 export async function previewComment(
