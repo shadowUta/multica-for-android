@@ -6,7 +6,9 @@ import {
   closeDispatchAttempt, dispatchAttempts, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
   type DispatchTarget, type Intent,
 } from './dispatch';
-import { issuePageSize, listIssues, loadIssueRuns, loadRunMessages, type Run } from './issues';
+import {
+  issuePageSize, listIssues, listIssueStatuses, loadIssueRuns, loadRunMessages, type Issue, type IssueStatus, type Run,
+} from './issues';
 import type { SessionStorage } from './session';
 import { useRead } from './useRead';
 import { runtimeStatus, type Devices, type Workspace, type WorkspaceConnection } from './workspaces';
@@ -23,18 +25,48 @@ function statusName(status: string) {
   return Object.hasOwn(statusNames, status) ? statusNames[status] : status;
 }
 
-export function IssueList({
-  workspace, connection, onOpen, invalidation, selectedId, navigationLocked, query, page, onSearch, onPage,
-}: {
+const builtInWorkflow = ['triage', 'backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled'];
+
+function workflowLabel(key: string, label?: string) {
+  return builtInWorkflow.includes(key) ? statusName(key) : label || key;
+}
+
+type IssueListProps = {
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onOpen: (id: string) => void;
   selectedId: string; navigationLocked: boolean;
-  query: string; page: number; onSearch: (query: string) => void; onPage: (page: number) => void;
-}) {
+  query: string; page: number; status: string;
+  onSearch: (query: string) => void; onPage: (page: number) => void; onStatus: (status: string) => void;
+};
+
+export function IssueList(props: IssueListProps) {
+  const { workspace, connection, invalidation, query, page, status } = props;
+  const read = useCallback(() => listIssueStatuses(connection, workspace), [connection, workspace]);
+  const catalog = useRead(read, 60_000, invalidation);
+  return <IssueListPage key={JSON.stringify([query, page, status])} {...props}
+    catalog={catalog.data} refreshCatalog={catalog.refresh} />;
+}
+
+function IssueListPage({
+  workspace, connection, onOpen, invalidation, selectedId, navigationLocked, query, page, status, onSearch, onPage,
+  onStatus, catalog, refreshCatalog,
+}: IssueListProps & { catalog?: IssueStatus[]; refreshCatalog: () => Promise<void> }) {
   const { styles, colors } = useContext(ThemeContext);
   const [draft, setDraft] = useState(query);
-  const read = useCallback(() => listIssues(connection, workspace, query, page), [connection, workspace, query, page]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const read = useCallback(() => listIssues(connection, workspace, query, page, status),
+    [connection, workspace, query, page, status]);
   const snapshot = useRead(read, 20_000, invalidation);
   const disabled = navigationLocked || !!snapshot.error;
+  const statuses = new Map((catalog ?? builtInWorkflow.map((key) => ({ key, name: statusName(key) })))
+    .map(({ key, name }) => [key, workflowLabel(key, name)]));
+  const groups = new Map<string, Issue[]>();
+  for (const issue of snapshot.data?.issues ?? []) {
+    if (!statuses.has(issue.status)) statuses.set(issue.status, workflowLabel(issue.status, issue.statusName));
+    const group = groups.get(issue.status);
+    if (group) group.push(issue);
+    else groups.set(issue.status, [issue]);
+  }
+  const filterLabel = status ? statuses.get(status) ?? status : '全部状态';
   function search() {
     Keyboard.dismiss();
     onSearch(draft.trim());
@@ -48,29 +80,44 @@ export function IssueList({
         {/* The create-issue action belongs here when the workflow is available. */}
         <Button title="搜索" secondary onPress={search} />
       </View>
-      <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
-      {!!snapshot.data?.issues.length && <View style={styles.rowGroup}>
-        {snapshot.data.issues.map((issue) => (
-          <Pressable key={issue.id} accessibilityRole="button"
-            accessibilityLabel={`${issue.identifier} · ${issue.title} · ${statusName(issue.status)}`}
-            accessibilityState={{ disabled, selected: issue.id === selectedId }}
-            disabled={disabled} onPress={() => onOpen(issue.id)}
-            style={({ pressed }) => [
-              styles.listRow, issue.id === selectedId && styles.selectedRow, pressed && styles.pressed,
-              !!snapshot.error && styles.disabled,
-            ]}>
-            <Text style={styles.rowTitle}>{issue.title}</Text>
-            <View style={styles.rowMeta}>
-              <Text style={styles.rowCaption}>{issue.identifier}</Text>
-              <Text style={[styles.rowCaption, issue.status === 'done' && styles.positiveStatus,
-                issue.status === 'blocked' && styles.errorStatus,
-                (issue.status === 'in_progress' || issue.status === 'in_review') && styles.activeStatus]}>
-                {statusName(issue.status)}
-              </Text>
-            </View>
+      <View style={styles.actions}>
+        <Button title={`状态 · ${filterLabel}`} secondary disabled={navigationLocked}
+          onPress={() => setFilterOpen(!filterOpen)} />
+      </View>
+      {filterOpen && <View style={styles.rowGroup}>
+        {[['', '全部状态'], ...statuses].map(([key, name]) => (
+          <Pressable key={key} accessibilityRole="button" accessibilityLabel={name}
+            accessibilityState={{ selected: key === status, disabled: navigationLocked }} disabled={navigationLocked}
+            onPress={() => { setFilterOpen(false); onStatus(key); }}
+            style={({ pressed }) => [styles.listRow, key === status && styles.selectedRow, pressed && styles.pressed]}>
+            <Text style={styles.rowTitle}>{name}</Text>
           </Pressable>
         ))}
       </View>}
+      <ReadStatus {...snapshot} onRefresh={() => { void snapshot.refresh(); void refreshCatalog(); }} />
+      {[...statuses].map(([key, label]) => {
+        const issues = groups.get(key);
+        if (!issues) return null;
+        return <View key={key} style={styles.rowGroup}>
+          <Text accessibilityRole="header" style={[
+            styles.issueGroupTitle, key === 'done' && styles.positiveStatus, key === 'blocked' && styles.errorStatus,
+            (key === 'in_progress' || key === 'in_review') && styles.activeStatus,
+          ]}>{label}</Text>
+          {issues.map((issue) => (
+            <Pressable key={issue.id} accessibilityRole="button"
+              accessibilityLabel={`${issue.identifier} · ${issue.title} · ${label}`}
+              accessibilityState={{ disabled, selected: issue.id === selectedId }}
+              disabled={disabled} onPress={() => onOpen(issue.id)}
+              style={({ pressed }) => [
+                styles.listRow, issue.id === selectedId && styles.selectedRow, pressed && styles.pressed,
+                !!snapshot.error && styles.disabled,
+              ]}>
+              <Text style={styles.rowTitle}>{issue.title}</Text>
+              <Text style={styles.rowCaption}>{issue.identifier}</Text>
+            </Pressable>
+          ))}
+        </View>;
+      })}
       {snapshot.data?.issues.length === 0 && <Text style={styles.body}>这一页没有匹配的议题。</Text>}
       {!!snapshot.data && (page > 0 || snapshot.data.total > issuePageSize) && (
         <View style={styles.actions}>
@@ -293,7 +340,7 @@ export function IssueScreen({
       {issue && <View style={styles.detailSummary}>
         <View style={styles.rowMeta}>
           <Text style={styles.rowCaption}>{issue.identifier}</Text>
-          <Text style={styles.rowCaption}>议题状态 {statusName(issue.status)}</Text>
+          <Text style={styles.rowCaption}>议题状态 {workflowLabel(issue.status, issue.statusName)}</Text>
         </View>
         <Text accessibilityRole="header" style={styles.detailTitle}>{issue.title}</Text>
         {!!issue.assigneeId && <Text selectable style={styles.body}>

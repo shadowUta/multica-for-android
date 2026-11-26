@@ -140,6 +140,10 @@ function makeTheme(colors: Palette) {
       drawerContent: { paddingHorizontal: 12, paddingVertical: 12, gap: 4 },
       drawerGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 8 },
       rowGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth },
+      issueGroupTitle: {
+        color: colors.text, backgroundColor: colors.surface, fontSize: 14, fontWeight: '600',
+        paddingHorizontal: 8, paddingVertical: 8,
+      },
       listRow: {
         borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth,
         minHeight: 48, paddingHorizontal: 8, paddingVertical: 8, gap: 4, justifyContent: 'center',

@@ -8,6 +8,7 @@ export type Issue = {
   identifier: string;
   title: string;
   status: string;
+  statusName: string;
   revision?: number;
   assigneeId: string;
   assigneeType: string;
@@ -32,13 +33,24 @@ export type Run = {
 
 export const issuePageSize = 30;
 
+export type IssueStatus = { key: string; name: string };
+
+export async function listIssueStatuses(connection: WorkspaceConnection, workspace: Workspace): Promise<IssueStatus[]> {
+  const result = object(await connection.request('/api/issue-statuses', 'GET', workspace.slug));
+  return rows(result.statuses).map((row) => {
+    if (row.workspace_id !== undefined) assertWorkspace(row, workspace);
+    return { key: requiredString(row.key), name: requiredString(row.name) };
+  });
+}
+
 function readIssue(row: Record<string, unknown>, workspace: Workspace): Issue {
   assertWorkspace(row, workspace);
   return {
     id: requiredString(row.id),
     identifier: requiredString(row.identifier),
     title: requiredString(row.title),
-    status: textField(row.status_name) || requiredString(row.status),
+    status: requiredString(row.status),
+    statusName: textField(row.status_name),
     revision: typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1
       ? row.revision : undefined,
     assigneeId: textField(row.assignee_id),
@@ -54,15 +66,20 @@ export function issuePath(issueId: string) {
   return '/api/issues/' + issueId;
 }
 
-export async function listIssues(connection: WorkspaceConnection, workspace: Workspace, query: string, page: number) {
+export async function listIssues(
+  connection: WorkspaceConnection, workspace: Workspace, query: string, page: number, status = '',
+) {
   const search = query ? '&q=' + encodeURIComponent(query) : '';
+  const filter = status ? '&statuses=' + encodeURIComponent(status) : '';
   const data = object(await connection.request(
-    `/api/issues?limit=${issuePageSize}&offset=${page * issuePageSize}${search}`, 'GET', workspace.slug,
+    `/api/issues?limit=${issuePageSize}&offset=${page * issuePageSize}${search}${filter}`, 'GET', workspace.slug,
   ));
   if (typeof data.total !== 'number' || !Number.isSafeInteger(data.total) || data.total < 0) {
     throw new AuthError('protocol');
   }
-  return { total: data.total, issues: rows(data.issues).map((row) => readIssue(row, workspace)) };
+  const issues = rows(data.issues).map((row) => readIssue(row, workspace));
+  if (status && issues.some((issue) => issue.status !== status)) throw new AuthError('protocol');
+  return { total: data.total, issues };
 }
 
 export async function getIssue(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {

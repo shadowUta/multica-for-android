@@ -525,6 +525,55 @@ test('uses native font-scale snapshots and events with stale Dimensions and rest
   }
 });
 
+test('groups issues by ordered workflow keys and filters the whole search on the server', async () => {
+  const workspace = { id: 'ws-workflow', slug: 'workflow', name: 'Workflow test' };
+  const wire = { workspace_id: workspace.id, assignee_id: null, assignee_type: null };
+  const issues = [
+    { ...wire, id: 'todo-row', identifier: 'FLOW-1', title: 'Todo issue', status: 'todo' },
+    { ...wire, id: 'design-row', identifier: 'FLOW-2', title: 'Design issue', status: 'design_review', status_name: '复核' },
+    { ...wire, id: 'qa-row', identifier: 'FLOW-3', title: 'QA issue', status: 'qa_review', status_name: '复核' },
+  ];
+  const request = jest.fn(async (path: string) => {
+    if (path === '/api/workspaces') return [workspace];
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path === '/api/issue-statuses') return { statuses: [
+      { ...wire, key: 'qa_review', name: '复核' },
+      { ...wire, key: 'design_review', name: '复核' },
+      { ...wire, key: 'todo', name: 'Todo' },
+    ] };
+    if (path.startsWith('/api/issues?')) {
+      const status = new URLSearchParams(path.split('?')[1]).get('statuses');
+      const matching = status ? issues.filter((issue) => issue.status === status) : issues;
+      return { issues: matching, total: status ? 31 : matching.length };
+    }
+    throw new Error('Unexpected workflow request ' + path);
+  });
+  render(<WorkspaceScreen connection={{ request, authenticateSocket: () => {} }}
+    userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
+    onClose={() => {}} />);
+  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  fireEvent.press(screen.getByRole('button', { name: '议题' }));
+  await screen.findByRole('button', { name: /FLOW-3/ });
+  expect(screen.getAllByRole('header', { name: '复核' })).toHaveLength(2);
+  expect(screen.getAllByRole('button', { name: /FLOW-/ }).map((item) => item.props.accessibilityLabel))
+    .toEqual(['FLOW-3 · QA issue · 复核', 'FLOW-2 · Design issue · 复核', 'FLOW-1 · Todo issue · 待办']);
+  expect(request).toHaveBeenCalledWith('/api/issue-statuses', 'GET', workspace.slug);
+
+  fireEvent.changeText(screen.getByLabelText('搜索议题'), 'issue');
+  fireEvent.press(screen.getByRole('button', { name: '搜索' }));
+  await screen.findByRole('button', { name: /FLOW-3/ });
+  fireEvent.press(screen.getByRole('button', { name: '状态 · 全部状态' }));
+  fireEvent.press(screen.getAllByRole('button', { name: '复核' })[0]);
+  await screen.findByRole('button', { name: /FLOW-3/ });
+  expect(screen.queryByRole('button', { name: /FLOW-2/ })).not.toBeOnTheScreen();
+  expect(screen.getByLabelText('搜索议题')).toHaveProp('value', 'issue');
+  fireEvent.press(screen.getByRole('button', { name: '下一页' }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(
+    '/api/issues?limit=30&offset=30&q=issue&statuses=qa_review', 'GET', workspace.slug,
+  ));
+});
+
 function mockIssueScreen(stored: string | null, options: {
   refuseFirst?: boolean; originalUnavailable?: boolean; revision?: number;
 } = {}) {

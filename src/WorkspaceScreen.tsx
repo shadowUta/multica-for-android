@@ -23,6 +23,7 @@ export type WorkspaceNavigation = {
     workspaceSlug: string;
     tab: WorkspaceTab;
     query: string;
+    status?: string;
     page: number;
     issueId: string;
     runId: string;
@@ -132,6 +133,7 @@ function WorkspaceHub({
   const split = tab === 'issues' && contentWidth >= splitWidth;
   const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
   const [query, setQuery] = useState(restored?.query ?? '');
+  const [status, setStatus] = useState(restored?.status ?? '');
   const [page, setPage] = useState(restored?.page ?? 0);
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
   const [runId, setRunId] = useState(restored?.runId ?? '');
@@ -150,9 +152,9 @@ function WorkspaceHub({
 
   useLayoutEffect(() => {
     if (navigation) {
-      navigation.detail = { workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, page, issueId, runId };
+      navigation.detail = { workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, page, issueId, runId };
     }
-  }, [navigation, workspace, tab, query, page, issueId, runId]);
+  }, [navigation, workspace, tab, query, status, page, issueId, runId]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -274,9 +276,11 @@ function WorkspaceHub({
             scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
               if (listVisible) listOffset.current = nativeEvent.contentOffset.y;
             }}>
-            <IssueList key={`${query}:${page}`} workspace={workspace} connection={connection}
+            <IssueList workspace={workspace} connection={connection}
               onOpen={openIssue} invalidation={invalidation} selectedId={issueId} navigationLocked={dispatching}
-              query={query} page={page} onPage={changePage} onSearch={(value) => { setQuery(value); changePage(0); }} />
+              query={query} page={page} status={status} onPage={changePage}
+              onSearch={(value) => { setQuery(value); changePage(0); }}
+              onStatus={(value) => { setStatus(value); changePage(0); }} />
           </ScrollView>
         )}
         {issueId && (
