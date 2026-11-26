@@ -118,10 +118,13 @@ export class PreviewSession {
       return session;
     };
     return {
-      request: async (path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object) => {
+      request: async (
+        path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object,
+        readHeaders?: Parameters<Api['workspaceRequest']>[6],
+      ) => {
         const { origin, token } = currentSession();
         try {
-          const response = await this.api.workspaceRequest(origin, token, path, method, slug, body);
+          const response = await this.api.workspaceRequest(origin, token, path, method, slug, body, readHeaders);
           currentSession();
           return response;
         } catch (error) {

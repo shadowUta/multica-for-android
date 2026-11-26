@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, type HostInstance, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -7,11 +7,13 @@ import {
   type DispatchTarget, type Intent,
 } from './dispatch';
 import {
-  issuePageSize, listIssues, listIssueStatuses, loadIssueRuns, loadRunMessages, type Issue, type IssueStatus, type Run,
+  getIssue, issuePageSize, listIssues, listIssueStatuses, readIssueRuns, loadRunMessages,
+  type Issue, type IssueStatus, type Run,
 } from './issues';
+import { IssueComments } from './IssueComments';
 import { RunOutputParagraphContext } from './IssueDetailScroll';
 import type { SessionStorage } from './session';
-import { useRead } from './useRead';
+import { isAccessError, useRead } from './useRead';
 import { runtimeStatus, type Devices, type Workspace, type WorkspaceConnection } from './workspaces';
 
 const statusNames: Record<string, string> = {
@@ -34,29 +36,30 @@ function workflowLabel(key: string, label?: string) {
 
 type IssueListProps = {
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onOpen: (id: string) => void;
+  projectId?: string;
   selectedId: string; navigationLocked: boolean;
   query: string; page: number; status: string;
   onSearch: (query: string) => void; onPage: (page: number) => void; onStatus: (status: string) => void;
 };
 
 export function IssueList(props: IssueListProps) {
-  const { workspace, connection, invalidation, query, page, status } = props;
+  const { workspace, connection, invalidation, query, page, status, projectId } = props;
   const read = useCallback(() => listIssueStatuses(connection, workspace), [connection, workspace]);
   const catalog = useRead(read, 60_000, invalidation);
-  return <IssueListPage key={JSON.stringify([query, page, status])} {...props}
+  return <IssueListPage key={JSON.stringify([projectId, query, page, status])} {...props}
     catalog={catalog.data} refreshCatalog={catalog.refresh} />;
 }
 
 function IssueListPage({
   workspace, connection, onOpen, invalidation, selectedId, navigationLocked, query, page, status, onSearch, onPage,
-  onStatus, catalog, refreshCatalog,
-}: IssueListProps & { catalog?: IssueStatus[]; refreshCatalog: () => Promise<void> }) {
+  onStatus, catalog, refreshCatalog, projectId,
+}: IssueListProps & { catalog?: IssueStatus[]; refreshCatalog: () => void }) {
   const { styles, colors } = useContext(ThemeContext);
   const searchTextStyle = useWorkspaceTextStyle([styles.input, styles.searchInput]);
   const [draft, setDraft] = useState(query);
   const [filterOpen, setFilterOpen] = useState(false);
-  const read = useCallback(() => listIssues(connection, workspace, query, page, status),
-    [connection, workspace, query, page, status]);
+  const read = useCallback(() => listIssues(connection, workspace, query, page, status, projectId),
+    [connection, workspace, query, page, status, projectId]);
   const snapshot = useRead(read, 20_000, invalidation);
   const disabled = navigationLocked || !!snapshot.error;
   const statuses = new Map((catalog ?? builtInWorkflow.map((key) => ({ key, name: statusName(key) })))
@@ -78,8 +81,8 @@ function IssueListPage({
       <View style={styles.searchRow}>
         <TextInput accessibilityLabel="搜索议题" placeholder="搜索编号或标题" placeholderTextColor={colors.muted}
           {...searchTextStyle} value={draft} onChangeText={setDraft} onSubmitEditing={search}
-          maxLength={120} returnKeyType="search" autoCorrect={false} />
-        <Button title="搜索" secondary onPress={search} />
+          editable={!navigationLocked} maxLength={120} returnKeyType="search" autoCorrect={false} />
+        <Button title="搜索" secondary disabled={navigationLocked} onPress={search} />
       </View>
       <View style={styles.actions}>
         <Button title={`状态 · ${filterLabel}`} secondary disabled={navigationLocked}
@@ -122,8 +125,10 @@ function IssueListPage({
       {snapshot.data?.issues.length === 0 && <Text style={styles.body}>这一页没有匹配的议题。</Text>}
       {!!snapshot.data && (page > 0 || snapshot.data.total > issuePageSize) && (
         <View style={styles.actions}>
-          <Button title="上一页" secondary disabled={page === 0 || snapshot.loading} onPress={() => onPage(page - 1)} />
-          <Button title="下一页" secondary disabled={snapshot.loading || (page + 1) * issuePageSize >= snapshot.data.total}
+          <Button title="上一页" secondary
+            disabled={navigationLocked || page === 0 || snapshot.loading} onPress={() => onPage(page - 1)} />
+          <Button title="下一页" secondary
+            disabled={navigationLocked || snapshot.loading || (page + 1) * issuePageSize >= snapshot.data.total}
             onPress={() => onPage(page + 1)} />
         </View>
       )}
@@ -178,13 +183,50 @@ function RunOutputParagraph({ seq, content }: { seq: number; content: string }) 
   return <Text ref={ref} selectable style={styles.label}>{content}</Text>;
 }
 
-function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
+type RunAccess = {
+  verifyRun: (id: string, epoch?: number) => Promise<number>;
+  allowsRun: (id: string, epoch: number) => boolean | undefined;
+  revokeRunAccess: (epoch: number, kind: 'forbidden' | 'missing') => void;
+};
+
+function RunMessages({ connection, workspace, issueId, runId, invalidation, verifyRun, allowsRun,
+  revokeRunAccess }: RunAccess & {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; runId: string; invalidation: number;
 }) {
   const { styles } = useContext(ThemeContext);
-  const read = useCallback(() => loadRunMessages(connection, workspace, issueId, runId),
-    [connection, workspace, issueId, runId]);
+  const source = useMemo(() => ({ connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess }),
+    [connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess]);
+  const activeView = useRef<{ source: typeof source }>(undefined);
+  const read = useCallback(async () => {
+    const { connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess } = source;
+    const view = activeView.current;
+    const checkView = () => {
+      if (view?.source !== source || activeView.current !== view) throw new AuthError('sessionChange');
+    };
+    checkView();
+    const epoch = await verifyRun(runId);
+    checkView();
+    if (!allowsRun(runId, epoch)) throw new AuthError('missing');
+    let messages: Awaited<ReturnType<typeof loadRunMessages>>;
+    try {
+      messages = await loadRunMessages(connection, workspace, issueId, runId);
+    } catch (error) {
+      checkView();
+      if (error instanceof AuthError && isAccessError(error.kind)) revokeRunAccess(epoch, error.kind);
+      throw error;
+    }
+    checkView();
+    await verifyRun(runId, epoch);
+    checkView();
+    return { epoch, messages };
+  }, [source]);
+  useLayoutEffect(() => {
+    // A response may only affect the view and read source that started it.
+    activeView.current = { source };
+    return () => { activeView.current = undefined; };
+  }, [source]);
   const messages = useRead(read, 12_000, invalidation);
+  const visible = messages.data && allowsRun(runId, messages.data.epoch) ? messages.data.messages : undefined;
   return (
     <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>运行输出</Text>
@@ -192,15 +234,16 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
         {messages.error === 'missing' || messages.error === 'forbidden'
           ? '当前账号无法查看这次运行的输出。' : '暂时无法更新运行输出。'}
       </Text>}
-      {messages.data?.length === 0 && <Text style={styles.body}>暂无文本输出。</Text>}
-      {messages.data?.map(([seq, content]) => (
+      {visible?.length === 0 && <Text style={styles.body}>暂无文本输出。</Text>}
+      {visible?.map(([seq, content]) => (
         <RunOutputParagraph key={seq} seq={seq} content={content} />
       ))}
     </View>
   );
 }
 
-function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation }: {
+function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation,
+  verifyRun, allowsRun, revokeRunAccess }: RunAccess & {
   run: Run; selectedRuntimeId?: string | null; devices?: Devices; connection: WorkspaceConnection;
   workspace: Workspace; issueId: string; invalidation: number;
 }) {
@@ -231,7 +274,7 @@ function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, is
         {!!run.result && <Text selectable style={styles.label}>{run.result}</Text>}
       </View>
       <RunMessages connection={connection} workspace={workspace} issueId={issueId} runId={run.id}
-        invalidation={invalidation} />
+        invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} revokeRunAccess={revokeRunAccess} />
     </View>
   );
 }
@@ -256,98 +299,23 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate,
-}: {
-  workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;
-  runId: string; onRun: (id: string) => void; invalidation: number; dispatchStorage: SessionStorage;
-  storageKey: string; devices?: Devices; devicesFresh: boolean;
-  setDispatching: (value: boolean) => void; onInvalidate: () => void;
-}) {
+  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectFresh = true,
+}: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
-  const [runtimeId, setRuntimeId] = useState('');
-  const [target, setTarget] = useState<DispatchTarget>();
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submitting = useRef(false);
-  const read = useCallback(async () => {
-    const detail = await loadIssueRuns(connection, workspace, issueId);
-    // A journal error blocks mutation while the server's issue and run history remain readable.
-    try {
-      return { ...detail, intent: await readIntent(dispatchStorage), storageFailed: false };
-    } catch {
-      return { ...detail, intent: undefined, storageFailed: true };
-    }
-  }, [connection, workspace, issueId, dispatchStorage]);
+  const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
+    [connection, workspace, issueId, projectId]);
   const snapshot = useRead(read, 12_000, invalidation);
-  const detail = snapshot.data;
-  const issue = detail?.issue;
-  const intent = detail?.intent;
-  const run = detail?.runs.find((item) => item.id === runId);
-  const runtime = devices?.runtimes.find((item) => item.id === runtimeId);
-  const candidate = issue && intent ? matchingRun(intent, issue, detail.runs, userId) : undefined;
-  const recovery = detail && intent ? dispatchRecovery(intent, detail) : undefined;
-  const canClose = recovery === 'finish' && !snapshot.error;
-  const shouldReconcile = intent?.outcome === 'unconfirmed' || intent?.outcome === 'closed';
-  const selectedTarget = target && devices?.agents.find((agent) => agent.id === target.agentId);
-  const issueBlock = snapshot.error ? '无法确认当前议题状态。请刷新后重试。' :
-    !detail || !issue ? '正在读取议题状态。' :
-    detail.storageFailed ? '无法读取本机派发记录。刷新后才能继续派发。' :
-    intent && intent.outcome !== 'rejected' && recovery !== 'resume' ? '请先核对派发记录。' :
-    !unassigned(issue) || detail.active.length > 0 ? '此议题已指派、有活动运行，或指派状态未知。' : '';
-  const deviceBlock = !devicesFresh ? '无法确认可用设备。请刷新后重试。' : '';
-  const canDispatch = !issueBlock && !deviceBlock;
-  const targetBlock = !target ? '' : issueBlock || deviceBlock ||
-    (!runtime?.selectable || !selectedTarget?.callable || selectedTarget.runtimeId !== target.runtimeId ||
-      runtime.id !== target.runtimeId ? '设备、智能体绑定或调用权限已变化，请重新选择。' :
-      runtime.status !== 'online' ? '所选设备当前不在线。' : '');
-  const selectableRuntimes = devices?.runtimes.filter((item) => item.selectable) ?? [];
-  const callableAgents = devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId) ?? [];
-
-  async function runAction(action: () => Promise<void>) {
-    if (submitting.current) return;
-    submitting.current = true;
-    setDispatching(true);
-    setBusy(true);
-    setNotice('');
-    try {
-      await action();
-    } catch (error) {
-      setNotice(dispatchNotice(error));
-    } finally {
-      setTarget(undefined);
-      // Keep actions disabled until a read-back has replaced the old issue and journal view.
-      await snapshot.refresh();
-      onInvalidate();
-      submitting.current = false;
-      setBusy(false);
-      setDispatching(false);
-    }
-  }
-
-  function confirm() {
-    if (!target || !issue || targetBlock) return;
-    void runAction(async () => {
-      const receipt = await dispatchIssue({
-        connection, workspace, userId, issue, target, key: storageKey, storage: dispatchStorage,
-        foreground: () => AppState.currentState === 'active',
-      });
-      if (receipt.outcome === 'rejected') {
-        setRuntimeId('');
-        setNotice(rejectionNotice(receipt.reason));
-      }
-    });
-  }
-
-  function closeAttempt() {
-    if (!issue || !intent || !canClose || snapshot.loading) return;
-    void runAction(async () => {
-      await closeDispatchAttempt({
-        connection, workspace, issue, key: storageKey, storage: dispatchStorage, expected: intent,
-        foreground: () => AppState.currentState === 'active',
-      });
-      setRuntimeId('');
-    });
-  }
+  const issue = snapshot.data;
+  const refreshIssue = snapshot.refresh;
+  const verifyIssueProject = useCallback(async () => {
+    // Comments, runs and messages carry an issue ID but no project ID. Check
+    // the issue after each response so newly moved content cannot use the old scope.
+    const result = await refreshIssue();
+    if (!result) throw new AuthError('sessionChange');
+    if ('error' in result) throw new AuthError(result.error);
+    if (result.data.id !== issueId || result.data.projectId !== projectId) throw new AuthError('missing');
+  }, [refreshIssue, issueId, projectId]);
+  const verifyProject = projectId ? verifyIssueProject : undefined;
 
   return (
     <View style={styles.form}>
@@ -363,12 +331,180 @@ export function IssueScreen({
         {!runId && !!issue.description && <Text selectable style={styles.body}>{issue.description}</Text>}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
+      {issue && (!verifyProject || !snapshot.error) && <>
+        <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
+          workspace={workspace} connection={connection} userId={userId} issueId={issueId}
+          runId={runId} onRun={onRun} invalidation={invalidation} dispatchStorage={dispatchStorage}
+          storageKey={storageKey} devices={devices} devicesFresh={devicesFresh}
+          setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={projectFresh}
+          verifyProject={verifyProject} />
+        {!runId && <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}`} connection={connection} workspace={workspace}
+          issueId={issueId} invalidation={invalidation} verifyProject={verifyProject} />}
+      </>}
+    </View>
+  );
+}
+
+type IssueScreenProps = {
+  workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;
+  runId: string; onRun: (id: string) => void; invalidation: number; dispatchStorage: SessionStorage;
+  storageKey: string; devices?: Devices; devicesFresh: boolean;
+  setDispatching: (value: boolean) => void; onInvalidate: () => void;
+  projectId?: string; projectFresh?: boolean;
+};
+
+function IssueRuns({
+  workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
+  devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject,
+}: IssueScreenProps & {
+  issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>;
+}) {
+  const { styles } = useContext(ThemeContext);
+  const [runtimeId, setRuntimeId] = useState('');
+  const [target, setTarget] = useState<DispatchTarget>();
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const runOpening = useRef(0);
+  const read = useCallback(async () => {
+    const detail = await readIssueRuns(connection, workspace, issueId);
+    // A journal error blocks mutation while the server's issue and run history remain readable.
+    try {
+      return { ...detail, intent: await readIntent(dispatchStorage), storageFailed: false };
+    } catch {
+      return { ...detail, intent: undefined, storageFailed: true };
+    }
+  }, [connection, workspace, issueId, dispatchStorage]);
+  const snapshot = useRead(read, 12_000, invalidation, verifyProject);
+  const { refresh, getCurrent, revoke } = snapshot;
+  const detail = snapshot.data;
+  const intent = detail?.intent;
+  const run = !snapshot.error && detail?.runs.find((item) => item.id === runId);
+  const runtime = devices?.runtimes.find((item) => item.id === runtimeId);
+  const candidate = issue && intent ? matchingRun(intent, issue, detail.runs, userId) : undefined;
+  const recovery = detail && intent ? dispatchRecovery(intent, { ...detail, issue }) : undefined;
+  const scopeUnavailable = !!issueSnapshot.error || !projectFresh;
+  useLayoutEffect(() => () => { runOpening.current += 1; }, [runId, scopeUnavailable]);
+  const canClose = recovery === 'finish' && !snapshot.error && !scopeUnavailable;
+  const shouldReconcile = intent?.outcome === 'unconfirmed' || intent?.outcome === 'closed';
+  const selectedTarget = target && devices?.agents.find((agent) => agent.id === target.agentId);
+  const issueBlock = scopeUnavailable ? '无法确认当前议题状态。请刷新后重试。' :
+    snapshot.error ? '无法读取运行历史。请刷新后重试。' :
+    !detail ? '正在读取运行历史。' :
+    detail.storageFailed ? '无法读取本机派发记录。刷新后才能继续派发。' :
+    intent && intent.outcome !== 'rejected' && recovery !== 'resume' ? '请先核对派发记录。' :
+    !unassigned(issue) || detail.active.length > 0 ? '此议题已指派、有活动运行，或指派状态未知。' : '';
+  const deviceBlock = !devicesFresh ? '无法确认可用设备。请刷新后重试。' : '';
+  const canDispatch = !issueBlock && !deviceBlock;
+  const targetBlock = !target ? '' : issueBlock || deviceBlock ||
+    (!runtime?.selectable || !selectedTarget?.callable || selectedTarget.runtimeId !== target.runtimeId ||
+      runtime.id !== target.runtimeId ? '设备、智能体绑定或调用权限已变化，请重新选择。' :
+      runtime.status !== 'online' ? '所选设备当前不在线。' : '');
+  const selectableRuntimes = devices?.runtimes.filter((item) => item.selectable) ?? [];
+  const callableAgents = devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId) ?? [];
+
+  const shouldCloseRun = !!runId && (isAccessError(snapshot.error) || (!snapshot.error && !!detail && !run));
+  useLayoutEffect(() => {
+    if (shouldCloseRun) onRun('');
+  }, [shouldCloseRun, onRun]);
+
+  const getIssueRead = issueSnapshot.getCurrent;
+  const allowsRun = useCallback((id: string, epoch: number) => {
+    const current = getCurrent();
+    const currentIssue = getIssueRead().result;
+    return projectFresh && currentIssue && 'data' in currentIssue && currentIssue.data.id === issueId &&
+      currentIssue.data.projectId === issue.projectId && current.epoch === epoch &&
+      current.result && 'data' in current.result && current.result.data.runs.some((item) => item.id === id);
+  }, [getCurrent, getIssueRead, issueId, issue.projectId, projectFresh]);
+  const verifyRun = useCallback(async (id: string, epoch = getCurrent().epoch) => {
+    if (!allowsRun(id, epoch)) throw new AuthError('missing');
+    const result = await refresh();
+    if (!result) throw new AuthError('sessionChange');
+    if ('error' in result) throw new AuthError(result.error);
+    if (!result.data.runs.some((item) => item.id === id) || !allowsRun(id, epoch)) {
+      throw new AuthError('missing');
+    }
+    return epoch;
+  }, [getCurrent, allowsRun, refresh]);
+  const revokeRunAccess = useCallback((epoch: number, kind: 'forbidden' | 'missing') => {
+    if (getCurrent().epoch !== epoch) return;
+    revoke(kind);
+    if (verifyProject) void verifyProject().catch(() => {});
+  }, [getCurrent, revoke, verifyProject]);
+
+  async function openRun(id: string) {
+    if (busy || scopeUnavailable || snapshot.error) return;
+    const opening = ++runOpening.current;
+    const epoch = getCurrent().epoch;
+    try {
+      if (verifyProject) await verifyProject();
+      if (opening !== runOpening.current) return;
+      await verifyRun(id, epoch);
+      if (opening === runOpening.current && !submitting.current && allowsRun(id, epoch)) onRun(id);
+    } catch {
+      // The verification reads report errors through their respective sections.
+    }
+  }
+
+  async function runAction(action: () => Promise<void>) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setDispatching(true);
+    setBusy(true);
+    setNotice('');
+    try {
+      await action();
+    } catch (error) {
+      setNotice(dispatchNotice(error));
+    } finally {
+      setTarget(undefined);
+      // Keep actions disabled until a read-back has replaced the old issue and journal view.
+      await Promise.all([issueSnapshot.refresh(), snapshot.refresh()]);
+      onInvalidate();
+      submitting.current = false;
+      setBusy(false);
+      setDispatching(false);
+    }
+  }
+
+  function confirm() {
+    const current = getCurrent().result;
+    if (!target || !issue || targetBlock || !current || 'error' in current) return;
+    void runAction(async () => {
+      const receipt = await dispatchIssue({
+        connection, workspace, userId, issue, target, key: storageKey, storage: dispatchStorage,
+        foreground: () => AppState.currentState === 'active',
+      });
+      if (receipt.outcome === 'rejected') {
+        setRuntimeId('');
+        setNotice(rejectionNotice(receipt.reason));
+      }
+    });
+  }
+
+  function closeAttempt() {
+    const current = getCurrent().result;
+    if (!issue || !intent || !canClose || snapshot.loading || issueSnapshot.loading || !current || 'error' in current) return;
+    void runAction(async () => {
+      await closeDispatchAttempt({
+        connection, workspace, issue, key: storageKey, storage: dispatchStorage, expected: intent,
+        foreground: () => AppState.currentState === 'active',
+      });
+      setRuntimeId('');
+    });
+  }
+
+  return (
+    <View style={styles.form}>
+      {!runId && <Text accessibilityRole="header" style={styles.name}>运行历史</Text>}
+      <ReadStatus {...snapshot} label="运行历史" onRefresh={() => void snapshot.refresh()} />
       {runId ? run ? (
         <RunDetails key={run.id} run={run} selectedRuntimeId={
           candidate?.run.id === run.id ? candidate.selectedRuntimeId ?? null : undefined
         }
-          devices={devices} connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation} />
-      ) : detail && <Text style={styles.body}>当前记录中找不到这次运行。</Text> : (
+          devices={devices} connection={connection} workspace={workspace} issueId={issueId}
+          invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} revokeRunAccess={revokeRunAccess} />
+      ) : !snapshot.error && detail && <Text style={styles.body}>当前记录中找不到这次运行。</Text> : (
         <>
           {notice !== '' && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
           {!target && detail?.storageFailed && <Text accessibilityRole="alert" style={styles.notice}>
@@ -394,7 +530,8 @@ export function IssueScreen({
               agent.runtimeId === intent.runtimeId)) && <Text accessibilityRole="alert" style={styles.notice}>
               当前绑定或可用权限已变更，原目标可能已不可用。请核对运行记录中的 Runtime。
             </Text>}
-            {candidate ? <Button secondary title="查看可能关联的运行" onPress={() => onRun(candidate.run.id)} /> :
+            {candidate ? <Button secondary title="查看可能关联的运行"
+              disabled={busy || !!snapshot.error || scopeUnavailable} onPress={() => void openRun(candidate.run.id)} /> :
               (intent.outcome === 'queued' || intent.outcome === 'coalesced') &&
                 <Text style={styles.body}>目前无法唯一关联到本次提交的 run，请查看议题运行历史。</Text>}
             {shouldReconcile && recovery !== 'resume' && <View style={styles.field}>
@@ -409,7 +546,8 @@ export function IssueScreen({
                 <Text style={styles.body}>
                   议题版本已更新，指派和运行记录仍与提交前相符。确认旧请求已结束，或确认服务端会原子拒绝旧修订号后，可以结束本机尝试并重新选择目标。
                 </Text>
-                <Button title="已核对，结束旧尝试" secondary disabled={busy || snapshot.loading} onPress={closeAttempt} />
+                <Button title="已核对，结束旧尝试" secondary
+                  disabled={busy || snapshot.loading || issueSnapshot.loading} onPress={closeAttempt} />
               </>}
               {!candidate && <Text style={styles.body}>
                 旧请求仍无法确认时，保留记录并请管理员核查。可返回议题列表，用新议题验证独立的测试任务。
@@ -449,13 +587,13 @@ export function IssueScreen({
             </View>
           </View>}
           {detail && <View style={styles.detailSection}>
-            <Text accessibilityRole="header" style={styles.name}>运行历史</Text>
             {detail.runs.length === 0 && <Text style={styles.body}>暂无运行记录。</Text>}
             {detail.runs.map((item) => (
               <Pressable key={item.id} accessibilityRole="button"
                 accessibilityLabel={`${statusName(item.status)} · ${item.id}`}
-                accessibilityState={{ disabled: busy || !!snapshot.error }} disabled={busy || !!snapshot.error}
-                onPress={() => onRun(item.id)} style={({ pressed }) => [
+                accessibilityState={{ disabled: busy || !!snapshot.error || scopeUnavailable }}
+                disabled={busy || !!snapshot.error || scopeUnavailable}
+                onPress={() => void openRun(item.id)} style={({ pressed }) => [
                   styles.listRow, pressed && styles.pressed, (busy || !!snapshot.error) && styles.disabled,
                 ]}>
                 <Text style={[styles.rowTitle, item.status === 'failed' && styles.errorStatus,
