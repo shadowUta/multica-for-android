@@ -1,5 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { attachmentSizeLimit, AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { readIssueAttachments, readRelatedIssues, type IssueAttachment, type Relation } from './related';
@@ -108,6 +109,7 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
 
   const shownPreview = !attachments.error && preview && attachments.data?.some((file) => file.id === preview.attachment.id)
     ? preview : undefined;
+  const closePreview = () => setPreview(undefined);
   return <View style={styles.form}>
     {result && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>{result}</Text>}
     {busy && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对并打开资源…</Text>}
@@ -115,11 +117,6 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
       {!attachments.error && attachments.data?.map((file) => <ResourceRow key={file.id} title={file.name}
         detail={`${file.mime} · ${file.size.toLocaleString()} B`} label={`打开附件 ${file.name}`}
         disabled={disabled || busy} onPress={() => openFile(file)} />)}
-      {shownPreview && <View style={styles.detailSummary}>
-        <Text accessibilityRole="header" style={styles.rowTitle}>附件预览 · {shownPreview.attachment.name}</Text>
-        <Text selectable style={styles.body}>{shownPreview.content || '空文件'}</Text>
-        <Button title="关闭附件预览" secondary onPress={() => setPreview(undefined)} />
-      </View>}
     </ResourceSection>
     <ResourceSection label="子议题" empty="暂无子议题。" snapshot={children}>
       {!children.error && children.data?.map((target) => <ResourceRow key={target.id} title={target.title}
@@ -132,6 +129,17 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
         label={`打开${target.original ? '原议题' : '重复项'} ${target.identifier} ${target.title}`}
         disabled={disabled || busy} onPress={() => openIssue('duplicates', target)} />)}
     </ResourceSection>
+    {shownPreview && <Modal visible animationType="none" onRequestClose={closePreview}>
+      <SafeAreaView style={styles.root} accessibilityViewIsModal>
+        <ScrollView contentContainerStyle={styles.paneContent}>
+          <View style={styles.form}>
+            <View style={styles.actions}><Button title="关闭附件预览" secondary onPress={closePreview} /></View>
+            <Text accessibilityRole="header" style={styles.detailTitle}>附件预览 · {shownPreview.attachment.name}</Text>
+            <Text selectable style={styles.body}>{shownPreview.content || '空文件'}</Text>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>}
   </View>;
 }
 
