@@ -3,6 +3,7 @@ package io.github.shadowuta.multica.preview.focus
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
+import android.util.TypedValue
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -25,6 +26,13 @@ class WorkspaceFontScaleModule : Module() {
 
     Function("getFontScale") {
       applicationContext?.resources?.configuration?.fontScale?.toDouble()
+    }
+
+    Function("fontSizeInDp") { sizeSp: Double ->
+      applicationContext?.resources?.displayMetrics?.let { metrics ->
+        val sizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp.toFloat(), metrics)
+        (sizePx / metrics.density).toDouble()
+      }
     }
 
     OnStartObserving("onFontScaleChanged") {

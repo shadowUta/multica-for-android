@@ -1,8 +1,26 @@
 import { createContext, useContext } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text as NativeText, type TextProps, View } from 'react-native';
 import { previewTheme } from './theme';
 
 export const ThemeContext = createContext(previewTheme.light);
+export const WorkspaceFontSizeContext = createContext<((sp: number) => number | null) | undefined>(undefined);
+
+export function useWorkspaceTextStyle(style: TextProps['style'], allowFontScaling?: boolean) {
+  const resolveFontSize = useContext(WorkspaceFontSizeContext);
+  if (allowFontScaling === false || !resolveFontSize) return { style, allowFontScaling };
+
+  // Update Fabric's text props using Android's SP conversion. This invalidates
+  // stale measurements on a font-only configuration change without remounting.
+  const base = StyleSheet.flatten(style);
+  const fontSize = resolveFontSize(base?.fontSize ?? 14);
+  if (fontSize === null) return { style, allowFontScaling };
+  const lineHeight = base?.lineHeight == null ? undefined : resolveFontSize(base.lineHeight) ?? undefined;
+  return { style: [style, { fontSize, lineHeight }], allowFontScaling: false };
+}
+
+export function Text({ style, allowFontScaling, ...props }: TextProps) {
+  return <NativeText {...props} {...useWorkspaceTextStyle(style, allowFontScaling)} />;
+}
 
 export function Button({ title, onPress, disabled, secondary, testID }: {
   title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string;

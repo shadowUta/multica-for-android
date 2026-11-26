@@ -426,7 +426,7 @@ test('returns only sidebar focus to the menu across width, font and repeated col
   }
 });
 
-test('uses native font-scale snapshots and events with stale Dimensions and restores the Android route', async () => {
+test('updates measured text and retains the Android run when native font size changes', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
   const window = Dimensions.get('window');
   act(() => Dimensions.set({ window: { ...window, width: 1040, fontScale: 1 } }));
@@ -434,6 +434,8 @@ test('uses native font-scale snapshots and events with stale Dimensions and rest
   const listeners = new Set<() => void>();
   const native = {
     getFontScale: jest.fn(() => systemFontScale),
+    // Distinct results for the title and status exercise Android's conversion contract.
+    fontSizeInDp: jest.fn((sp: number) => systemFontScale === 1 ? sp : sp + (sp < 20 ? 13 : 15)),
     addListener: jest.fn((event: string, listener: () => void) => {
       expect(event).toBe('onFontScaleChanged');
       listeners.add(listener);
@@ -443,6 +445,7 @@ test('uses native font-scale snapshots and events with stale Dimensions and rest
   jest.mocked(requireNativeModule).mockReturnValue(native);
   const android = jest.requireActual<typeof import('../src/useWorkspaceFontScale.android')>('../src/useWorkspaceFontScale.android');
   jest.spyOn(workspaceFontScale, 'useWorkspaceFontScale').mockImplementation(android.useWorkspaceFontScale);
+  jest.spyOn(workspaceFontScale, 'createWorkspaceFontSizeResolver').mockImplementation(android.createWorkspaceFontSizeResolver);
   const handoff = jest.spyOn(sidebarFocus, 'handOffSidebarFocus');
 
   const workspace = { id: 'ws-font', slug: 'font', name: 'Font test workspace' };
@@ -478,7 +481,9 @@ test('uses native font-scale snapshots and events with stale Dimensions and rest
     fireEvent.press(screen.getByRole('button', { name: '搜索' }));
     fireEvent.press(await screen.findByRole('button', { name: /FONT-1/ }));
     fireEvent.press(await screen.findByRole('button', { name: /成功 · font-run/ }));
-    expect(await screen.findByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    const status = await screen.findByRole('header', { name: '运行状态 · 成功' });
+    const pane = screen.getByTestId('issue-detail-pane');
+    expect(status).toHaveStyle({ fontSize: 19 });
     expect(listeners.size).toBe(1);
 
     // Simulate the native configuration callback with the Activity still active.
@@ -488,20 +493,26 @@ test('uses native font-scale snapshots and events with stale Dimensions and rest
     expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
     expect(handoff).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: /FONT-1/, selected: true })).toBeOnTheScreen();
-    expect(screen.getByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    expect(status).toHaveStyle({ fontSize: 32 });
+    expect(status).toHaveProp('allowFontScaling', false);
+    expect(screen.getByRole('header', { name: issue.title })).toHaveStyle({ fontSize: 38 });
+    expect(screen.getByTestId('issue-detail-pane')).toBe(pane);
+    const conversions = native.fontSizeInDp.mock.calls.length;
     emitNativeChange();
     expect(handoff).toHaveBeenCalledTimes(1);
+    expect(native.fontSizeInDp).toHaveBeenCalledTimes(conversions);
 
     // The native foreground callback uses the same notification path.
     systemFontScale = 1;
     emitNativeChange();
     expect(screen.getByTestId('workspace-sidebar')).toBeOnTheScreen();
+    expect(status).toHaveStyle({ fontSize: 19 });
 
     app.unmount();
     expect(listeners.size).toBe(0);
     systemFontScale = 2;
     app = render(<App />);
-    expect(await screen.findByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    expect(await screen.findByRole('header', { name: '运行状态 · 成功' })).toHaveStyle({ fontSize: 32 });
     expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
     expect(listeners.size).toBe(1);
     fireEvent.press(screen.getByRole('button', { name: '返回议题' }));

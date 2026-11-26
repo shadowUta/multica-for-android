@@ -121,6 +121,12 @@ function makeTheme(colors: Palette) {
         minHeight: 48, minWidth: 48, padding: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 8,
       },
       iconText: { color: colors.text, fontSize: 22, fontWeight: '500' },
+      backIcon: { width: 20, height: 20 },
+      backIconHead: {
+        position: 'absolute', left: 2, top: 5, width: 10, height: 10,
+        borderLeftWidth: 2, borderTopWidth: 2, borderColor: colors.text, transform: [{ rotate: '-45deg' }],
+      },
+      backIconShaft: { position: 'absolute', left: 2, right: 1, top: 9, height: 2, backgroundColor: colors.text },
       paneContent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 12 },
       hiddenPane: { display: 'none' },
       scrim: { ...StyleSheet.absoluteFill, backgroundColor: '#0008' },

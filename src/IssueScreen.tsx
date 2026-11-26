@@ -1,7 +1,7 @@
 import { useCallback, useContext, useRef, useState } from 'react';
-import { AppState, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
-import { Button, ReadStatus, ThemeContext } from './controls';
+import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
   closeDispatchAttempt, dispatchAttempts, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
   type DispatchTarget, type Intent,
@@ -51,6 +51,7 @@ function IssueListPage({
   onStatus, catalog, refreshCatalog,
 }: IssueListProps & { catalog?: IssueStatus[]; refreshCatalog: () => Promise<void> }) {
   const { styles, colors } = useContext(ThemeContext);
+  const searchTextStyle = useWorkspaceTextStyle([styles.input, styles.searchInput]);
   const [draft, setDraft] = useState(query);
   const [filterOpen, setFilterOpen] = useState(false);
   const read = useCallback(() => listIssues(connection, workspace, query, page, status),
@@ -75,7 +76,7 @@ function IssueListPage({
     <View style={styles.form}>
       <View style={styles.searchRow}>
         <TextInput accessibilityLabel="搜索议题" placeholder="搜索编号或标题" placeholderTextColor={colors.muted}
-          style={[styles.input, styles.searchInput]} value={draft} onChangeText={setDraft} onSubmitEditing={search}
+          {...searchTextStyle} value={draft} onChangeText={setDraft} onSubmitEditing={search}
           maxLength={120} returnKeyType="search" autoCorrect={false} />
         {/* The create-issue action belongs here when the workflow is available. */}
         <Button title="搜索" secondary onPress={search} />

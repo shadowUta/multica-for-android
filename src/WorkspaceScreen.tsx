@@ -1,16 +1,16 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, Text, useWindowDimensions, View,
+  AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, ReadStatus, ThemeContext } from './controls';
+import { Button, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { dispatchKey } from './dispatch';
 import { IssueList, IssueScreen } from './IssueScreen';
 import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
 import { handOffSidebarFocus } from './sidebarFocus';
 import { useRead } from './useRead';
-import { useWorkspaceFontScale } from './useWorkspaceFontScale';
+import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
 import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
 
 type DeviceSnapshot = ReturnType<typeof useRead<Awaited<ReturnType<typeof loadDevices>>>>;
@@ -115,8 +115,9 @@ function WorkspaceHub({
   onSwitch: () => void; onClose: () => void; invalidation: number; onInvalidate: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  const { width, fontScale: windowFontScale } = useWindowDimensions();
+  const { width, scale, fontScale: windowFontScale } = useWindowDimensions();
   const fontScale = useWorkspaceFontScale(windowFontScale);
+  const resolveFontSize = useMemo(createWorkspaceFontSizeResolver, [fontScale, scale]);
   const insets = useSafeAreaInsets();
   const usableWidth = width - insets.left - insets.right;
   const splitWidth = minimumSplitWidth + Math.max(0, fontScale - 1) * 120;
@@ -239,7 +240,7 @@ function WorkspaceHub({
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
   const navigationLinks = <NavigationLinks tab={tab} disabled={dispatching} onNavigate={navigate}
     onSwitch={onSwitch} onClose={onClose} />;
-  return (
+  const content = (
     <View style={styles.workspaceFrame} testID="workspace-hub">
       <View style={styles.workspaceHeader}>
         <Pressable ref={menuButton} testID="workspace-menu" accessibilityRole="button" accessibilityLabel={menuLabel}
@@ -261,7 +262,10 @@ function WorkspaceHub({
         {!!issueId && (!split || !!runId) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
           accessibilityState={{ disabled: dispatching }} disabled={dispatching} onPress={back}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
-          <Text style={styles.iconText}>←</Text>
+          <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+            <View style={styles.backIconHead} />
+            <View style={styles.backIconShaft} />
+          </View>
         </Pressable>}
       </View>
       <View style={styles.workspaceBody}>
@@ -325,6 +329,7 @@ function WorkspaceHub({
       </Modal>
     </View>
   );
+  return <WorkspaceFontSizeContext.Provider value={resolveFontSize}>{content}</WorkspaceFontSizeContext.Provider>;
 }
 
 export function WorkspaceScreen({ connection, userId, origin, storageFor, navigation, onClose }: {
