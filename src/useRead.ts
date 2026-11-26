@@ -13,11 +13,11 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
   useEffect(() => {
     let live = true;
     let pending = false;
-    let queued = false;
+    let queued: Array<() => void> = [];
     async function fetchSnapshot(queue: boolean) {
       if (!live) return;
       if (pending) {
-        queued ||= queue;
+        if (queue) await new Promise<void>((resolve) => { queued.push(resolve); });
         return;
       }
       pending = true;
@@ -38,9 +38,10 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
         }
       } finally {
         pending = false;
-        if (live && queued) {
-          queued = false;
-          void fetchSnapshot(false);
+        if (live && queued.length) {
+          const waiting = queued;
+          queued = [];
+          void fetchSnapshot(false).then(() => { waiting.forEach((resolve) => resolve()); });
         } else if (live) {
           setLoading(false);
         }
@@ -59,6 +60,7 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
     }, pollMs);
     return () => {
       live = false;
+      queued.forEach((resolve) => resolve());
       listener.remove();
       clearInterval(interval);
     };

@@ -289,11 +289,17 @@ export function IssueScreen({
   const canClose = recovery === 'finish' && !snapshot.error;
   const shouldReconcile = intent?.outcome === 'unconfirmed' || intent?.outcome === 'closed';
   const selectedTarget = target && devices?.agents.find((agent) => agent.id === target.agentId);
-  const targetStillValid = !!runtime?.selectable && runtime.status === 'online' &&
-    !!selectedTarget?.callable && selectedTarget.runtimeId === target?.runtimeId && runtime.id === target?.runtimeId;
-  const canDispatch = !!detail && !!issue && unassigned(issue) && detail.active.length === 0 &&
-    (!intent || intent.outcome === 'rejected' || recovery === 'resume') &&
-    !detail.storageFailed && !snapshot.error && devicesFresh;
+  const issueBlock = snapshot.error ? '无法确认当前议题状态。请刷新后重试。' :
+    !detail || !issue ? '正在读取议题状态。' :
+    detail.storageFailed ? '无法读取本机派发记录。刷新后才能继续派发。' :
+    intent && intent.outcome !== 'rejected' && recovery !== 'resume' ? '请先核对派发记录。' :
+    !unassigned(issue) || detail.active.length > 0 ? '此议题已指派、有活动运行，或指派状态未知。' : '';
+  const deviceBlock = !devicesFresh ? '无法确认可用设备。请刷新后重试。' : '';
+  const canDispatch = !issueBlock && !deviceBlock;
+  const targetBlock = !target ? '' : issueBlock || deviceBlock ||
+    (!runtime?.selectable || !selectedTarget?.callable || selectedTarget.runtimeId !== target.runtimeId ||
+      runtime.id !== target.runtimeId ? '设备、智能体绑定或调用权限已变化，请重新选择。' :
+      runtime.status !== 'online' ? '所选设备当前不在线。' : '');
   const selectableRuntimes = devices?.runtimes.filter((item) => item.selectable) ?? [];
   const callableAgents = devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId) ?? [];
 
@@ -319,7 +325,7 @@ export function IssueScreen({
   }
 
   function confirm() {
-    if (!target || !issue || !canDispatch || !targetStillValid || snapshot.loading) return;
+    if (!target || !issue || targetBlock) return;
     void runAction(async () => {
       const receipt = await dispatchIssue({
         connection, workspace, userId, issue, target, key: storageKey, storage: dispatchStorage,
@@ -365,8 +371,11 @@ export function IssueScreen({
       ) : detail && <Text style={styles.body}>当前记录中找不到这次运行。</Text> : (
         <>
           {notice !== '' && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
-          {detail?.storageFailed && <Text accessibilityRole="alert" style={styles.notice}>
+          {!target && detail?.storageFailed && <Text accessibilityRole="alert" style={styles.notice}>
             无法读取本机派发记录。刷新后才能继续派发。
+          </Text>}
+          {!target && !issueBlock && deviceBlock !== '' && <Text accessibilityRole="alert" style={styles.notice}>
+            {deviceBlock}
           </Text>}
           {intent && <View style={styles.detailSection}>
             <Text accessibilityRole="header" style={styles.name}>{outcomeNames[intent.outcome]}</Text>
@@ -430,9 +439,12 @@ export function IssueScreen({
             <Text style={styles.label}>{selectedTarget?.name || target.agentId} → {runtime?.name || target.runtimeId}</Text>
             <Text selectable style={styles.body}>Runtime ID {target.runtimeId}</Text>
             <Text style={styles.body}>服务端按智能体绑定安排运行。派发期间改绑可能迁移排队任务。</Text>
+            {!busy && targetBlock !== '' && <Text accessibilityLiveRegion="polite" style={styles.notice}>
+              {targetBlock}
+            </Text>}
             <View style={styles.actions}>
               <Button title={busy ? '正在提交并核对…' : '确认并派发'}
-                disabled={busy || !canDispatch || !targetStillValid || snapshot.loading} onPress={confirm} />
+                disabled={busy || !!targetBlock} onPress={confirm} />
               <Button title="返回选择" secondary disabled={busy} onPress={() => setTarget(undefined)} />
             </View>
           </View>}
