@@ -2,33 +2,43 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { AuthError } from './auth';
 
-export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation = 0) {
+type ReadResult<T> = { data: T } | { error: AuthError['kind'] };
+type ResolveRead<T> = (result: ReadResult<T> | undefined) => void;
+
+export function useRead<T>(
+  read: () => Promise<T>, pollMs = 20_000, invalidation = 0, verify?: () => Promise<void>,
+) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<AuthError['kind']>();
   const [updated, setUpdated] = useState(0);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState(() => read);
-  const latest = useRef<(queue: boolean) => Promise<void>>(async () => {});
+  const latest = useRef<(queue: boolean) => Promise<ReadResult<T> | undefined>>(async () => undefined);
   const refresh = useCallback(() => latest.current(true), []);
   const seenInvalidation = useRef(invalidation);
   useEffect(() => {
     let live = true;
     let pending = false;
-    let queued: Array<() => void> = [];
-    async function fetchSnapshot(queue: boolean) {
+    let queued: ResolveRead<T>[] = [];
+    async function fetchSnapshot(queue: boolean): Promise<ReadResult<T> | undefined> {
       if (!live) return;
       if (pending) {
-        if (queue) await new Promise<void>((resolve) => { queued.push(resolve); });
-        return;
+        return queue ? new Promise((resolve) => { queued.push(resolve); }) : undefined;
       }
       pending = true;
       setLoading(true);
       try {
-        const result = await read();
+        let result: T;
+        try {
+          result = await read();
+        } finally {
+          if (live && verify) await verify();
+        }
         if (!live) return;
         setData(result);
         setUpdated(Date.now());
         setError(undefined);
+        return { data: result };
       } catch (failure) {
         if (!live) return;
         const kind = failure instanceof AuthError ? failure.kind : 'protocol';
@@ -37,12 +47,13 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
           setData(undefined);
           setUpdated(0);
         }
+        return { error: kind };
       } finally {
         pending = false;
         if (live && queued.length) {
           const waiting = queued;
           queued = [];
-          void fetchSnapshot(false).then(() => { waiting.forEach((resolve) => resolve()); });
+          void fetchSnapshot(false).then((result) => { waiting.forEach((resolve) => resolve(result)); });
         } else if (live) {
           setLoading(false);
         }
@@ -62,11 +73,11 @@ export function useRead<T>(read: () => Promise<T>, pollMs = 20_000, invalidation
     }, pollMs);
     return () => {
       live = false;
-      queued.forEach((resolve) => resolve());
+      queued.forEach((resolve) => resolve(undefined));
       listener.remove();
       clearInterval(interval);
     };
-  }, [read, pollMs]);
+  }, [read, pollMs, verify]);
   useEffect(() => {
     if (seenInvalidation.current === invalidation) return;
     seenInvalidation.current = invalidation;

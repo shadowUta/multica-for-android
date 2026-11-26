@@ -5,8 +5,9 @@ import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
-export function IssueComments({ connection, workspace, issueId, invalidation }: {
+export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
+  verifyProject?: () => Promise<void>;
 }) {
   const { styles } = useContext(ThemeContext);
   const [pages, setPages] = useState<CommentCursor[]>([]);
@@ -14,7 +15,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation }: 
   const cursor = pages.at(-1);
   const read = useCallback(() => listComments(connection, workspace, issueId, cursor),
     [connection, workspace, issueId, cursor]);
-  const snapshot = useRead(read, 60_000, invalidation);
+  const snapshot = useRead(read, 60_000, invalidation, verifyProject);
   const comments = snapshot.data?.comments;
   const next = snapshot.data?.next;
   return (

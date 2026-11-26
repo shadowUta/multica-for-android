@@ -1,16 +1,16 @@
-import { useCallback, useContext, useRef, useState } from 'react';
+import { useCallback, useContext, useRef } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { listProjects } from './projects';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
-export function ProjectList({ workspace, connection, invalidation, onSelect }: {
+export function ProjectList({ workspace, connection, invalidation, onSelect, offsets, onPage }: {
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onSelect: (id: string) => void;
+  offsets: number[]; onPage: (offsets: number[]) => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const scroll = useRef<ScrollView>(null);
-  const [offsets, setOffsets] = useState([0]);
   const offset = offsets.at(-1) ?? 0;
   const read = useCallback(() => listProjects(connection, workspace, offset), [connection, workspace, offset]);
   const snapshot = useRead(read, 20_000, invalidation);
@@ -18,7 +18,7 @@ export function ProjectList({ workspace, connection, invalidation, onSelect }: {
 
   function changePage(next: number[]) {
     scroll.current?.scrollTo({ y: 0, animated: false });
-    setOffsets(next);
+    onPage(next);
   }
 
   return (

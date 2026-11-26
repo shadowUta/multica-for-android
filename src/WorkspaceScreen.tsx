@@ -30,6 +30,7 @@ export type WorkspaceNavigation = {
     query: string;
     status?: string;
     projectId?: string;
+    projectOffsets?: number[];
     page: number;
     issueId: string;
     runId: string;
@@ -147,6 +148,7 @@ function WorkspaceHub({
   const [query, setQuery] = useState(restored?.query ?? '');
   const [status, setStatus] = useState(restored?.status ?? '');
   const [projectId, setProjectId] = useState(restored?.projectId ?? '');
+  const [projectOffsets, setProjectOffsets] = useState(restored?.projectOffsets ?? [0]);
   const [page, setPage] = useState(restored?.page ?? 0);
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
   const [runId, setRunId] = useState(restored?.runId ?? '');
@@ -183,10 +185,11 @@ function WorkspaceHub({
   useLayoutEffect(() => {
     if (navigation) {
       navigation.detail = {
-        workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, page, issueId, runId,
+        workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
+        page, issueId, runId,
       };
     }
-  }, [navigation, workspace, tab, query, status, projectId, page, issueId, runId]);
+  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -365,7 +368,7 @@ function WorkspaceHub({
           {navigationLinks}
         </View>}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
-          invalidation={invalidation} onSelect={browseIssues} />}
+          invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {tab === 'issues' && (
           <ScrollView ref={listScroll} testID="issue-list-pane"
             style={[split ? [styles.splitList, { width: listWidth }] : styles.workspaceFrame, !listVisible && styles.hiddenPane]}

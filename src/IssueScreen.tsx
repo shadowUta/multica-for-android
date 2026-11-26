@@ -53,7 +53,7 @@ export function IssueList(props: IssueListProps) {
 function IssueListPage({
   workspace, connection, onOpen, invalidation, selectedId, navigationLocked, query, page, status, onSearch, onPage,
   onStatus, catalog, refreshCatalog, projectId,
-}: IssueListProps & { catalog?: IssueStatus[]; refreshCatalog: () => Promise<void> }) {
+}: IssueListProps & { catalog?: IssueStatus[]; refreshCatalog: () => void }) {
   const { styles, colors } = useContext(ThemeContext);
   const searchTextStyle = useWorkspaceTextStyle([styles.input, styles.searchInput]);
   const [draft, setDraft] = useState(query);
@@ -183,13 +183,14 @@ function RunOutputParagraph({ seq, content }: { seq: number; content: string }) 
   return <Text ref={ref} selectable style={styles.label}>{content}</Text>;
 }
 
-function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
+function RunMessages({ connection, workspace, issueId, runId, invalidation, verifyProject }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; runId: string; invalidation: number;
+  verifyProject?: () => Promise<void>;
 }) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => loadRunMessages(connection, workspace, issueId, runId),
     [connection, workspace, issueId, runId]);
-  const messages = useRead(read, 12_000, invalidation);
+  const messages = useRead(read, 12_000, invalidation, verifyProject);
   return (
     <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>运行输出</Text>
@@ -205,9 +206,10 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
   );
 }
 
-function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation }: {
+function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation, verifyProject }: {
   run: Run; selectedRuntimeId?: string | null; devices?: Devices; connection: WorkspaceConnection;
   workspace: Workspace; issueId: string; invalidation: number;
+  verifyProject?: () => Promise<void>;
 }) {
   const { styles } = useContext(ThemeContext);
   const reportedRuntime = devices?.runtimes.find((item) => item.id === run.runtimeId);
@@ -236,7 +238,7 @@ function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, is
         {!!run.result && <Text selectable style={styles.label}>{run.result}</Text>}
       </View>
       <RunMessages connection={connection} workspace={workspace} issueId={issueId} runId={run.id}
-        invalidation={invalidation} />
+        invalidation={invalidation} verifyProject={verifyProject} />
     </View>
   );
 }
@@ -268,6 +270,16 @@ export function IssueScreen({
     [connection, workspace, issueId, projectId]);
   const snapshot = useRead(read, 12_000, invalidation);
   const issue = snapshot.data;
+  const refreshIssue = snapshot.refresh;
+  const verifyIssueProject = useCallback(async () => {
+    // Comments, runs and messages carry an issue ID but no project ID. Check
+    // the issue after each response so newly moved content cannot use the old scope.
+    const result = await refreshIssue();
+    if (!result) throw new AuthError('sessionChange');
+    if ('error' in result) throw new AuthError(result.error);
+    if (result.data.id !== issueId || result.data.projectId !== projectId) throw new AuthError('missing');
+  }, [refreshIssue, issueId, projectId]);
+  const verifyProject = projectId ? verifyIssueProject : undefined;
 
   return (
     <View style={styles.form}>
@@ -283,14 +295,15 @@ export function IssueScreen({
         {!runId && !!issue.description && <Text selectable style={styles.body}>{issue.description}</Text>}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
-      {issue && <>
+      {issue && (!verifyProject || !snapshot.error) && <>
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
           workspace={workspace} connection={connection} userId={userId} issueId={issueId}
           runId={runId} onRun={onRun} invalidation={invalidation} dispatchStorage={dispatchStorage}
           storageKey={storageKey} devices={devices} devicesFresh={devicesFresh}
-          setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={projectFresh} />
+          setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={projectFresh}
+          verifyProject={verifyProject} />
         {!runId && <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}`} connection={connection} workspace={workspace}
-          issueId={issueId} invalidation={invalidation} />}
+          issueId={issueId} invalidation={invalidation} verifyProject={verifyProject} />}
       </>}
     </View>
   );
@@ -306,9 +319,9 @@ type IssueScreenProps = {
 
 function IssueRuns({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh,
+  devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject,
 }: IssueScreenProps & {
-  issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>;
+  issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>;
 }) {
   const { styles } = useContext(ThemeContext);
   const [runtimeId, setRuntimeId] = useState('');
@@ -325,7 +338,7 @@ function IssueRuns({
       return { ...detail, intent: undefined, storageFailed: true };
     }
   }, [connection, workspace, issueId, dispatchStorage]);
-  const snapshot = useRead(read, 12_000, invalidation);
+  const snapshot = useRead(read, 12_000, invalidation, verifyProject);
   const detail = snapshot.data;
   const intent = detail?.intent;
   const run = detail?.runs.find((item) => item.id === runId);
@@ -350,6 +363,16 @@ function IssueRuns({
       runtime.status !== 'online' ? '所选设备当前不在线。' : '');
   const selectableRuntimes = devices?.runtimes.filter((item) => item.selectable) ?? [];
   const callableAgents = devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId) ?? [];
+
+  async function openRun(id: string) {
+    if (busy || scopeUnavailable || snapshot.error) return;
+    try {
+      if (verifyProject) await verifyProject();
+      if (!submitting.current) onRun(id);
+    } catch {
+      // The issue read reports the scope failure and removes the old run controls.
+    }
+  }
 
   async function runAction(action: () => Promise<void>) {
     if (submitting.current) return;
@@ -405,7 +428,8 @@ function IssueRuns({
         <RunDetails key={run.id} run={run} selectedRuntimeId={
           candidate?.run.id === run.id ? candidate.selectedRuntimeId ?? null : undefined
         }
-          devices={devices} connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation} />
+          devices={devices} connection={connection} workspace={workspace} issueId={issueId}
+          invalidation={invalidation} verifyProject={verifyProject} />
       ) : detail && <Text style={styles.body}>当前记录中找不到这次运行。</Text> : (
         <>
           {notice !== '' && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
@@ -432,7 +456,8 @@ function IssueRuns({
               agent.runtimeId === intent.runtimeId)) && <Text accessibilityRole="alert" style={styles.notice}>
               当前绑定或可用权限已变更，原目标可能已不可用。请核对运行记录中的 Runtime。
             </Text>}
-            {candidate ? <Button secondary title="查看可能关联的运行" onPress={() => onRun(candidate.run.id)} /> :
+            {candidate ? <Button secondary title="查看可能关联的运行"
+              disabled={busy || !!snapshot.error || scopeUnavailable} onPress={() => void openRun(candidate.run.id)} /> :
               (intent.outcome === 'queued' || intent.outcome === 'coalesced') &&
                 <Text style={styles.body}>目前无法唯一关联到本次提交的 run，请查看议题运行历史。</Text>}
             {shouldReconcile && recovery !== 'resume' && <View style={styles.field}>
@@ -494,7 +519,7 @@ function IssueRuns({
                 accessibilityLabel={`${statusName(item.status)} · ${item.id}`}
                 accessibilityState={{ disabled: busy || !!snapshot.error || scopeUnavailable }}
                 disabled={busy || !!snapshot.error || scopeUnavailable}
-                onPress={() => onRun(item.id)} style={({ pressed }) => [
+                onPress={() => void openRun(item.id)} style={({ pressed }) => [
                   styles.listRow, pressed && styles.pressed, (busy || !!snapshot.error) && styles.disabled,
                 ]}>
                 <Text style={[styles.rowTitle, item.status === 'failed' && styles.errorStatus,
