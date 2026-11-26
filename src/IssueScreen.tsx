@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, type HostInstance, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -194,25 +194,37 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation, veri
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; runId: string; invalidation: number;
 }) {
   const { styles } = useContext(ThemeContext);
-  const mounted = useRef(false);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  const source = useMemo(() => ({ connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess }),
+    [connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess]);
+  const activeView = useRef<{ source: typeof source }>(undefined);
   const read = useCallback(async () => {
+    const { connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess } = source;
+    const view = activeView.current;
+    const checkView = () => {
+      if (view?.source !== source || activeView.current !== view) throw new AuthError('sessionChange');
+    };
+    checkView();
     const epoch = await verifyRun(runId);
-    if (!mounted.current || !allowsRun(runId, epoch)) throw new AuthError('missing');
+    checkView();
+    if (!allowsRun(runId, epoch)) throw new AuthError('missing');
     let messages: Awaited<ReturnType<typeof loadRunMessages>>;
     try {
       messages = await loadRunMessages(connection, workspace, issueId, runId);
     } catch (error) {
+      checkView();
       if (error instanceof AuthError && isAccessError(error.kind)) revokeRunAccess(epoch, error.kind);
       throw error;
     }
-    if (!mounted.current) throw new AuthError('sessionChange');
+    checkView();
     await verifyRun(runId, epoch);
+    checkView();
     return { epoch, messages };
-  }, [connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess]);
+  }, [source]);
+  useLayoutEffect(() => {
+    // A response may only affect the view and read source that started it.
+    activeView.current = { source };
+    return () => { activeView.current = undefined; };
+  }, [source]);
   const messages = useRead(read, 12_000, invalidation);
   const visible = messages.data && allowsRun(runId, messages.data.epoch) ? messages.data.messages : undefined;
   return (

@@ -316,6 +316,64 @@ test('an output already in flight is discarded if the issue moves before it retu
   expect(request.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(1);
 });
 
+test.each([
+  { currentId: '', outcome: 'forbidden' },
+  { currentId: 'run-b', outcome: 'missing' },
+  { currentId: 'run-b', outcome: 'success' },
+  { currentId: 'run-a', outcome: 'missing' },
+] as const)('discards old output $outcome after leaving it for "$currentId"', async ({ currentId, outcome }) => {
+  const run = (id: string) => ({
+    id, workspace_id: workspace.id, issue_id: '1', status: 'completed', result: `Result ${id}`,
+  });
+  const output = (id: string, content: string) => [{ seq: 1, task_id: id, issue_id: '1', type: 'text', content }];
+  let history = [run('run-a'), run('run-b')];
+  let finishOld: (() => void) | undefined;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+    if (path === '/api/issues/1') return issue('1', 'a');
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs')) return history;
+    if (path.includes('/comments?')) return [{ id: 'root', issue_id: '1', content: 'Allowed discussion' }];
+    if (path === '/api/tasks/run-a/messages' && !finishOld) {
+      return new Promise((resolve, reject) => {
+        finishOld = () => outcome === 'success' ? resolve(output('run-a', 'Old output')) : reject(new AuthError(outcome));
+      });
+    }
+    if (path === `/api/tasks/${currentId}/messages`) return output(currentId, 'Current output');
+    throw new Error(path);
+  });
+  const onRun = jest.fn();
+  const props = {
+    workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
+    onRun, invalidation: 0, dispatchStorage: storage, storageKey: 'fixture', devicesFresh: true,
+    setDispatching: jest.fn(), onInvalidate: jest.fn(),
+  };
+  const app = render(<IssueScreen {...props} runId="run-a" />);
+  await waitFor(() => expect(finishOld).toBeDefined());
+  const survivingRun = currentId || 'run-b';
+  history = [run(survivingRun)];
+  app.rerender(<IssueScreen {...props} runId="" />);
+  await app.findByText('Allowed discussion');
+  await act(async () => { fireEvent.press(app.getByRole('button', { name: '刷新运行历史' })); });
+  if (currentId) {
+    app.rerender(<IssueScreen {...props} runId={currentId} />);
+    await app.findByText('Current output');
+  }
+  request.mockClear();
+  await act(async () => { finishOld?.(); });
+  expect(request).not.toHaveBeenCalled();
+  expect(onRun).not.toHaveBeenCalled();
+  expect(app.queryByText('Old output')).toBeNull();
+  expect(app.queryByText('当前账号无权访问，或资源已移除。')).toBeNull();
+  if (currentId) {
+    expect(app.getByText('Current output')).toBeVisible();
+    expect(app.getByText(`Result ${currentId}`)).toBeVisible();
+    app.rerender(<IssueScreen {...props} runId="" />);
+  }
+  expect(app.getByRole('button', { name: `成功 · ${survivingRun}` })).toBeEnabled();
+  expect(app.getByText('Readable body')).toBeVisible();
+  await app.findByText('Allowed discussion');
+});
+
 test('Android back restores the project directory page and switching workspaces resets it', async () => {
   const second = { id: 'ws-2', name: 'Second workspace', slug: 'second' };
   const request = jest.fn<WorkspaceConnection['request']>(async (path, _method, slug) => {
