@@ -1,10 +1,10 @@
 # Multica Android 预览
 
-版本 0.2.2（versionCode 6），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
+版本 0.3.0（versionCode 7），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
 
 ## 安装与测试
 
-1. 下载 AETHERA-15 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.2.2.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
+1. 下载 AETHERA-21 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.3.0.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -15,7 +15,7 @@
 ## 跨网络真机验收
 
 1. 在获授权的工作区准备一台已注册在线的电脑和一个验收期间保持固定绑定的专用智能体。手机关闭 Wi-Fi 使用蜂窝网络，电脑接入独立网络。覆盖安装后冷启动，确认旧版的账号仍能恢复。
-2. 在「查看工作区」中选中目标工作区，在「运行设备」核对目标 Runtime ID、在线状态、最近心跳和绑定智能体。进入「议题」，打开一个未指派、无阻塞的测试议题，在确认页核对工作区、议题、智能体和设备后提交一次。
+2. 在「查看工作区」中选中目标工作区，在「运行设备」展开一行以核对目标 Runtime ID、在线状态、最近心跳和绑定智能体。从顶部菜单进入「议题」，打开一个未指派、无阻塞的测试议题，在确认区核对工作区、议题、智能体和设备后提交一次。
 3. 对含唯一无害标识的议题分别执行成功与受控失败。观察排队、领取、运行、终态和输出，核对服务端 run 的 Runtime ID，并在目标电脑的 daemon 日志找到同一 run 的领取、启动、结束记录。记录 UTC 时间及 workspace、issue、agent、run、Runtime ID。若可用另一台在线设备，核对它没有领取该 run。
 4. 分别模拟手机断网并恢复、电脑 daemon 离线、确认按钮双击、响应丢失后重开应用，以及服务端撤销工作区、Runtime 分享或智能体调用权限。检查恢复后是否出现重复 run、旧数据是否清除、未知关联或绑定变化是否标明。在隔离测试环境执行双端并发与改绑竞态，并保留脱敏的服务端任务计数。
 
@@ -56,6 +56,8 @@ Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` �
 ## Android 界面
 
 项目测试预览跟随系统明暗模式。服务地址、验证码和会话恢复页面使用安全区与可滚动表单，窄屏和键盘压缩视口会减少外边距。系统返回可退出服务编辑或验证码步骤。
+
+窄屏顶部菜单打开覆盖式抽屉。遮罩、关闭按钮和系统返回都可关闭抽屉。议题详情单独显示，返回后保留搜索、页码和列表位置。宽屏可常驻或收起侧栏。扣除侧栏和安全区后，空间足够时同时显示议题列表和详情，大字号会提高双栏所需宽度。调整窗口后继续显示已选议题或运行详情。新建议题后续接入议题页顶部的搜索操作区。 [Android 列表与详情布局](https://developer.android.com/develop/ui/views/layout/canonical-layouts#list-detail)
 
 独立实现的 React Native 界面参考 Multica Mobile 的中性色层级、反色主按钮、次级操作、输入框和错误状态。Android 控件尺寸、布局及交互按本项目调整。 [主题](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/global.css) · [按钮](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/button.tsx) · [输入框](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/apps/mobile/components/ui/input.tsx) · [上游许可](https://github.com/multica-ai/multica/blob/aa1fa4ba08bb45d462d4b97b51345a930ac1168a/LICENSE)
 

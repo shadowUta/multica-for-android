@@ -23,14 +23,18 @@ function statusName(status: string) {
   return Object.hasOwn(statusNames, status) ? statusNames[status] : status;
 }
 
-export function IssueList({ workspace, connection, onOpen, invalidation, query, page, onSearch, onPage }: {
+export function IssueList({
+  workspace, connection, onOpen, invalidation, selectedId, navigationLocked, query, page, onSearch, onPage,
+}: {
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onOpen: (id: string) => void;
+  selectedId: string; navigationLocked: boolean;
   query: string; page: number; onSearch: (query: string) => void; onPage: (page: number) => void;
 }) {
   const { styles, colors } = useContext(ThemeContext);
   const [draft, setDraft] = useState(query);
   const read = useCallback(() => listIssues(connection, workspace, query, page), [connection, workspace, query, page]);
   const snapshot = useRead(read, 20_000, invalidation);
+  const disabled = navigationLocked || !!snapshot.error;
   function search() {
     Keyboard.dismiss();
     onSearch(draft.trim());
@@ -41,15 +45,20 @@ export function IssueList({ workspace, connection, onOpen, invalidation, query, 
         <TextInput accessibilityLabel="搜索议题" placeholder="搜索编号或标题" placeholderTextColor={colors.muted}
           style={[styles.input, styles.searchInput]} value={draft} onChangeText={setDraft} onSubmitEditing={search}
           maxLength={120} returnKeyType="search" autoCorrect={false} />
+        {/* The create-issue action belongs here when the workflow is available. */}
         <Button title="搜索" secondary onPress={search} />
       </View>
-      <ReadStatus {...snapshot} compact onRefresh={() => void snapshot.refresh()} />
+      <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {!!snapshot.data?.issues.length && <View style={styles.rowGroup}>
         {snapshot.data.issues.map((issue) => (
           <Pressable key={issue.id} accessibilityRole="button"
             accessibilityLabel={`${issue.identifier} · ${issue.title} · ${statusName(issue.status)}`}
-            accessibilityState={{ disabled: !!snapshot.error }} disabled={!!snapshot.error} onPress={() => onOpen(issue.id)}
-            style={({ pressed }) => [styles.listRow, pressed && styles.pressed, !!snapshot.error && styles.disabled]}>
+            accessibilityState={{ disabled, selected: issue.id === selectedId }}
+            disabled={disabled} onPress={() => onOpen(issue.id)}
+            style={({ pressed }) => [
+              styles.listRow, issue.id === selectedId && styles.selectedRow, pressed && styles.pressed,
+              !!snapshot.error && styles.disabled,
+            ]}>
             <Text style={styles.rowTitle}>{issue.title}</Text>
             <View style={styles.rowMeta}>
               <Text style={styles.rowCaption}>{issue.identifier}</Text>
@@ -122,7 +131,7 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
     [connection, workspace, issueId, runId]);
   const messages = useRead(read, 12_000, invalidation);
   return (
-    <View style={styles.form}>
+    <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>运行输出</Text>
       {messages.error && <Text accessibilityRole="alert" style={styles.notice}>
         {messages.error === 'missing' || messages.error === 'forbidden'
@@ -144,8 +153,8 @@ function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, is
   const reportedRuntime = devices?.runtimes.find((item) => item.id === run.runtimeId);
   return (
     <View style={styles.form}>
-      <View style={styles.account}>
-        <Text accessibilityRole="header" style={styles.name}>{statusName(run.status)}</Text>
+      <View style={styles.detailSection}>
+        <Text accessibilityRole="header" style={styles.name}>运行状态 · {statusName(run.status)}</Text>
         <Text selectable style={styles.body}>Run ID {run.id}</Text>
         {!!run.agentId && <Text selectable style={styles.body}>智能体 ID {run.agentId}</Text>}
         {!!selectedRuntimeId && <Text selectable style={styles.body}>提交时所选 Runtime {selectedRuntimeId}</Text>}
@@ -169,6 +178,24 @@ function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, is
       <RunMessages connection={connection} workspace={workspace} issueId={issueId} runId={run.id}
         invalidation={invalidation} />
     </View>
+  );
+}
+
+function DispatchChoice({ label, status, selected, disabled, onPress }: {
+  label: string; status?: string; selected: boolean; disabled: boolean; onPress: () => void;
+}) {
+  const { styles } = useContext(ThemeContext);
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={status ? `${label} · ${status}` : label}
+      accessibilityState={{ selected, disabled }} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [
+        styles.listRow, selected && styles.selectedRow, pressed && styles.pressed, disabled && styles.disabled,
+      ]}>
+      <View style={styles.rowMeta}>
+        <Text style={styles.rowTitle}>{label}</Text>
+        {!!status && <Text style={styles.rowCaption}>{status}</Text>}
+      </View>
+    </Pressable>
   );
 }
 
@@ -212,6 +239,8 @@ export function IssueScreen({
   const canDispatch = !!detail && !!issue && unassigned(issue) && detail.active.length === 0 &&
     (!intent || intent.outcome === 'rejected' || recovery === 'resume') &&
     !detail.storageFailed && !snapshot.error && devicesFresh;
+  const selectableRuntimes = devices?.runtimes.filter((item) => item.selectable) ?? [];
+  const callableAgents = devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId) ?? [];
 
   async function runAction(action: () => Promise<void>) {
     if (submitting.current) return;
@@ -261,9 +290,12 @@ export function IssueScreen({
 
   return (
     <View style={styles.form}>
-      {issue && <View style={styles.heading}>
-        <Text accessibilityRole="header" style={styles.name}>{issue.identifier} · {issue.title}</Text>
-        <Text style={styles.body}>议题状态 {statusName(issue.status)}</Text>
+      {issue && <View style={styles.detailSummary}>
+        <View style={styles.rowMeta}>
+          <Text style={styles.rowCaption}>{issue.identifier}</Text>
+          <Text style={styles.rowCaption}>议题状态 {statusName(issue.status)}</Text>
+        </View>
+        <Text accessibilityRole="header" style={styles.detailTitle}>{issue.title}</Text>
         {!!issue.assigneeId && <Text selectable style={styles.body}>
           当前指派 {devices?.agents.find((agent) => agent.id === issue.assigneeId)?.name || issue.assigneeId}
         </Text>}
@@ -280,8 +312,8 @@ export function IssueScreen({
           {detail?.storageFailed && <Text accessibilityRole="alert" style={styles.notice}>
             无法读取本机派发记录。刷新后才能继续派发。
           </Text>}
-          {intent && <View style={styles.account}>
-            <Text style={styles.label}>{outcomeNames[intent.outcome]}</Text>
+          {intent && <View style={styles.detailSection}>
+            <Text accessibilityRole="header" style={styles.name}>{outcomeNames[intent.outcome]}</Text>
             {shouldReconcile || intent.previous?.length ? dispatchAttempts(intent).map((attempt) => (
               <Text selectable key={attempt.revision} style={styles.body}>
                 议题修订 {attempt.revision} · 智能体 {attempt.agentId} · Runtime {attempt.runtimeId}
@@ -319,36 +351,50 @@ export function IssueScreen({
               </Text>}
             </View>}
           </View>}
-          {canDispatch && <View style={styles.form}>
+          {canDispatch && <View style={styles.detailSection}>
             <Text accessibilityRole="header" style={styles.name}>派发到设备</Text>
-            {devices?.runtimes.filter((item) => item.selectable)
-              .map((item) => <Button key={item.id} title={`${item.name} · ${runtimeStatus(item)}`}
-                secondary={item.id !== runtimeId} disabled={busy || item.status !== 'online'}
+            {selectableRuntimes.length ? <View style={styles.rowGroup}>
+              {selectableRuntimes.map((item) => <DispatchChoice key={item.id}
+                label={item.name} status={runtimeStatus(item)}
+                selected={item.id === runtimeId} disabled={busy || item.status !== 'online'}
                 onPress={() => { setRuntimeId(item.id); setTarget(undefined); }} />)}
-            {!devices?.runtimes.some((item) => item.selectable) && <Text style={styles.body}>暂无获授权的设备。</Text>}
-            {runtime && devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId).map((agent) => (
-                <Button key={agent.id} title={agent.name} secondary={target?.agentId !== agent.id}
-                  disabled={busy || runtime.status !== 'online'}
-                  onPress={() => setTarget({ agentId: agent.id, runtimeId })} />
-              ))}
-            {runtime && !devices?.agents.some((agent) => agent.callable && agent.runtimeId === runtimeId) &&
-              <Text style={styles.body}>此设备暂无可调用的绑定智能体。</Text>}
+            </View> : <Text style={styles.body}>暂无获授权的设备。</Text>}
+            {runtime && (callableAgents.length ? <View style={styles.field}>
+              <Text accessibilityRole="header" style={styles.label}>选择智能体</Text>
+              <View style={styles.rowGroup}>
+                {callableAgents.map((agent) => <DispatchChoice key={agent.id} label={agent.name}
+                  selected={target?.agentId === agent.id} disabled={busy || runtime.status !== 'online'}
+                  onPress={() => setTarget({ agentId: agent.id, runtimeId })} />)}
+              </View>
+            </View> : <Text style={styles.body}>此设备暂无可调用的绑定智能体。</Text>)}
           </View>}
-          {target && issue && <View style={styles.account}>
+          {target && issue && <View style={styles.confirmation}>
             <Text accessibilityRole="header" style={styles.name}>确认派发</Text>
             <Text style={styles.label}>{workspace.name} · {issue.identifier} · {issue.title}</Text>
             <Text style={styles.label}>{selectedTarget?.name || target.agentId} → {runtime?.name || target.runtimeId}</Text>
             <Text selectable style={styles.body}>Runtime ID {target.runtimeId}</Text>
             <Text style={styles.body}>服务端按智能体绑定安排运行。派发期间改绑可能迁移排队任务。</Text>
-            <Button title={busy ? '正在提交并核对…' : '确认并派发'}
-              disabled={busy || !canDispatch || !targetStillValid || snapshot.loading} onPress={confirm} />
-            <Button title="返回选择" secondary disabled={busy} onPress={() => setTarget(undefined)} />
+            <View style={styles.actions}>
+              <Button title={busy ? '正在提交并核对…' : '确认并派发'}
+                disabled={busy || !canDispatch || !targetStillValid || snapshot.loading} onPress={confirm} />
+              <Button title="返回选择" secondary disabled={busy} onPress={() => setTarget(undefined)} />
+            </View>
           </View>}
-          {detail && <View style={styles.form}>
+          {detail && <View style={styles.detailSection}>
             <Text accessibilityRole="header" style={styles.name}>运行历史</Text>
             {detail.runs.length === 0 && <Text style={styles.body}>暂无运行记录。</Text>}
-            {detail.runs.map((item) => <Button key={item.id} secondary disabled={busy || !!snapshot.error}
-              title={`${statusName(item.status)} · ${item.id}`} onPress={() => onRun(item.id)} />)}
+            {detail.runs.map((item) => (
+              <Pressable key={item.id} accessibilityRole="button"
+                accessibilityLabel={`${statusName(item.status)} · ${item.id}`}
+                accessibilityState={{ disabled: busy || !!snapshot.error }} disabled={busy || !!snapshot.error}
+                onPress={() => onRun(item.id)} style={({ pressed }) => [
+                  styles.listRow, pressed && styles.pressed, (busy || !!snapshot.error) && styles.disabled,
+                ]}>
+                <Text style={[styles.rowTitle, item.status === 'failed' && styles.errorStatus,
+                  item.status === 'completed' && styles.positiveStatus]}>{statusName(item.status)}</Text>
+                <Text style={styles.rowCaption}>{item.id}</Text>
+              </Pressable>
+            ))}
           </View>}
         </>
       )}

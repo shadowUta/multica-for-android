@@ -110,6 +110,7 @@ function makeTheme(colors: Palette) {
       },
       name: { color: colors.text, fontSize: 19, fontWeight: '600' },
       workspaceFrame: { flex: 1, minWidth: 0 },
+      workspaceBody: { flex: 1, flexDirection: 'row' },
       workspaceHeader: {
         flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6,
         borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth,
@@ -127,6 +128,15 @@ function makeTheme(colors: Palette) {
         backgroundColor: colors.surface, width: '84%', maxWidth: 320, flex: 1,
         borderEndColor: colors.border, borderEndWidth: StyleSheet.hairlineWidth,
       },
+      sidebar: {
+        backgroundColor: colors.surface, borderEndColor: colors.border, borderEndWidth: StyleSheet.hairlineWidth,
+      },
+      splitList: {
+        flexGrow: 0, flexShrink: 0, flexBasis: 'auto', minWidth: 0,
+        borderEndColor: colors.border, borderEndWidth: StyleSheet.hairlineWidth,
+      },
+      emptyDetail: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+      devicePane: { width: '100%', maxWidth: 760, alignSelf: 'center' },
       drawerContent: { paddingHorizontal: 12, paddingVertical: 12, gap: 4 },
       drawerGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 8 },
       rowGroup: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth },
@@ -145,6 +155,12 @@ function makeTheme(colors: Palette) {
       syncRow: { flexDirection: 'row', flexWrap: 'wrap-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
       searchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
       searchInput: { flexGrow: 1, flexShrink: 1, flexBasis: 145 },
+      detailTitle: { color: colors.text, fontSize: 23, fontWeight: '600' },
+      detailSection: {
+        borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 14, gap: 8,
+      },
+      detailSummary: { gap: 8 },
+      confirmation: { backgroundColor: colors.surface, borderRadius: 9, padding: 12, gap: 8 },
     }),
   };
 }

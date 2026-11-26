@@ -5,14 +5,16 @@ import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import React from 'react';
 import { AppState, BackHandler, Dimensions, useColorScheme } from 'react-native';
 import App from '../src/App';
+import config from '../app.json';
 import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
+import { WorkspaceScreen } from '../src/WorkspaceScreen';
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
 jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn() }));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
-  return { SafeAreaProvider: View, SafeAreaView: View };
+  return { SafeAreaProvider: View, SafeAreaView: View, useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) };
 });
 
 const origin = 'https://first.example.test';
@@ -240,7 +242,7 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
   fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
   fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
   await waitFor(() => expect(websocket).toHaveBeenCalledWith(
-    'wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=0.2.2',
+    `wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=${config.expo.version}`,
   ));
   act(() => {
     socket.onopen?.(new Event('open'));
@@ -278,6 +280,74 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
   expect(await screen.findByText('Evidence output')).toBeOnTheScreen();
   fireEvent.press(screen.getByRole('button', { name: '返回议题' }));
   expect(await screen.findByRole('header', { name: '运行历史' })).toBeOnTheScreen();
+});
+
+test('keeps the selected issue and run, search and page across viewport changes', async () => {
+  const window = Dimensions.get('window');
+  const resize = (width: number, fontScale = 1) => act(() => {
+    Dimensions.set({ window: { ...window, width, fontScale } });
+  });
+  const workspace = { id: 'ws-layout', slug: 'layout', name: 'Layout Workspace' };
+  const issue = {
+    id: 'layout-issue', workspace_id: workspace.id, identifier: 'LAYOUT-33', title: 'Review layout',
+    status: 'done', assignee_id: 'test-member', assignee_type: 'member',
+  };
+  const run = { id: 'layout-run', workspace_id: workspace.id, issue_id: issue.id, status: 'completed' };
+  const request = jest.fn(async (path: string) => {
+    if (path === '/api/workspaces') return [workspace];
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path === '/api/issues?limit=30&offset=0') return { issues: [], total: 0 };
+    if (path === '/api/issues?limit=30&offset=0&q=layout') return { issues: [], total: 31 };
+    if (path === '/api/issues?limit=30&offset=30&q=layout') return { issues: [issue], total: 31 };
+    if (path === '/api/issues/layout-issue') return issue;
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs')) return [run];
+    if (path.endsWith('/messages')) return [];
+    throw new Error('Unexpected layout mock request ' + path);
+  });
+  const back = jest.spyOn(BackHandler, 'addEventListener');
+  resize(390);
+  const app = render(<WorkspaceScreen connection={{ request, authenticateSocket: () => {} }}
+    userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
+    onClose={() => {}} />);
+  try {
+    fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+    fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+    fireEvent.press(screen.getByRole('button', { name: '议题' }));
+    fireEvent.changeText(screen.getByLabelText('搜索议题'), 'layout');
+    fireEvent.press(screen.getByRole('button', { name: '搜索' }));
+    fireEvent.press(await screen.findByRole('button', { name: '下一页' }));
+    const issueRow = await screen.findByRole('button', { name: /LAYOUT-33/ });
+    fireEvent.press(issueRow);
+    expect(await screen.findByRole('header', { name: issue.title })).toBeOnTheScreen();
+    expect(screen.queryByLabelText('搜索议题')).not.toBeOnTheScreen();
+    fireEvent.press(await screen.findByRole('button', { name: /成功 · layout-run/ }));
+    expect(await screen.findByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+
+    resize(1120);
+    expect(screen.getByTestId('workspace-sidebar')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: /LAYOUT-33/, selected: true })).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    fireEvent.press(screen.getByRole('button', { name: '收起侧栏' }));
+    expect(screen.queryByTestId('workspace-sidebar')).not.toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: '展开侧栏' })).toBeOnTheScreen();
+    fireEvent.press(screen.getByRole('button', { name: '展开侧栏' }));
+
+    resize(850, 2);
+    expect(screen.queryByLabelText('搜索议题')).not.toBeOnTheScreen();
+    resize(390);
+    expect(screen.getByRole('header', { name: '运行状态 · 成功' })).toBeOnTheScreen();
+    const event = {} as Parameters<Parameters<typeof BackHandler.addEventListener>[1]>[0];
+    act(() => { expect(back.mock.calls.at(-1)?.[1](event)).toBe(true); });
+    expect(screen.getByRole('header', { name: issue.title })).toBeOnTheScreen();
+    act(() => { expect(back.mock.calls.at(-1)?.[1](event)).toBe(true); });
+    expect(screen.getByLabelText('搜索议题')).toHaveProp('value', 'layout');
+    expect(screen.getByRole('button', { name: '上一页' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /LAYOUT-33/ })).toBeOnTheScreen();
+  } finally {
+    app.unmount();
+    resize(window.width, window.fontScale);
+  }
 });
 
 function mockIssueScreen(stored: string | null, options: {
