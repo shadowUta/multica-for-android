@@ -11,7 +11,7 @@ import { PreviewSession } from './session';
 import { previewTheme } from './theme';
 
 const storageKey = 'multica.preview.session.v1';
-const session = new PreviewSession(makeApi(expoFetch, '0.1.1'), {
+const session = new PreviewSession(makeApi(expoFetch, '0.1.2'), {
   read: () => getItemAsync(storageKey),
   write: (value) => setItemAsync(storageKey, value),
 });
