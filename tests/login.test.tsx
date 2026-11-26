@@ -146,3 +146,27 @@ test('shows a native write error and keeps the account visible when logout fails
   expect(screen.queryByLabelText('邮箱')).not.toBeOnTheScreen();
   expect(setItem).toHaveBeenCalledWith('multica.preview.session.v1', JSON.stringify({ origin }));
 });
+
+test('opens scoped Runtime and agent data and clears it when access is revoked', async () => {
+  getItem.mockResolvedValue(JSON.stringify({ origin, token: 'device-token', userId: account.id }));
+  const workspace = { id: 'ws-1', slug: 'test-workspace', name: 'Test Workspace' };
+  const runtime = {
+    id: 'rt-1', workspace_id: workspace.id, name: 'Desktop', status: 'online', owner_id: account.id,
+  };
+  const agent = { id: 'a-1', workspace_id: workspace.id, name: 'Runner', runtime_id: runtime.id, runtime_bound: true };
+  fetchMock.mockResolvedValueOnce(reply(account)).mockResolvedValueOnce(reply([workspace]))
+    .mockResolvedValueOnce(reply([workspace])).mockResolvedValueOnce(reply([runtime])).mockResolvedValueOnce(reply([agent]));
+  render(<App />);
+  fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
+  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  expect(await screen.findByText('Runner')).toBeOnTheScreen();
+  expect(screen.getByText('在线')).toBeOnTheScreen();
+  expect(fetchMock).toHaveBeenCalledWith(origin + '/api/runtimes', expect.objectContaining({
+    headers: expect.objectContaining({ Authorization: 'Bearer device-token', 'X-Workspace-Slug': workspace.slug }),
+  }));
+  fetchMock.mockResolvedValueOnce(reply([]));
+  fireEvent.press(screen.getByRole('button', { name: '刷新' }));
+  expect(await screen.findByText('当前账号无权访问，或资源已移除。')).toBeOnTheScreen();
+  expect(screen.queryByText('Desktop')).not.toBeOnTheScreen();
+  expect(screen.queryByText('Runner')).not.toBeOnTheScreen();
+});

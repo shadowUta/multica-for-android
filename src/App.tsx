@@ -1,21 +1,22 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
-import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import {
-  ActivityIndicator, AppState, BackHandler, Keyboard, Pressable, ScrollView, StatusBar,
+  ActivityIndicator, AppState, BackHandler, Keyboard, ScrollView, StatusBar,
   Text, TextInput, useColorScheme, useWindowDimensions, View, type TextInputProps,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { makeApi, type AuthError } from './auth';
 import { PreviewSession } from './session';
 import { previewTheme } from './theme';
+import { Button, ThemeContext } from './controls';
+import { WorkspaceScreen } from './WorkspaceScreen';
 
 const storageKey = 'multica.preview.session.v1';
 const session = new PreviewSession(makeApi(expoFetch, '0.1.2'), {
   read: () => getItemAsync(storageKey),
   write: (value) => setItemAsync(storageKey, value),
 });
-const ThemeContext = createContext(previewTheme.light);
 
 const messages: Record<AuthError['kind'], string> = {
   address: '请输入 HTTPS 服务源地址，例如 https://multica.example.com，地址无需路径。',
@@ -24,6 +25,7 @@ const messages: Record<AuthError['kind'], string> = {
   invalidCode: '验证码无效或已过期。请检查验证码，或重新发送。',
   signedOut: '会话已失效，请重新登录。',
   forbidden: '此账号当前无法访问服务。请检查账号权限。',
+  missing: '服务未找到请求的资源。请检查服务地址及部署版本。',
   rateLimit: '请求过于频繁，请稍后重试。',
   server: '服务暂时不可用，请稍后重试。',
   protocol: '服务返回了无法识别的数据，请确认该地址支持 Multica 移动 API。',
@@ -31,27 +33,6 @@ const messages: Record<AuthError['kind'], string> = {
   sessionChange: '无法确认本机会话已更改。请重试刚才的操作。',
   request: '服务拒绝了请求，请确认服务地址及部署版本。',
 };
-
-function Button({ title, onPress, disabled, secondary, testID }: {
-  title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string;
-}) {
-  const { styles } = useContext(ThemeContext);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      testID={testID}
-      style={({ pressed }) => [
-        styles.button, secondary && styles.buttonSecondary,
-        pressed && styles.pressed, disabled && styles.disabled,
-      ]}
-    >
-      <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{title}</Text>
-    </Pressable>
-  );
-}
 
 function Field({ label, onFocus, onBlur, ...input }: TextInputProps & { label: string }) {
   const { colors, styles } = useContext(ThemeContext);
@@ -196,13 +177,24 @@ function LoginForm({ busy }: { busy: boolean }) {
   );
 }
 
+function AccountWorkspaces({ userId, onClose }: { userId: string; onClose: () => void }) {
+  const [connection] = useState(() => session.workspaceConnection());
+  return <WorkspaceScreen connection={connection} userId={userId} onClose={onClose} />;
+}
+
 function Preview() {
   const theme = useContext(ThemeContext);
   const { colors, styles } = theme;
   const { width, height } = useWindowDimensions();
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
   const [editing, setEditing] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const { busy, origin, notice, phase, user } = state;
+  const closeWorkspaces = useCallback(() => setBrowsing(false), []);
+
+  useEffect(() => {
+    if (phase !== 'account') closeWorkspaces();
+  }, [phase, closeWorkspaces]);
 
   useEffect(() => {
     void session.restore();
@@ -234,7 +226,7 @@ function Preview() {
 
   const showServiceForm = editing || phase === 'setup';
   const title = showServiceForm ? '连接服务'
-    : phase === 'account' ? '你的账号'
+    : phase === 'account' ? browsing ? '工作区' : '你的账号'
     : phase === 'login' ? '邮箱登录'
     : '检查会话';
 
@@ -259,7 +251,7 @@ function Preview() {
             <Text accessibilityRole="header" style={styles.title}>{title}</Text>
             {showServiceForm && <Text style={styles.body}>输入提供 Multica 移动 API 的 HTTPS 地址。</Text>}
           </View>
-          {origin !== '' && !showServiceForm && (
+          {origin !== '' && !showServiceForm && !browsing && (
             <View style={styles.service}>
               <View style={styles.serviceText}>
                 <Text style={styles.serviceLabel}>当前服务</Text>
@@ -280,11 +272,13 @@ function Preview() {
           ) : phase === 'login' ? (
             <LoginForm key={origin} busy={busy} />
           ) : phase === 'account' && user ? (
+            browsing ? <AccountWorkspaces key={user.id} userId={user.id} onClose={closeWorkspaces} /> :
             <View style={styles.form}>
               <View style={styles.account}>
                 <Text style={styles.name}>{user.name || user.email}</Text>
                 {user.name !== '' && <Text style={styles.body}>{user.email}</Text>}
               </View>
+              <Button title="查看工作区" disabled={busy} onPress={() => setBrowsing(true)} />
               {notice && notice !== 'sessionChange' && <Button title="重试检查" secondary disabled={busy}
                 onPress={() => { void session.refresh(true); }} />}
               <Button title="退出登录" testID="logout" secondary disabled={busy}

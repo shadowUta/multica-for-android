@@ -1,6 +1,7 @@
 export type User = { id: string; name: string; email: string };
+type Method = 'GET' | 'POST' | 'PUT';
 type Options = {
-  method: 'GET' | 'POST';
+  method: Method;
   headers: Record<string, string>;
   credentials: 'omit';
   redirect: 'manual';
@@ -10,7 +11,7 @@ type Options = {
 type Reply = { status: number; ok: boolean; text(): Promise<string> };
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
-  'forbidden' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
+  'forbidden' | 'missing' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
 
 export class AuthError extends Error {
   readonly kind: Failure;
@@ -39,7 +40,7 @@ export function httpsOrigin(input: string): string {
   throw new AuthError('address');
 }
 
-function object(value: unknown): Record<string, unknown> {
+export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new AuthError('protocol');
   }
@@ -66,8 +67,8 @@ export function makeApi(transport: Transport, version: string) {
   async function request(
     origin: string,
     path: string,
-    method: 'GET' | 'POST',
-    options: { token?: string; body?: object } = {},
+    method: Method,
+    options: { token?: string; slug?: string; body?: object } = {},
   ): Promise<unknown> {
     const url = httpsOrigin(origin) + path;
     const headers: Record<string, string> = {
@@ -78,6 +79,10 @@ export function makeApi(transport: Transport, version: string) {
       'X-Client-Version': version,
     };
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    if (options.slug) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(options.slug)) throw new AuthError('protocol');
+      headers['X-Workspace-Slug'] = options.slug;
+    }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
@@ -102,6 +107,7 @@ export function makeApi(transport: Transport, version: string) {
       }
       if (response.status === 401) throw new AuthError('signedOut');
       if (response.status === 403) throw new AuthError('forbidden');
+      if (response.status === 404) throw new AuthError('missing');
       if (response.status === 429) throw new AuthError('rateLimit');
       if (response.status >= 500) throw new AuthError('server');
       if (!response.ok) throw new AuthError('request');
@@ -122,6 +128,9 @@ export function makeApi(transport: Transport, version: string) {
   }
 
   return {
+    workspaceRequest(origin: string, token: string, path: string, method: Method, slug?: string, body?: object) {
+      return request(origin, path, method, { token, slug, body });
+    },
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));
       if (typeof result.message !== 'string' || !result.message) throw new AuthError('protocol');

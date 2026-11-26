@@ -17,6 +17,8 @@ type State = {
 export class PreviewSession {
   private current: State = { phase: 'loading', busy: false, origin: '' };
   private saved: StoredSession | undefined;
+  private generation = 0;
+  private rejectedToken?: string;
   private nextRefresh = 0;
   private readonly listeners = new Set<() => void>();
 
@@ -35,6 +37,7 @@ export class PreviewSession {
   };
 
   private update(changes: Partial<State>) {
+    if (changes.phase && changes.phase !== this.current.phase) this.generation += 1;
     this.current = { ...this.current, ...changes };
     for (const listener of this.listeners) listener();
   }
@@ -51,7 +54,16 @@ export class PreviewSession {
       this.update({ notice: error instanceof AuthError ? error.kind : 'storage' });
       return false;
     } finally {
-      this.update({ busy: false });
+      try {
+        if (this.rejectedToken && this.saved?.token === this.rejectedToken && this.current.phase === 'account') {
+          await this.forgetToken('signedOut');
+        }
+      } catch {
+        this.update({ notice: 'sessionChange' });
+      } finally {
+        this.rejectedToken = undefined;
+        this.update({ busy: false });
+      }
     }
   }
 
@@ -95,6 +107,36 @@ export class PreviewSession {
       if (!(error instanceof AuthError) || error.kind !== 'signedOut') throw error;
       await this.forgetToken('signedOut');
     }
+  }
+
+  workspaceConnection() {
+    const generation = this.generation;
+    const currentSession = () => {
+      const session = this.saved;
+      if (this.current.phase !== 'account' || generation !== this.generation ||
+          !session?.token || session.token === this.rejectedToken) throw new AuthError('signedOut');
+      return session;
+    };
+    return {
+      request: async (path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object) => {
+        const { origin, token } = currentSession();
+        try {
+          const response = await this.api.workspaceRequest(origin, token, path, method, slug, body);
+          currentSession();
+          return response;
+        } catch (error) {
+          if (error instanceof AuthError && error.kind === 'signedOut' &&
+              generation === this.generation && this.saved?.token === token) {
+            this.rejectedToken = token;
+            if (!this.current.busy) await this.run(async () => {});
+          }
+          throw error;
+        }
+      },
+      authenticateSocket: (send: (payload: string) => void) => {
+        send(JSON.stringify({ type: 'auth', payload: { token: currentSession().token } }));
+      },
+    };
   }
 
   restore = () => this.run(async () => {
