@@ -7,6 +7,7 @@ export type Issue = {
   id: string;
   identifier: string;
   title: string;
+  description?: string;
   status: string;
   statusName: string;
   revision?: number;
@@ -43,12 +44,13 @@ export async function listIssueStatuses(connection: WorkspaceConnection, workspa
   });
 }
 
-function readIssue(row: Record<string, unknown>, workspace: Workspace): Issue {
+export function readIssue(row: Record<string, unknown>, workspace: Workspace): Issue {
   assertWorkspace(row, workspace);
   return {
     id: requiredString(row.id),
     identifier: requiredString(row.identifier),
     title: requiredString(row.title),
+    description: textField(row.description),
     status: requiredString(row.status),
     statusName: textField(row.status_name),
     revision: typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1

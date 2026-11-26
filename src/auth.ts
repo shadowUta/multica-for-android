@@ -79,6 +79,7 @@ export function makeApi(transport: Transport, version: string) {
       'X-Client-Platform': 'mobile',
       'X-Client-OS': 'android',
       'X-Client-Version': version,
+      'X-Client-Capabilities': 'workspace-guests-v1',
     };
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
     if (options.slug) {
@@ -112,7 +113,8 @@ export function makeApi(transport: Transport, version: string) {
         const kind = status === 401 ? 'signedOut' : status === 403 ? 'forbidden' :
           status === 404 ? 'missing' : status === 409 ? 'conflict' :
           status === 429 ? 'rateLimit' : status >= 500 ? 'server' : 'request';
-        if (method === 'PUT' && status >= 400 && status < 500) {
+        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues')) &&
+            status >= 400 && status < 500) {
           let body: unknown;
           try {
             const text = await response.text();

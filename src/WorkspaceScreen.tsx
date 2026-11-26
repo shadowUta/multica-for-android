@@ -4,9 +4,11 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
+import { CreateIssueScreen } from './CreateIssueScreen';
 import { dispatchKey } from './dispatch';
 import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
+import type { Issue } from './issues';
 import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
 import { handOffSidebarFocus } from './sidebarFocus';
@@ -141,6 +143,8 @@ function WorkspaceHub({
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
   const [runId, setRunId] = useState(restored?.runId ?? '');
   const [dispatching, setDispatching] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
   const menuButton = useRef<View>(null);
   const sidebar = useRef<View>(null);
   const closeButton = useRef<View>(null);
@@ -150,6 +154,10 @@ function WorkspaceHub({
   const listVisible = tab === 'issues' && (split || !issueId);
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
+  const creationKey = 'create.' + dispatchKey(origin, userId, workspace.id, '');
+  const creationScope = useMemo(() => ({
+    connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),
+  }), [connection, workspace, userId, creationKey, storageFor]);
   const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
   const devices = useRead(read, 20_000, invalidation);
 
@@ -193,15 +201,19 @@ function WorkspaceHub({
   }, [listVisible]);
 
   const back = useCallback(() => {
-    if (dispatching) return;
-    if (drawerOpen) closeDrawer();
+    if (dispatching || createBusy) return;
+    if (creating) {
+      Keyboard.dismiss();
+      setCreating(false);
+    }
+    else if (drawerOpen) closeDrawer();
     else if (runId) {
       setRunId('');
       detailScroll.current?.scrollToTop();
     }
     else if (issueId) setIssueId('');
     else onSwitch();
-  }, [dispatching, drawerOpen, closeDrawer, runId, issueId, onSwitch]);
+  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, onSwitch]);
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
@@ -237,7 +249,18 @@ function WorkspaceHub({
     setPage(next);
   }
 
-  const pageTitle = tab === 'devices' ? '运行设备' : split || !issueId ? '议题' : runId ? '运行详情' : '议题详情';
+  function showCreated(issue: Issue) {
+    setCreateBusy(false);
+    setCreating(false);
+    setQuery('');
+    setStatus(issue.status);
+    changePage(0);
+    openIssue(issue.id);
+    onInvalidate();
+  }
+
+  const pageTitle = creating ? '新建议题' :
+    tab === 'devices' ? '运行设备' : split || !issueId ? '议题' : runId ? '运行详情' : '议题详情';
   const backLabel = runId ? '返回议题' : '返回议题列表';
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
   const navigationLinks = <NavigationLinks tab={tab} disabled={dispatching} onNavigate={navigate}
@@ -245,7 +268,14 @@ function WorkspaceHub({
   const content = (
     <View style={styles.workspaceFrame} testID="workspace-hub">
       <View style={styles.workspaceHeader}>
-        <Pressable ref={menuButton} testID="workspace-menu" accessibilityRole="button" accessibilityLabel={menuLabel}
+        {creating ? <Pressable accessibilityRole="button" accessibilityLabel="关闭新建议题"
+          accessibilityState={{ disabled: createBusy }} disabled={createBusy} onPress={back}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, createBusy && styles.disabled]}>
+          <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+            <View style={styles.backIconHead} />
+            <View style={styles.backIconShaft} />
+          </View>
+        </Pressable> : <Pressable ref={menuButton} testID="workspace-menu" accessibilityRole="button" accessibilityLabel={menuLabel}
           accessibilityState={{ expanded: drawerOpen || docked, disabled: dispatching }} disabled={dispatching}
           onPress={() => {
             if (canDock) setSidebarPreference(!docked);
@@ -256,12 +286,21 @@ function WorkspaceHub({
           }}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
           <Text style={styles.iconText}>☰</Text>
-        </Pressable>
+        </Pressable>}
         <View style={styles.headerText}>
           <Text accessibilityRole="header" style={styles.workspaceTitle}>{pageTitle}</Text>
           <Text style={styles.rowCaption} numberOfLines={1}>{workspace.name}</Text>
         </View>
-        {!!issueId && (!split || !!runId) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+        {!creating && tab === 'issues' && listVisible && !runId && <Pressable accessibilityRole="button"
+          accessibilityLabel="新建议题" accessibilityState={{ disabled: dispatching }} disabled={dispatching}
+          onPress={() => { Keyboard.dismiss(); setCreating(true); }}
+          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
+          <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+            <View style={styles.addIconHorizontal} />
+            <View style={styles.addIconVertical} />
+          </View>
+        </Pressable>}
+        {!creating && !!issueId && (!split || !!runId) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
           accessibilityState={{ disabled: dispatching }} disabled={dispatching} onPress={back}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
           <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
@@ -270,7 +309,8 @@ function WorkspaceHub({
           </View>
         </Pressable>}
       </View>
-      <View style={styles.workspaceBody}>
+      {creating && <CreateIssueScreen scope={creationScope} onCreated={showCreated} onBusy={setCreateBusy} />}
+      <View style={[styles.workspaceBody, creating && styles.hiddenPane]}>
         {sidebarVisible && <View ref={sidebar} collapsable={false} testID="workspace-sidebar"
           style={[styles.sidebar, { width: sidebarWidth }]}>
           {navigationLinks}

@@ -79,7 +79,6 @@ function IssueListPage({
         <TextInput accessibilityLabel="搜索议题" placeholder="搜索编号或标题" placeholderTextColor={colors.muted}
           {...searchTextStyle} value={draft} onChangeText={setDraft} onSubmitEditing={search}
           maxLength={120} returnKeyType="search" autoCorrect={false} />
-        {/* The create-issue action belongs here when the workflow is available. */}
         <Button title="搜索" secondary onPress={search} />
       </View>
       <View style={styles.actions}>
@@ -355,6 +354,7 @@ export function IssueScreen({
         {!!issue.assigneeId && <Text selectable style={styles.body}>
           当前指派 {devices?.agents.find((agent) => agent.id === issue.assigneeId)?.name || issue.assigneeId}
         </Text>}
+        {!runId && !!issue.description && <Text selectable style={styles.body}>{issue.description}</Text>}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {runId ? run ? (
