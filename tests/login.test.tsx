@@ -238,7 +238,7 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
   fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
   fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
   await waitFor(() => expect(websocket).toHaveBeenCalledWith(
-    'wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=0.2.1',
+    'wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=0.2.2',
   ));
   act(() => {
     socket.onopen?.(new Event('open'));
@@ -268,17 +268,21 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
   expect(await screen.findByRole('header', { name: '运行历史' })).toBeOnTheScreen();
 });
 
-function mockIssueScreen(stored: string | null, refuseFirst = false) {
+function mockIssueScreen(stored: string | null, options: {
+  refuseFirst?: boolean; originalUnavailable?: boolean; revision?: number;
+} = {}) {
   Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
   const workspace = { id: 'ws-recovery', slug: 'recovery', name: 'Recovery' };
   const runtime = { id: 'runtime', name: 'Desktop', device: '', status: 'online', lastSeen: '', selectable: true };
   const agents = [
-    { id: 'archived-agent', name: 'Original Runner', runtimeId: runtime.id, callable: true },
+    ...(options.originalUnavailable ? [] : [
+      { id: 'archived-agent', name: 'Original Runner', runtimeId: runtime.id, callable: true },
+    ]),
     { id: 'replacement', name: 'Replacement Runner', runtimeId: runtime.id, callable: true },
   ];
   const issue = {
     id: 'issue-recovery', workspace_id: workspace.id, identifier: 'TEST-6', title: 'Reviewed edit',
-    status: 'todo', revision: 9, assignee_id: null as string | null, assignee_type: null as string | null,
+    status: 'todo', revision: options.revision ?? 9, assignee_id: null as string | null, assignee_type: null as string | null,
   };
   const writes: object[] = [];
   render(<IssueScreen workspace={workspace} userId={account.id} issueId={issue.id} runId=""
@@ -294,7 +298,7 @@ function mockIssueScreen(stored: string | null, refuseFirst = false) {
         const assignment = body as { assignee_id: string };
         if (method === 'PUT') {
           writes.push(body!);
-          if (refuseFirst && writes.length === 1) throw new AuthError('request', {
+          if (options.refuseFirst && writes.length === 1) throw new AuthError('request', {
             status: 400, body: { error: 'cannot assign to archived agent' },
           });
           issue.assignee_id = assignment.assignee_id;
@@ -319,7 +323,7 @@ function mockIssueScreen(stored: string | null, refuseFirst = false) {
         throw new Error('Unexpected request ' + path);
       },
     }} />);
-  return { writes, stored: () => JSON.parse(stored ?? 'null') };
+  return { issue, writes, stored: () => JSON.parse(stored ?? 'null') };
 }
 
 async function chooseAgent(name: string) {
@@ -346,7 +350,7 @@ test('offers an explicit local close for a revised issue, then requires a new co
 });
 
 test('shows a verified archived-agent refusal and allows the user to pick a replacement', async () => {
-  const mock = mockIssueScreen(null, true);
+  const mock = mockIssueScreen(null, { refuseFirst: true });
   fireEvent.press(await chooseAgent('Original Runner'));
   expect(await screen.findByText('该智能体已归档，请选择其他智能体。')).toBeOnTheScreen();
   expect(await screen.findByText('服务端拒绝了本次提交')).toBeOnTheScreen();
@@ -355,4 +359,24 @@ test('shows a verified archived-agent refusal and allows the user to pick a repl
   fireEvent.press(await chooseAgent('Replacement Runner'));
   expect(await screen.findByText('服务端报告已排队')).toBeOnTheScreen();
   expect(mock.writes).toHaveLength(2);
+});
+
+test('guides recovery when the original agent is absent at the same revision', async () => {
+  const mock = mockIssueScreen(JSON.stringify({
+    agentId: 'archived-agent', runtimeId: 'runtime', revision: 8, before: [], outcome: 'unconfirmed', reason: '',
+  }), { revision: 8, originalUnavailable: true });
+  expect(await screen.findByText(/原目标可能已不可用/)).toBeOnTheScreen();
+  expect(screen.getByText(/只改标题并保存/)).toBeOnTheScreen();
+  expect(screen.getByText(/用新议题验证独立的测试任务/)).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: '确认并派发' })).not.toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: '已核对，结束旧尝试' })).not.toBeOnTheScreen();
+  mock.issue.revision = 9;
+  fireEvent.press(await screen.findByRole('button', { name: '刷新' }));
+  fireEvent.press(await screen.findByRole('button', { name: '已核对，结束旧尝试' }));
+  await screen.findByText('已结束旧尝试');
+  expect(mock.writes).toHaveLength(0);
+  fireEvent.press(await chooseAgent('Replacement Runner'));
+  expect(await screen.findByText('服务端报告已排队')).toBeOnTheScreen();
+  expect(mock.writes).toEqual([{ assignee_type: 'agent', assignee_id: 'replacement', expected_revision: 9 }]);
+  expect(mock.stored().previous).toEqual([{ agentId: 'archived-agent', runtimeId: 'runtime', revision: 8 }]);
 });

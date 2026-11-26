@@ -1,10 +1,10 @@
 # Multica Android 预览
 
-版本 0.2.1（versionCode 5），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
+版本 0.2.2（versionCode 6），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、派发及状态同步需要能访问 Multica 服务。
 
 ## 安装与测试
 
-1. 下载 AETHERA-15 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.2.1.apk`。从使用相同测试证书的 0.2.0 或 0.1.2 升级时直接覆盖安装，以保留本机数据。
+1. 下载 AETHERA-15 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.2.2.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -22,7 +22,8 @@
 ## 派发与运行记录
 
 - 确认提交前会回读议题和运行历史，验证 Runtime 的所有权或分享状态、智能体调用权限、设备在线及绑定，调用服务端预检，并再次核对议题版本。写入携带 `expected_revision`。设备归属会随上游排队期间改绑而变化，需以运行记录和 daemon 日志核对。
-- 单设备提交先写入按 HTTPS 源、账号、工作区和议题分隔的加密记录。响应丢失时保留待核对状态。若回读确认仍未指派、无活动任务，且运行历史与提交前相符，同一修订号可由用户重新确认原目标；修订号已更新时，用户须先核对电脑端记录，点「已核对，结束旧尝试」，再按当前版本选目标并确认。关闭尝试只更新本机记录。后续回读出现新运行或历史不完整时，继续阻止提交。
+- 单设备提交先写入按 HTTPS 源、账号、工作区和议题分隔的加密记录。结果未知时保留目标、修订号和运行历史基线，同一修订号暂停再次派发。原目标失效时，在电脑端核对议题指派、运行历史和候选 Runtime。请管理员确认旧请求已结束，或确认部署会原子拒绝旧修订号，再在网页或桌面端只改标题并保存。刷新后，若议题版本已推进、仍未指派、无活动任务且运行历史相符，可点「已核对，结束旧尝试」，再按当前版本选目标并确认。结束只更新本机记录，各次结果未知的目标会保留供后续核对。
+- 旧请求仍无法核实时，请管理员继续检查该议题的运行记录。可返回议题列表，用新议题验证独立的测试任务。出现新运行或历史不完整时，应用会继续暂停对原议题的派发。
 - 符合上游写入前拒绝契约的响应会显示可操作的原因，例如智能体已归档、已不在工作区或当前账号无调用权限，可重新选择目标。格式或归属不明的响应，以及 0.2.0 中仅凭 HTTP 状态记录的拒绝，按待核对处理。
 - 在服务器未返回确定 run ID 的部署中，有唯一且匹配发起账号的新增记录时显示「可能关联」。结果页显示运行记录的独立 Runtime ID、状态、失败原因和输出。前台 WSS 事件触发 HTTP 回读，定时刷新在事件不可用时补充同步；回到前台立即重新同步。
 - 本预览用固定上游源码及模拟响应验证。真实部署的 API 字段、角色权限和跨网络运行待联调，取消入口在确认部署和角色支持后开放。
@@ -64,6 +65,6 @@ Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` �
 
 工作区、设备、智能体、议题、派发和运行输出沿用该提交的用户 API，并用工作区 slug 限定作用域。WebSocket 在认证完成后处理刷新信号。Android 构建在原生层关闭 WebSocket 握手重定向以保持凭据源隔离。 [服务端路由](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/cmd/server/router.go) · [派发预检](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/internal/handler/issue_trigger.go) · [移动 WebSocket 协议](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/apps/mobile/data/realtime/ws-client.ts)
 
-派发拒绝按指派校验和修订冲突响应识别，运行核对使用活动任务和完整运行历史接口。 [指派校验](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/internal/handler/issue.go#L4350-L4360) · [修订冲突响应](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/internal/handler/handler.go#L653-L662)
+派发拒绝按指派校验和修订冲突响应识别，运行核对使用活动任务和完整运行历史接口。固定上游会在更新锁定行时原子校验 `expected_revision`，具体部署能否提供此保证需由其管理员确认。 [指派校验](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/internal/handler/issue.go#L4350-L4360) · [原子修订号校验](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/pkg/db/queries/issue.sql#L282-L297) · [修订冲突响应](https://github.com/multica-ai/multica/blob/f66e0c5bec74e4aaeb948c65844c40444ba803af/server/internal/handler/handler.go#L653-L662)
 
 按 HTTPS 源绑定请求和凭据，并在冷启动时从 SecureStore 读取凭据、向服务校验账号。客户端界面和协议适配均为独立实现。 [Mattermost 多服务端设计](https://github.com/mattermost/react-native-network-client/blob/master/README.md) · [Expo 登录示例](https://docs.expo.dev/router/advanced/authentication/) · [Expo SecureStore](https://github.com/expo/expo/tree/main/packages/expo-secure-store)

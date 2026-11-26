@@ -3,7 +3,7 @@ import { AppState, Keyboard, Text, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, ThemeContext } from './controls';
 import {
-  closeDispatchAttempt, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
+  closeDispatchAttempt, dispatchAttempts, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
   type DispatchTarget, type Intent,
 } from './dispatch';
 import { issuePageSize, listIssues, loadIssueRuns, loadRunMessages, type Run } from './issues';
@@ -85,7 +85,7 @@ function dispatchNotice(error: unknown) {
       binding: '设备、智能体绑定或调用权限已变化，请刷新后重新选择。',
       issueChanged: '议题已更新、已指派或有活动运行，请核对刷新后的状态。',
       preflight: '服务端未确认会启动运行。请检查议题状态、阻塞项与调用权限。',
-      unresolved: '上一次提交仍待核对。请先核对指派与运行记录。',
+      unresolved: '旧请求仍待核对。请按下方恢复步骤检查后刷新。',
     }[error.kind];
   }
   if (error instanceof AuthError) {
@@ -120,8 +120,8 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation }: {
   );
 }
 
-function RunDetails({ run, intent, devices, connection, workspace, issueId, invalidation }: {
-  run: Run; intent?: Intent; devices?: Devices; connection: WorkspaceConnection;
+function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation }: {
+  run: Run; selectedRuntimeId?: string | null; devices?: Devices; connection: WorkspaceConnection;
   workspace: Workspace; issueId: string; invalidation: number;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -132,14 +132,15 @@ function RunDetails({ run, intent, devices, connection, workspace, issueId, inva
         <Text accessibilityRole="header" style={styles.name}>{statusName(run.status)}</Text>
         <Text selectable style={styles.body}>Run ID {run.id}</Text>
         {!!run.agentId && <Text selectable style={styles.body}>智能体 ID {run.agentId}</Text>}
-        {!!intent && <Text selectable style={styles.body}>提交时所选 Runtime {intent.runtimeId}</Text>}
+        {!!selectedRuntimeId && <Text selectable style={styles.body}>提交时所选 Runtime {selectedRuntimeId}</Text>}
+        {selectedRuntimeId === null && <Text style={styles.body}>同一智能体有多条可能关联的设备记录，提交时所选 Runtime 无法唯一确定。</Text>}
         <Text selectable style={styles.label}>
           {run.runtimeId
             ? `${run.startedAt ? '服务端记录的执行 Runtime' : '当前运行记录中的 Runtime'}\n${reportedRuntime ? reportedRuntime.name + '\n' : ''}${run.runtimeId}`
             : '执行设备未知'}
         </Text>
         {!!run.runtimeId && !run.startedAt && <Text style={styles.body}>该记录尚无开始执行时间。</Text>}
-        {!!intent && !!run.runtimeId && run.runtimeId !== intent.runtimeId && (
+        {!!selectedRuntimeId && !!run.runtimeId && run.runtimeId !== selectedRuntimeId && (
           <Text accessibilityRole="alert" style={styles.notice}>运行记录中的 Runtime 与提交时选择的设备不同。</Text>
         )}
         {!!run.startedAt && <Text style={styles.body}>开始 {run.startedAt}</Text>}
@@ -187,13 +188,13 @@ export function IssueScreen({
   const runtime = devices?.runtimes.find((item) => item.id === runtimeId);
   const candidate = issue && intent ? matchingRun(intent, issue, detail.runs, userId) : undefined;
   const recovery = detail && intent ? dispatchRecovery(intent, detail) : undefined;
-  const retry = recovery === 'retry';
   const canClose = recovery === 'finish' && !snapshot.error;
+  const shouldReconcile = intent?.outcome === 'unconfirmed' || intent?.outcome === 'closed';
   const selectedTarget = target && devices?.agents.find((agent) => agent.id === target.agentId);
   const targetStillValid = !!runtime?.selectable && runtime.status === 'online' &&
     !!selectedTarget?.callable && selectedTarget.runtimeId === target?.runtimeId && runtime.id === target?.runtimeId;
   const canDispatch = !!detail && !!issue && unassigned(issue) && detail.active.length === 0 &&
-    (!intent || intent.outcome === 'rejected' || retry || recovery === 'resume') &&
+    (!intent || intent.outcome === 'rejected' || recovery === 'resume') &&
     !detail.storageFailed && !snapshot.error && devicesFresh;
 
   async function runAction(action: () => Promise<void>) {
@@ -221,7 +222,7 @@ export function IssueScreen({
     if (!target || !issue || !canDispatch || !targetStillValid || snapshot.loading) return;
     void runAction(async () => {
       const receipt = await dispatchIssue({
-        connection, workspace, userId, issue, target, key: storageKey, storage: dispatchStorage, retry,
+        connection, workspace, userId, issue, target, key: storageKey, storage: dispatchStorage,
         foreground: () => AppState.currentState === 'active',
       });
       if (receipt.outcome === 'rejected') {
@@ -253,7 +254,9 @@ export function IssueScreen({
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {runId ? run ? (
-        <RunDetails key={run.id} run={run} intent={candidate?.id === run.id ? intent : undefined}
+        <RunDetails key={run.id} run={run} selectedRuntimeId={
+          candidate?.run.id === run.id ? candidate.selectedRuntimeId ?? null : undefined
+        }
           devices={devices} connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation} />
       ) : detail && <Text style={styles.body}>当前记录中找不到这次运行。</Text> : (
         <>
@@ -263,7 +266,11 @@ export function IssueScreen({
           </Text>}
           {intent && <View style={styles.account}>
             <Text style={styles.label}>{outcomeNames[intent.outcome]}</Text>
-            <Text selectable style={styles.body}>提交时所选 Runtime {intent.runtimeId}</Text>
+            {shouldReconcile || intent.previous?.length ? dispatchAttempts(intent).map((attempt) => (
+              <Text selectable key={attempt.revision} style={styles.body}>
+                议题修订 {attempt.revision} · 智能体 {attempt.agentId} · Runtime {attempt.runtimeId}
+              </Text>
+            )) : <Text selectable style={styles.body}>提交时所选 Runtime {intent.runtimeId}</Text>}
             {intent.outcome === 'rejected' || intent.outcome === 'closed' ?
               (!notice && (intent.outcome === 'rejected' || intent.reason !== '') &&
                 <Text style={styles.body}>{rejectionNotice(intent.reason)}</Text>) :
@@ -272,38 +279,44 @@ export function IssueScreen({
               (!devices?.runtimes.some((item) => item.id === intent.runtimeId && item.selectable) ||
               !devices.agents.some((agent) => agent.callable && agent.id === intent.agentId &&
               agent.runtimeId === intent.runtimeId)) && <Text accessibilityRole="alert" style={styles.notice}>
-              当前绑定或可用权限已变更，请核对运行记录中的 Runtime。
+              当前绑定或可用权限已变更，原目标可能已不可用。请核对运行记录中的 Runtime。
             </Text>}
-            {candidate ? <Button secondary title="查看可能关联的运行" onPress={() => onRun(candidate.id)} /> :
-              (intent.outcome === 'queued' || intent.outcome === 'unconfirmed' || intent.outcome === 'coalesced') &&
+            {candidate ? <Button secondary title="查看可能关联的运行" onPress={() => onRun(candidate.run.id)} /> :
+              (intent.outcome === 'queued' || intent.outcome === 'coalesced') &&
                 <Text style={styles.body}>目前无法唯一关联到本次提交的 run，请查看议题运行历史。</Text>}
-            {retry && <Text style={styles.body}>
-              已回读原议题版本，暂未看到指派或新增运行。再次提交需要重新确认。
-            </Text>}
-            {canClose && <>
+            {shouldReconcile && recovery !== 'resume' && <View style={styles.field}>
+              <Text accessibilityRole="header" style={styles.label}>恢复派发</Text>
               <Text style={styles.body}>
-                议题版本已更新，回读仍未发现指派、活动任务或新增运行。请先核对电脑端记录。结束旧尝试只更新本机记录，之后可按当前版本重新确认。
+                在电脑端按议题编号核对指派、运行历史和上方列出的 Runtime。发现已启动的运行时，跟进该次运行。
               </Text>
-              <Button title="已核对，结束旧尝试" secondary disabled={busy || snapshot.loading} onPress={closeAttempt} />
-            </>}
-            {intent.outcome === 'closed' && !recovery &&
-              <Text style={styles.body}>当前指派、议题版本或运行记录有变化，请核对后再派发。</Text>}
+              {recovery === 'needsNewRevision' && <Text style={styles.body}>
+                议题仍是旧修订号。确认没有旧运行后，请管理员确认旧请求已结束，或确认部署会原子拒绝旧修订号的写入。然后在网页或桌面端只改标题并保存，再回到这里刷新。
+              </Text>}
+              {canClose && <>
+                <Text style={styles.body}>
+                  议题版本已更新，指派和运行记录仍与提交前相符。确认旧请求已结束，或确认服务端会原子拒绝旧修订号后，可以结束本机尝试并重新选择目标。
+                </Text>
+                <Button title="已核对，结束旧尝试" secondary disabled={busy || snapshot.loading} onPress={closeAttempt} />
+              </>}
+              {!candidate && <Text style={styles.body}>
+                旧请求仍无法确认时，保留记录并请管理员核查。可返回议题列表，用新议题验证独立的测试任务。
+              </Text>}
+            </View>}
           </View>}
           {canDispatch && <View style={styles.form}>
             <Text accessibilityRole="header" style={styles.name}>派发到设备</Text>
-            {devices?.runtimes.filter((item) => item.selectable && (!retry || item.id === intent?.runtimeId))
+            {devices?.runtimes.filter((item) => item.selectable)
               .map((item) => <Button key={item.id} title={`${item.name} · ${runtimeStatus(item)}`}
                 secondary={item.id !== runtimeId} disabled={busy || item.status !== 'online'}
                 onPress={() => { setRuntimeId(item.id); setTarget(undefined); }} />)}
             {!devices?.runtimes.some((item) => item.selectable) && <Text style={styles.body}>暂无获授权的设备。</Text>}
-            {runtime && devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId &&
-              (!retry || agent.id === intent?.agentId)).map((agent) => (
+            {runtime && devices?.agents.filter((agent) => agent.callable && agent.runtimeId === runtimeId).map((agent) => (
                 <Button key={agent.id} title={agent.name} secondary={target?.agentId !== agent.id}
                   disabled={busy || runtime.status !== 'online'}
                   onPress={() => setTarget({ agentId: agent.id, runtimeId })} />
               ))}
-            {runtime && !devices?.agents.some((agent) => agent.callable && agent.runtimeId === runtimeId &&
-              (!retry || agent.id === intent?.agentId)) && <Text style={styles.body}>此设备暂无可调用的绑定智能体。</Text>}
+            {runtime && !devices?.agents.some((agent) => agent.callable && agent.runtimeId === runtimeId) &&
+              <Text style={styles.body}>此设备暂无可调用的绑定智能体。</Text>}
           </View>}
           {target && issue && <View style={styles.account}>
             <Text accessibilityRole="header" style={styles.name}>确认派发</Text>
@@ -311,7 +324,7 @@ export function IssueScreen({
             <Text style={styles.label}>{selectedTarget?.name || target.agentId} → {runtime?.name || target.runtimeId}</Text>
             <Text selectable style={styles.body}>Runtime ID {target.runtimeId}</Text>
             <Text style={styles.body}>服务端按智能体绑定安排运行。派发期间改绑可能迁移排队任务。</Text>
-            <Button title={busy ? '正在提交并核对…' : retry ? '确认重新派发' : '确认并派发'}
+            <Button title={busy ? '正在提交并核对…' : '确认并派发'}
               disabled={busy || !canDispatch || !targetStillValid || snapshot.loading} onPress={confirm} />
             <Button title="返回选择" secondary disabled={busy} onPress={() => setTarget(undefined)} />
           </View>}

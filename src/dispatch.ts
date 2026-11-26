@@ -4,15 +4,14 @@ import type { SessionStorage } from './session.ts';
 import { loadDevices, readAgent, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
 
 type Outcome = 'unconfirmed' | 'queued' | 'coalesced' | 'deferred' | 'blocked' | 'rejected' | 'closed';
-export type Intent = {
-  agentId: string;
-  runtimeId: string;
-  revision: number;
+export type DispatchTarget = { agentId: string; runtimeId: string };
+type Attempt = DispatchTarget & { revision: number };
+export type Intent = Attempt & {
   before: string[];
   outcome: Outcome;
   reason: string;
+  previous?: Attempt[];
 };
-export type DispatchTarget = { agentId: string; runtimeId: string };
 
 const outcomes: readonly Outcome[] = ['unconfirmed', 'queued', 'coalesced', 'deferred', 'blocked', 'rejected', 'closed'];
 const verifiedRejections = [
@@ -28,21 +27,36 @@ export function dispatchKey(origin: string, userId: string, workspaceId: string,
   return 'multica.preview.dispatch.v1.' + encoded;
 }
 
+function readAttempt(row: Record<string, unknown>): Attempt {
+  if (typeof row.agentId !== 'string' || !row.agentId || typeof row.runtimeId !== 'string' ||
+      !row.runtimeId || typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) ||
+      row.revision < 1) throw new Error('Invalid saved dispatch attempt');
+  return { agentId: row.agentId, runtimeId: row.runtimeId, revision: row.revision };
+}
+
 export async function readIntent(storage: SessionStorage): Promise<Intent | undefined> {
   try {
     const value = await storage.read();
     if (value === null) return undefined;
     const row = object(JSON.parse(value));
-    if (typeof row.agentId !== 'string' || !row.agentId || typeof row.runtimeId !== 'string' ||
-        !row.runtimeId || typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) ||
-        row.revision < 1 || !Array.isArray(row.before) ||
+    const attempt = readAttempt(row);
+    if (!Array.isArray(row.before) ||
         !row.before.every((id) => typeof id === 'string') || !outcomes.includes(row.outcome as Outcome) ||
-        typeof row.reason !== 'string') throw new Error('Invalid saved dispatch');
+        typeof row.reason !== 'string' ||
+        (row.previous !== undefined && !Array.isArray(row.previous))) throw new Error('Invalid saved dispatch');
+    const previous = Array.isArray(row.previous) ? row.previous.map((entry) => readAttempt(object(entry))) : [];
+    let earlierRevision = 0;
+    for (const entry of previous) {
+      if (entry.revision <= earlierRevision || entry.revision >= attempt.revision) {
+        throw new Error('Invalid saved dispatch history');
+      }
+      earlierRevision = entry.revision;
+    }
     // 0.2.0 recorded refusals using HTTP status alone. Those receipts lack the
     // evidence now required to clear an ambiguous write.
     const legacyRejection = row.outcome === 'rejected' && !verifiedRejections.includes(row.reason as Rejection);
     return {
-      agentId: row.agentId, runtimeId: row.runtimeId, revision: row.revision,
+      ...attempt, ...(previous.length ? { previous } : {}),
       before: row.before, outcome: legacyRejection ? 'unconfirmed' : row.outcome as Outcome,
       reason: legacyRejection ? '' : row.reason,
     };
@@ -65,20 +79,28 @@ export function dispatchRecovery(intent: Intent, { issue, active, runs }: IssueE
   const before = new Set(intent.before);
   if (runs.length !== before.size || runs.some((run) =>
     !before.has(run.id) || !['completed', 'failed', 'cancelled'].includes(run.status))) return undefined;
-  if (issue.revision === intent.revision && intent.outcome === 'unconfirmed') return 'retry';
+  if (issue.revision === intent.revision && intent.outcome === 'unconfirmed') return 'needsNewRevision';
   if (issue.revision > intent.revision) return intent.outcome === 'closed' ? 'resume' : 'finish';
   return undefined;
 }
 
+export function dispatchAttempts({ agentId, runtimeId, revision, previous }: Intent): Attempt[] {
+  return [...(previous ?? []), { agentId, runtimeId, revision }];
+}
+
 export function matchingRun(intent: Intent, issue: Issue, runs: Run[], userId: string) {
-  if ((intent.outcome !== 'queued' && intent.outcome !== 'unconfirmed') ||
-      issue.assigneeType !== 'agent' || issue.assigneeId !== intent.agentId ||
-      issue.revision === undefined || issue.revision <= intent.revision) return undefined;
+  if (issue.assigneeType !== 'agent' || issue.revision === undefined) return undefined;
+  const revision = issue.revision;
   const candidates = runs.filter((run) => !intent.before.includes(run.id) && !run.retryOf);
   if (candidates.length !== 1) return undefined;
   const [run] = candidates;
-  if (run.agentId === intent.agentId && run.directAssignment && run.originatorId === userId) return run;
-  return undefined;
+  if (run.agentId !== issue.assigneeId || !run.directAssignment || run.originatorId !== userId) return undefined;
+  const attempts = intent.outcome === 'queued' || intent.outcome === 'unconfirmed' || intent.outcome === 'closed'
+    ? dispatchAttempts(intent) : intent.previous ?? [];
+  const runtimeIds = new Set(attempts.filter((attempt) => attempt.agentId === run.agentId &&
+    attempt.revision < revision).map((attempt) => attempt.runtimeId));
+  if (!runtimeIds.size) return undefined;
+  return { run, selectedRuntimeId: runtimeIds.size === 1 ? [...runtimeIds][0] : undefined };
 }
 
 export class DispatchError extends Error {
@@ -99,7 +121,7 @@ type DispatchScope = {
   foreground: () => boolean;
 };
 
-type DispatchOptions = DispatchScope & { userId: string; target: DispatchTarget; retry: boolean };
+type DispatchOptions = DispatchScope & { userId: string; target: DispatchTarget };
 
 async function saveIntent(storage: SessionStorage, intent: Intent) {
   try {
@@ -167,19 +189,15 @@ function preWriteRejection(error: unknown, issueId: string, revision: number): R
 }
 
 export async function dispatchIssue({
-  connection, workspace, userId, issue, target, key, storage, retry, foreground,
+  connection, workspace, userId, issue, target, key, storage, foreground,
 }: DispatchOptions) {
   return withDispatchLock(key, async () => {
     if (!foreground()) throw new DispatchError('offline');
     const prior = await readIntent(storage);
     const snapshot = await loadIssueRuns(connection, workspace, issue.id);
-    const recovering = prior?.outcome === 'unconfirmed' || prior?.outcome === 'closed' ? prior : undefined;
-    if (prior && prior.outcome !== 'rejected') {
-      const recovery = dispatchRecovery(prior, snapshot);
-      const sameTarget = prior.agentId === target.agentId && prior.runtimeId === target.runtimeId;
-      if (retry ? recovery !== 'retry' || !sameTarget : recovery !== 'resume') {
-        throw new DispatchError('unresolved');
-      }
+    const closed = prior?.outcome === 'closed' ? prior : undefined;
+    if (prior && prior.outcome !== 'rejected' && (!closed || dispatchRecovery(closed, snapshot) !== 'resume')) {
+      throw new DispatchError('unresolved');
     }
     const revision = snapshot.issue.revision;
     if (!unassigned(snapshot.issue) || revision === undefined || revision !== issue.revision ||
@@ -199,7 +217,7 @@ export async function dispatchIssue({
     const [devices, agentResponse, evidence] = await Promise.all([
       loadDevices(connection, workspace, userId),
       connection.request('/api/agents/' + encodeURIComponent(target.agentId), 'GET', workspace.slug),
-      recovering ? loadIssueRuns(connection, workspace, issue.id) : Promise.resolve(undefined),
+      closed ? loadIssueRuns(connection, workspace, issue.id) : Promise.resolve(undefined),
     ]);
     const runtime = devices.runtimes.find((item) => item.id === target.runtimeId);
     const agent = devices.agents.find((item) => item.id === target.agentId);
@@ -209,15 +227,16 @@ export async function dispatchIssue({
       throw new DispatchError('binding');
     }
     if (runtime.status !== 'online') throw new DispatchError('offline');
-    if (recovering && (!evidence || dispatchRecovery(recovering, evidence) !== (retry ? 'retry' : 'resume'))) {
+    if (closed && (!evidence || evidence.issue.revision !== revision || dispatchRecovery(closed, evidence) !== 'resume')) {
       throw new DispatchError('unresolved');
     }
     const currentIssue = await getIssue(connection, workspace, issue.id);
     if (!unassigned(currentIssue) || currentIssue.revision !== revision) throw new DispatchError('issueChanged');
     if (!foreground()) throw new DispatchError('offline');
 
-    const intent: Intent = prior?.outcome === 'unconfirmed' ? prior : {
+    const intent: Intent = {
       ...target, before: snapshot.runs.map((run) => run.id), revision, outcome: 'unconfirmed', reason: '',
+      ...(closed ? { previous: dispatchAttempts(closed) } : {}),
     };
     await saveIntent(storage, intent);
     if (!foreground()) throw new DispatchError('offline');
@@ -243,10 +262,8 @@ export async function dispatchIssue({
       const reason = preWriteRejection(error, issue.id, revision);
       if (!reason) return intent;
       const refused: Intent = { ...intent, outcome: 'rejected', reason };
-      // A definitive refusal only describes this PUT. Keep earlier evidence
-      // from a same-revision retry or a locally closed attempt.
-      if (prior?.outcome === 'closed') await saveIntent(storage, { ...prior, reason });
-      else if (prior?.outcome !== 'unconfirmed') await saveIntent(storage, refused);
+      // A refusal only describes this PUT. Keep the earlier attempts intact.
+      await saveIntent(storage, closed ? { ...closed, reason } : refused);
       return refused;
     }
     if (outcome !== intent) await saveIntent(storage, outcome);

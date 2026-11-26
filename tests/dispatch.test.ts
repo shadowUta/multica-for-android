@@ -132,11 +132,16 @@ function mockServer() {
 async function fixture() {
   const server = mockServer();
   let persisted = JSON.stringify({ origin, token: 'test-token', userId: user.id });
-  const session = new PreviewSession(makeApi(server.transport, '0.2.1'), {
+  const sessionStorage = {
     read: async () => persisted,
-    write: async (value) => { persisted = value; },
-  });
-  assert.equal(await session.restore(), true);
+    write: async (value: string) => { persisted = value; },
+  };
+  async function reopen() {
+    const session = new PreviewSession(makeApi(server.transport, '0.2.2'), sessionStorage);
+    assert.equal(await session.restore(), true);
+    return session;
+  }
+  const session = await reopen();
   const connection = session.workspaceConnection();
   const issue = await getIssue(connection, workspace, issueId);
   const storedKey = dispatchKey(origin, user.id, workspace.id, issueId);
@@ -144,9 +149,9 @@ async function fixture() {
     connection, workspace, key: storedKey, storage: server.storage, foreground: () => server.behavior.foreground,
   };
   return {
-    ...server, session, connection, key: storedKey, persisted: () => JSON.parse(persisted),
-    submit: (retry = false, reviewedIssue = issue, selectedTarget = target) => dispatchIssue({
-      ...scope, userId: user.id, issue: reviewedIssue, target: selectedTarget, retry,
+    ...server, session, connection, reopen, key: storedKey, persisted: () => JSON.parse(persisted),
+    submit: (reviewedIssue = issue, selectedTarget = target) => dispatchIssue({
+      ...scope, userId: user.id, issue: reviewedIssue, target: selectedTarget,
     }),
     close: (expected: Intent, reviewedIssue = issue) => closeDispatchAttempt({ ...scope, issue: reviewedIssue, expected }),
     writeCount: () => server.calls.filter((item) => item.method === 'PUT').length,
@@ -164,9 +169,9 @@ test('locks simultaneous confirmations, sends the issue revision, and reads the 
   assert.equal(mock.writeCount(), 1);
   const data = await mock.lookup();
   const matching = matchingRun(receipt, data.issue, data.runs, user.id);
-  assert.equal(matching?.id, mock.run.id);
-  assert.equal(matching?.runtimeId, target.runtimeId);
-  assert.equal(matching?.result, 'TEST-1-OK');
+  assert.equal(matching?.run.id, mock.run.id);
+  assert.equal(matching?.selectedRuntimeId, target.runtimeId);
+  assert.equal(matching?.run.result, 'TEST-1-OK');
   assert.deepEqual(await loadRunMessages(mock.connection, workspace, issueId, mock.run.id), [[1, 'TEST-1-OK']]);
   mock.history.push({ ...mock.run, id: 'run-other' });
   const ambiguous = await mock.lookup();
@@ -182,22 +187,25 @@ test('a lost response or absent run_outcome stays unconfirmed after reading the 
     assert.ok(reopened);
     const data = await mock.lookup();
     assert.equal(dispatchRecovery(reopened, data), undefined);
-    assert.equal(matchingRun(reopened, data.issue, data.runs, user.id)?.id, 'run-new');
-    await assert.rejects(mock.submit(true), { kind: 'unresolved' });
+    assert.equal(matchingRun(reopened, data.issue, data.runs, user.id)?.run.id, 'run-new');
+    await assert.rejects(mock.submit(), { kind: 'unresolved' });
     assert.equal(mock.writeCount(), 1);
   }
 });
 
-test('allows an explicit retry after an unchanged issue and history are read back', async () => {
+test('blocks same-revision replays even with clean history and an unavailable original target', async () => {
   const mock = await fixture();
   mock.behavior.write = 'drop-before';
   const pending = await mock.submit();
   const data = await mock.lookup();
-  assert.equal(dispatchRecovery(pending, data), 'retry');
+  assert.equal(dispatchRecovery(pending, data), 'needsNewRevision');
   await assert.rejects(mock.submit(), { kind: 'unresolved' });
+  mock.agent.id = 'agent-replacement';
   mock.behavior.write = 'queued';
-  assert.equal((await mock.submit(true)).outcome, 'queued');
-  assert.equal(mock.writeCount(), 2);
+  await assert.rejects(mock.submit(data.issue, { ...target, agentId: mock.agent.id }), { kind: 'unresolved' });
+  await assert.rejects(mock.close(pending, data.issue), { kind: 'unresolved' });
+  assert.deepEqual(await readIntent(mock.storage), pending);
+  assert.equal(mock.writeCount(), 1);
 });
 
 test('a timed-out write remains in the journal without automatic retry', async (context) => {
@@ -284,9 +292,9 @@ test('ends an unknown attempt only on explicit confirmation after an ordinary ed
   mock.issue.title = 'Edited on another client';
   const data = await mock.lookup();
   assert.equal(dispatchRecovery(pending, data), 'finish');
-  await assert.rejects(mock.submit(false, data.issue), { kind: 'unresolved' });
+  await assert.rejects(mock.submit(data.issue), { kind: 'unresolved' });
   const closing = mock.close(pending, data.issue);
-  await assert.rejects(mock.submit(false, data.issue), { kind: 'busy' });
+  await assert.rejects(mock.submit(data.issue), { kind: 'busy' });
   await closing;
   assert.equal(mock.writeCount(), 1, 'Closing only updates the local journal');
   const closed = await readIntent(mock.storage);
@@ -295,7 +303,7 @@ test('ends an unknown attempt only on explicit confirmation after an ordinary ed
   assert.equal(dispatchRecovery(closed, data), 'resume');
   mock.agent.id = 'agent-replacement';
   mock.behavior.write = 'queued';
-  const receipt = await mock.submit(false, data.issue, { ...target, agentId: mock.agent.id });
+  const receipt = await mock.submit(data.issue, { ...target, agentId: mock.agent.id });
   assert.equal(receipt.outcome, 'queued');
   assert.equal(receipt.revision, 9);
   assert.equal(mock.writeCount(), 2);
@@ -330,7 +338,7 @@ test('rechecks conflicting, missing or unreadable evidence when closing or confi
   mock.behavior.failStorage = false;
   await mock.close(pending, data.issue);
   mock.history.push(mock.run);
-  await assert.rejects(mock.submit(false, data.issue), { kind: 'unresolved' });
+  await assert.rejects(mock.submit(data.issue), { kind: 'unresolved' });
   assert.equal(mock.writeCount(), 1);
 });
 
@@ -348,12 +356,12 @@ test('persists a verified target refusal and accepts an explicit confirmation wi
     mock.agent.id = 'agent-replacement';
     mock.behavior.refusal = undefined;
     const { issue } = await mock.lookup();
-    assert.equal((await mock.submit(false, issue, { ...target, agentId: mock.agent.id })).outcome, 'queued');
+    assert.equal((await mock.submit(issue, { ...target, agentId: mock.agent.id })).outcome, 'queued');
     assert.equal(mock.writeCount(), 2);
   }
 });
 
-test('preserves ambiguous error responses and a refusal of a same-revision retry cannot clear the earlier attempt', async () => {
+test('preserves ambiguous error responses and blocks a later write at the same revision', async () => {
   for (const response of [
     { status: 400, body: { error: 'other validation failure' } },
     { status: 403, body: {} },
@@ -372,9 +380,9 @@ test('preserves ambiguous error responses and a refusal of a same-revision retry
     assert.deepEqual(await readIntent(mock.storage), receipt);
     await assert.rejects(mock.submit(), { kind: 'unresolved' });
     mock.behavior.refusal = { status: 400, body: { error: 'cannot assign to archived agent' } };
-    assert.equal((await mock.submit(true)).reason, 'agent_archived');
+    await assert.rejects(mock.submit(), { kind: 'unresolved' });
     assert.deepEqual(await readIntent(mock.storage), receipt);
-    assert.equal(mock.writeCount(), 2);
+    assert.equal(mock.writeCount(), 1);
   }
 });
 
@@ -391,11 +399,52 @@ test('reassesses a legacy status-only refusal and keeps its baseline through a l
   const { issue } = await mock.lookup();
   await mock.close(pending, issue);
   mock.behavior.refusal = { status: 400, body: { error: 'cannot assign to archived agent' } };
-  assert.equal((await mock.submit(false, issue)).outcome, 'rejected');
+  assert.equal((await mock.submit(issue)).outcome, 'rejected');
   assert.deepEqual(await readIntent(mock.storage), { ...pending, outcome: 'closed', reason: 'agent_archived' });
   mock.history.push(mock.run);
-  await assert.rejects(mock.submit(false, issue), { kind: 'unresolved' });
+  await assert.rejects(mock.submit(issue), { kind: 'unresolved' });
   assert.equal(mock.writeCount(), 1);
+});
+
+test('retains both unknown targets across restart and can associate evidence for either', async () => {
+  const mock = await fixture();
+  mock.behavior.write = 'drop-before';
+  const first = await mock.submit();
+  mock.issue.revision = 9;
+  const initial = await mock.lookup();
+  await mock.close(first, initial.issue);
+  const replacement = { agentId: 'agent-replacement', runtimeId: 'replacement-runtime' };
+  mock.agent.id = replacement.agentId;
+  mock.agent.runtime_id = mock.runtime.id = mock.behavior.freshRuntimeId = replacement.runtimeId;
+  const second = await mock.submit(initial.issue, replacement);
+  assert.equal(second.outcome, 'unconfirmed');
+  const restarted = (await mock.reopen()).workspaceConnection();
+  const persisted = await readIntent(mock.storage);
+  assert.deepEqual(persisted, second);
+  assert.ok(persisted);
+  assert.equal(persisted.agentId, replacement.agentId);
+  assert.deepEqual(persisted.previous, [{ ...target, revision: 8 }]);
+  const unchanged = await loadIssueRuns(restarted, workspace, issueId);
+  assert.equal(dispatchRecovery(persisted, unchanged), 'needsNewRevision');
+  await assert.rejects(dispatchIssue({
+    connection: restarted, workspace, userId: user.id, issue: unchanged.issue, target: replacement,
+    key: mock.key, storage: mock.storage, foreground: () => true,
+  }), { kind: 'unresolved' });
+  assert.equal(mock.writeCount(), 2);
+
+  mock.issue.revision = 10;
+  mock.issue.assignee_type = 'agent';
+  for (const attempted of [target, replacement]) {
+    mock.issue.assignee_id = attempted.agentId;
+    mock.history.push({ ...mock.run, agent_id: attempted.agentId, runtime_id: 'actual-runtime' });
+    const data = await loadIssueRuns(restarted, workspace, issueId);
+    const possible = matchingRun(persisted, data.issue, data.runs, user.id);
+    assert.equal(possible?.run.id, mock.run.id);
+    assert.equal(possible?.selectedRuntimeId, attempted.runtimeId);
+    assert.equal(possible?.run.runtimeId, 'actual-runtime');
+    assert.equal(dispatchRecovery(persisted, data), undefined);
+    mock.history.pop();
+  }
 });
 
 test('removes a revoked credential and prevents a stale scoped connection from making requests', async () => {
