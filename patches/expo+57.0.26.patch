@@ -5,14 +5,16 @@ diff --git a/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRe
  import okhttp3.RequestBody.Companion.toRequestBody
 +import okio.BufferedSink
  import java.net.URL
-@@ -19,1 +20,3 @@
+@@ -19,1 +20,4 @@
  internal val METHODS_REQUIRING_BODY = arrayOf("POST", "PUT", "PATCH")
 +private val ISSUE_DETAIL_PATH = Regex("/api/issues/[A-Za-z0-9_-]+")
 +private val CHAT_MESSAGES_PATH = Regex("/api/chat/sessions/[a-f0-9-]+/messages")
-@@ -40,2 +43,10 @@
++private val INBOX_ITEM_READ_PATH = Regex("/api/inbox/[A-Za-z0-9_-]+/read")
+@@ -40,2 +44,11 @@
      val clientBuilder = client.newBuilder()
 +    val singleTransmission = when (requestInit.method) {
-+      "POST" -> url.path == "/api/issues" || CHAT_MESSAGES_PATH.matches(url.path)
++      "POST" -> url.path == "/api/issues" || CHAT_MESSAGES_PATH.matches(url.path) ||
++        INBOX_ITEM_READ_PATH.matches(url.path)
 +      "PUT" -> ISSUE_DETAIL_PATH.matches(url.path)
 +      else -> false
 +    }
@@ -20,7 +22,7 @@ diff --git a/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRe
 +      clientBuilder.retryOnConnectionFailure(false)
 +    }
      if (requestInit.credentials != NativeRequestCredentials.INCLUDE) {
-@@ -53,3 +64,15 @@
+@@ -53,3 +66,15 @@
      val mediaType = headers["Content-Type"]?.toMediaTypeOrNull()
 -    val reqBody = buildRequestBody(requestInit.method, requestBody, mediaType)
 +    val body = buildRequestBody(requestInit.method, requestBody, mediaType)
