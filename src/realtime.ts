@@ -92,7 +92,7 @@ export function useWorkspaceRealtime(
         } else if (authenticated && type === 'pong') {
           clearTimeout(watchdog);
         } else if (authenticated && typeof type === 'string' &&
-            /^(issue:|agent:|task:|member:|workspace:|daemon:register$)/.test(type)) {
+            /^(issue:|agent:|task:|member:|workspace:|inbox:|chat:|daemon:register$)/.test(type)) {
           // Frames are refresh hints. The authenticated HTTP endpoints own all displayed state.
           scheduleRead();
         }

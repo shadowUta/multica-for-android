@@ -8,19 +8,21 @@ import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
-  scopeUnavailable: boolean; hideDiscussion: boolean;
+  scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
 }) {
   const { styles } = useContext(ThemeContext);
   const [pages, setPages] = useState<CommentCursor[]>([]);
   const [visible, setVisible] = useState(20);
+  const [allDiscussions, setAllDiscussions] = useState(false);
   const [compose, setCompose] = useState<{ view: object; parent?: DiscussionComment }>();
   const activeCompose = useRef<typeof compose>(undefined);
   const cursor = pages.at(-1);
-  const read = useCallback(() => listComments(connection, workspace, issueId, cursor),
-    [connection, workspace, issueId, cursor]);
+  const thread = allDiscussions ? undefined : discussionAnchor;
+  const read = useCallback(() => listComments(connection, workspace, issueId, cursor, thread),
+    [connection, workspace, issueId, cursor, thread]);
   const snapshot = useRead(read, 60_000, invalidation, verifyProject);
   const comments = snapshot.data?.comments;
   const next = snapshot.data?.next;
@@ -69,8 +71,14 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion} />
     )}
     {!hideDiscussion && <View style={styles.detailSection}>
-      <Text accessibilityRole="header" style={styles.name}>讨论</Text>
+      <Text accessibilityRole="header" style={styles.name}>{thread ? '通知关联的讨论' : '讨论'}</Text>
       <ReadStatus {...snapshot} label="讨论" onRefresh={() => void snapshot.refresh()} />
+      {thread && <Button title="查看全部讨论" secondary onPress={() => {
+        setCompose(undefined);
+        setPages([]);
+        setVisible(20);
+        setAllDiscussions(true);
+      }} />}
       {canPreview && <View style={styles.actions}>
         <Button title="预览评论" secondary onPress={() => setCompose({ view: previewView })} />
       </View>}
@@ -80,6 +88,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
       {comments?.slice(0, visible).map((comment) => (
         <View key={comment.id} style={styles.rowDetails}>
           <Text style={styles.rowCaption}>
+            {comment.id === thread ? '通知指向的评论 · ' : ''}
             {comment.parentId ? '回复 · ' : ''}
             {comment.deleted ? '已删除的评论' :
               [comment.authorType === 'agent' ? '智能体' : '作者', comment.authorId, comment.createdAt]

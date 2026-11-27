@@ -2,12 +2,12 @@
   "expo": {
     "name": "Multica Android 预览",
     "slug": "multica-android-preview",
-    "version": "0.4.11",
+    "version": "0.4.12",
     "userInterfaceStyle": "automatic",
     "platforms": ["android"],
     "android": {
       "package": "io.github.shadowuta.multica.preview",
-      "versionCode": 28,
+      "versionCode": 29,
       "allowBackup": false,
       "predictiveBackGestureEnabled": true,
       "softwareKeyboardLayoutMode": "resize",

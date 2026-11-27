@@ -80,15 +80,19 @@ export async function readReplyParent(
 }
 
 export async function listComments(
-  connection: WorkspaceConnection, workspace: Workspace, issueId: string, cursor?: CommentCursor,
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, cursor?: CommentCursor, thread?: string,
 ) {
+  if (thread && !/^[a-zA-Z0-9_-]+$/.test(thread)) throw new AuthError('protocol');
   let next: CommentCursor | undefined;
+  const query = thread ? `?thread=${thread}&tail=19` : '?recent=10';
   const response = await connection.request(
-    issuePath(issueId) + '/comments?recent=10' + cursorQuery(cursor), 'GET', workspace.slug,
+    issuePath(issueId) + '/comments' + query + cursorQuery(cursor), 'GET', workspace.slug,
     undefined, (headers) => { next = nextCursor(headers, cursor); },
   );
   const comments = readComments(response, workspace, issueId);
   const seen = new Set(comments.map((comment) => comment.id));
-  if (comments.some((comment) => comment.parentId && !seen.has(comment.parentId))) throw new AuthError('protocol');
+  // A thread page retains its root but can omit a reply's immediate parent.
+  if (thread ? comments.filter((comment) => !comment.parentId).length !== 1 :
+      comments.some((comment) => comment.parentId && !seen.has(comment.parentId))) throw new AuthError('protocol');
   return { comments, next };
 }
