@@ -1,6 +1,9 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { AuthError } from './auth';
+import { ChatComposer } from './ChatComposer';
+import { allowsChatDelivery, makeChatDelivery } from './chatDelivery';
+import type { SessionStorage } from './session';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssueDetailScroll } from './IssueDetailScroll';
 import {
@@ -174,8 +177,9 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
   </IssueDetailScroll>;
 }
 
-export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen, visible = true }: Scope & {
+export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen, origin, storageFor, visible = true }: Scope & {
   sessionId: string; onOpen: (id: string) => void; visible?: boolean;
+  origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
   const { styles } = useContext(ThemeContext);
   const workspaceScope = usePersonalWorkspace(workspace);
@@ -236,7 +240,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
 
   if (!visible) return null;
   if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspaceScope}
-    userId={userId} invalidation={invalidation} onDenied={onDenied} />;
+    userId={userId} invalidation={invalidation} onDenied={onDenied} origin={origin} storageFor={storageFor} />;
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
@@ -263,8 +267,9 @@ function displayTime(value: string) {
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
 }
 
-function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied }: Omit<Scope, 'fontScale'> & {
+function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied, origin, storageFor }: Omit<Scope, 'fontScale'> & {
   sessionId: string; onDenied: (id: string) => void;
+  origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
   const { styles } = useContext(ThemeContext);
   const scroll = useRef<ScrollView>(null);
@@ -282,16 +287,20 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
   }, [onDenied, read, sessionId]);
   const snapshot = useRead(read, 20_000, invalidation, undefined, true, onAccessDenied);
   const { data } = snapshot;
+  const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id)
+    ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor }) : undefined,
+  [origin, storageFor, workspace, userId, sessionId, connection]);
   const next = data?.next;
   const canGoOlder = next && !pages.some((page) => page.id === next.id);
   function changePage(value: ChatCursor[]) {
     scroll.current?.scrollTo({ y: 0, animated: false });
     setPages(value);
   }
-  return <ScrollView ref={scroll} style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
+  return <ScrollView ref={scroll} style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}
+    keyboardShouldPersistTaps="handled">
     {data && <Text accessibilityRole="header" style={styles.detailTitle}>{data.session.title}</Text>}
     <ReadStatus {...snapshot} label="消息" onRefresh={() => void snapshot.refresh()} />
-    {data && <Text style={styles.rowCaption}>聊天发送暂不可用。</Text>}
+    {data && !delivery && <Text style={styles.rowCaption}>聊天发送暂不可用。</Text>}
     {data?.messages.length === 0 && <Text style={styles.body}>{cursor ? '这一页暂无消息。' : '此会话暂无消息。'}</Text>}
     {(pages.length > 0 || canGoOlder) && <View style={styles.actions}>
       {canGoOlder && <Button title="更早的消息" secondary disabled={snapshot.loading || !!snapshot.error}
@@ -304,5 +313,8 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
       <Text selectable style={styles.body}>{message.kind === 'wakeup' ? '定时唤起' :
         message.kind === 'no_response' ? message.content || '未收到回复' : message.content}</Text>
     </View>)}
+    {data && !cursor && delivery && <ChatComposer delivery={delivery} active={data.session.active}
+      canSend={!snapshot.error} afterSent={() => void snapshot.refresh()}
+      onAccessDenied={(kind) => { snapshot.revoke(kind); onAccessDenied(); }} />}
   </ScrollView>;
 }

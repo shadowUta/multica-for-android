@@ -469,7 +469,7 @@ function WorkspaceHub({
           }} />}
         {personalVisited.chat && <ChatScreen workspace={workspace} connection={connection} userId={userId}
           invalidation={invalidation} fontScale={fontScale} visible={tab === 'chat'}
-          sessionId={chatSession} onOpen={setChatSession} />}
+          sessionId={chatSession} onOpen={setChatSession} origin={origin} storageFor={storageFor} />}
         {tab === 'devices' && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}

@@ -1,0 +1,26 @@
+# Android 聊天发送与回执核对
+
+测试版 0.4.18 默认保留聊天只读。为已批准的隔离服务构建时，设置
+`EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN` 为测试 APK 可达的 HTTPS 回环地址，以及
+`EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE` 为隔离工作区 UUID。两项都匹配时，已通过
+上游范围校验的活动会话才显示发送入口。文本发送可能在该会话的智能体队列创建任务。
+服务端以当前工作区、会话拥有者和智能体调用权限作为接受条件。
+
+固定上游提交为 `0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f`。
+Android 在安全存储落盘会话范围和发送 UUID 后，发送一次
+`POST /api/chat/sessions/{id}/messages`。HTTP 201 及有效消息和任务 ID 确认接受。
+Android HTTP 客户端关闭该路由的自动重传。发送正文留在本次页面内存。
+
+该版本未定义回执 GET。结果未知时，用户在同一会话选择「核对发送结果」。
+Android 用同一发送 UUID 发空正文。上游先核对当前权限，再查询原回执：
+
+- 409 且为该固定实现的载荷不匹配错误，证明这个自生成 UUID 已被接受。历史从服务刷新。
+- 400 且为缺少内容错误，说明查询时没有发现回执。原请求可能仍在处理，界面继续保留待核对。
+- 403、404、断线和其他结果保留发送记录，等待可确认的回执。
+
+该探测无法创建消息或任务。Android 不发送原正文用于核对，也不在无回执时生成
+替代发送。历史消息与队列任务的数据库 ID 对账见对应 APK 的隔离验收记录。
+
+[固定路由](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/cmd/server/router.go#L2784)
+· [固定处理器](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/internal/handler/chat.go#L884)
+· [上游契约测试](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/cmd/server/chat_submission_contract_test.go)

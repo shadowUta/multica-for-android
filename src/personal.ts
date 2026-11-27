@@ -74,6 +74,7 @@ function readSession(row: Record<string, unknown>, workspace: WorkspaceScope, us
   return {
     id: resourceId(row.id), title: textField(row.title).trim() || '未命名会话',
     updatedAt: requiredString(row.updated_at), unread: count(row.unread_count),
+    active: row.status === 'active',
   };
 }
 
@@ -84,6 +85,15 @@ export async function listChatSessions(connection: WorkspaceConnection, workspac
 
 export type ChatCursor = { createdAt: string; id: string };
 const chatPageSize = 20;
+
+export async function readChatSession(
+  connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string, sessionId: string,
+) {
+  const path = `/api/chat/sessions/${resourceId(sessionId)}`;
+  const session = readSession(object(await connection.request(path, 'GET', workspace.slug)), workspace, userId);
+  if (session.id !== sessionId) throw new AuthError('protocol');
+  return session;
+}
 
 export async function readChatPage(
   connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string, sessionId: string, cursor?: ChatCursor,
@@ -114,7 +124,6 @@ export async function readChatPage(
   } else if (page.next_cursor != null) throw new AuthError('protocol');
   // Message pages carry a session ID but omit the creator and workspace.
   // Recheck the scoped session before publishing either its title or history.
-  const session = readSession(object(await connection.request(path, 'GET', workspace.slug)), workspace, userId);
-  if (session.id !== sessionId) throw new AuthError('protocol');
+  const session = await readChatSession(connection, workspace, userId, sessionId);
   return { session, messages, next };
 }
