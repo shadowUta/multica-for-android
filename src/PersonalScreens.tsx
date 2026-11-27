@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
@@ -7,13 +7,17 @@ import {
   inboxLimit, listChatSessions, markNotificationRead, readChatPage, readInbox, type ChatCursor, type InboxNotification,
 } from './personal';
 import { isAccessError, useRead } from './useRead';
-import type { Workspace, WorkspaceConnection } from './workspaces';
+import type { WorkspaceConnection, WorkspaceScope } from './workspaces';
 
 type Scope = {
-  connection: WorkspaceConnection; workspace: Workspace; userId: string; invalidation: number; fontScale: number;
+  connection: WorkspaceConnection; workspace: WorkspaceScope; userId: string; invalidation: number; fontScale: number;
 };
 const listPageSize = 20;
 type ReadMark = { phase: 'submitting' | 'checking' | 'confirmed' | 'denied'; changed?: number };
+
+function usePersonalWorkspace({ id, slug }: WorkspaceScope) {
+  return useMemo(() => ({ id, slug }), [id, slug]);
+}
 
 function PageButtons({ page, next, loading, onPage }: {
   page: number; next: boolean; loading: boolean; onPage: (page: number) => void;
@@ -31,12 +35,13 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
   visible: boolean; onIssue: (notification: InboxNotification) => void;
 }) {
   const { styles } = useContext(ThemeContext);
+  const workspaceScope = usePersonalWorkspace(workspace);
   const marks = useRef(new Map<string, ReadMark>());
   const [readMarks, setReadMarks] = useState(marks.current);
   const read = useCallback(async () => {
     const checking = marks.current;
-    return { ...await readInbox(connection, workspace, userId), checking };
-  }, [connection, workspace, userId]);
+    return { ...await readInbox(connection, workspaceScope, userId), checking };
+  }, [connection, workspaceScope, userId]);
   const snapshot = useRead(read, 20_000, invalidation);
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState('');
@@ -63,10 +68,16 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
     if (!data || snapshot.error) return;
     let reconciled: Map<string, ReadMark> | undefined;
     for (const item of data.notifications) {
-      const mark = data.checking.get(item.id);
-      if (!item.read || item.issueId || mark?.phase !== 'checking' || marks.current.get(item.id) !== mark) continue;
-      reconciled ??= new Map(marks.current);
-      reconciled.set(item.id, { ...mark, phase: 'confirmed' });
+      const mark = marks.current.get(item.id);
+      if (item.issueId || !mark) continue;
+      if (item.read && mark.phase === 'checking' && data.checking.get(item.id) === mark) {
+        reconciled ??= new Map(marks.current);
+        reconciled.set(item.id, { ...mark, phase: 'confirmed' });
+      } else if (!item.read && mark.phase === 'confirmed') {
+        // The accepted owner-scoped refresh supersedes a settled receipt.
+        reconciled ??= new Map(marks.current);
+        reconciled.delete(item.id);
+      }
     }
     if (!reconciled) return;
     marks.current = reconciled;
@@ -96,7 +107,7 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
     ownMark(candidate.id, { phase: 'submitting' });
     setConfirm('');
     try {
-      const changed = await markNotificationRead(connection, workspace, userId, candidate);
+      const changed = await markNotificationRead(connection, workspaceScope, userId, candidate);
       if (scope.current !== read) return;
       ownMark(candidate.id, { phase: 'checking', changed });
     } catch (cause) {
@@ -167,25 +178,26 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   sessionId: string; onOpen: (id: string) => void; visible?: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
+  const workspaceScope = usePersonalWorkspace(workspace);
   const denied = useRef(new Map<string, symbol>());
   const [blocked, setBlocked] = useState(denied.current);
   const read = useCallback(async () => {
     const observed = denied.current;
-    const sessions = await listChatSessions(connection, workspace, userId);
+    const sessions = await listChatSessions(connection, workspaceScope, userId);
     const verified = new Map<string, symbol>();
     for (const session of sessions) {
       const token = observed.get(session.id);
       if (!token || denied.current.get(session.id) !== token) continue;
       try {
         // A cached directory may still advertise a session whose history was denied.
-        await readChatPage(connection, workspace, userId, session.id);
+        await readChatPage(connection, workspaceScope, userId, session.id);
         verified.set(session.id, token);
       } catch (cause) {
         if (cause instanceof AuthError && (cause.kind === 'signedOut' || cause.kind === 'sessionChange')) throw cause;
       }
     }
     return { sessions, verified };
-  }, [connection, workspace, userId]);
+  }, [connection, workspaceScope, userId]);
   const snapshot = useRead(read, 20_000, invalidation);
   const { refresh } = snapshot;
   const onDenied = useCallback((id: string) => {
@@ -223,7 +235,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   }, [all, index, page]);
 
   if (!visible) return null;
-  if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspace}
+  if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspaceScope}
     userId={userId} invalidation={invalidation} onDenied={onDenied} />;
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
@@ -260,10 +272,15 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
   const cursor = pages.at(-1);
   const read = useCallback(() => readChatPage(connection, workspace, userId, sessionId, cursor),
     [connection, workspace, userId, sessionId, cursor]);
-  const snapshot = useRead(read, 20_000, invalidation);
+  const activeRead = useRef<typeof read>(undefined);
   useLayoutEffect(() => {
-    if (isAccessError(snapshot.error)) onDenied(sessionId);
-  }, [snapshot.error, onDenied, sessionId]);
+    activeRead.current = read;
+    return () => { activeRead.current = undefined; };
+  }, [read]);
+  const onAccessDenied = useCallback(() => {
+    if (activeRead.current === read) onDenied(sessionId);
+  }, [onDenied, read, sessionId]);
+  const snapshot = useRead(read, 20_000, invalidation, undefined, true, onAccessDenied);
   const { data } = snapshot;
   const next = data?.next;
   const canGoOlder = next && !pages.some((page) => page.id === next.id);

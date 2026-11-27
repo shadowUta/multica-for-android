@@ -1,5 +1,5 @@
 import { AuthError, object } from './auth.ts';
-import { assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
+import { assertWorkspace, requiredString, rows, textField, type WorkspaceScope, type WorkspaceConnection } from './workspaces.ts';
 
 function resourceId(value: unknown) {
   const id = requiredString(value);
@@ -17,7 +17,7 @@ function unique<T extends { id: string }>(items: T[]) {
   return items;
 }
 
-function readNotification(row: Record<string, unknown>, workspace: Workspace, userId: string) {
+function readNotification(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string) {
   assertWorkspace(row, workspace);
   if (row.recipient_type !== 'member' || row.recipient_id !== userId || typeof row.read !== 'boolean' ||
       row.archived !== false) throw new AuthError('protocol');
@@ -35,7 +35,7 @@ function readNotification(row: Record<string, unknown>, workspace: Workspace, us
 export type InboxNotification = ReturnType<typeof readNotification>;
 export const inboxLimit = 2_000;
 
-export async function readInbox(connection: WorkspaceConnection, workspace: Workspace, userId: string) {
+export async function readInbox(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string) {
   const [list, unread] = await Promise.allSettled([
     connection.request('/api/inbox', 'GET', workspace.slug)
       .then((body) => unique(rows(body).map((row) => readNotification(row, workspace, userId)))),
@@ -55,7 +55,7 @@ export async function readInbox(connection: WorkspaceConnection, workspace: Work
 }
 
 export async function markNotificationRead(
-  connection: WorkspaceConnection, workspace: Workspace, userId: string, notification: InboxNotification,
+  connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string, notification: InboxNotification,
 ) {
   // Upstream applies issue notifications to their entire issue group.
   if (notification.issueId || notification.read) throw new AuthError('protocol');
@@ -68,7 +68,7 @@ export async function markNotificationRead(
   return changed;
 }
 
-function readSession(row: Record<string, unknown>, workspace: Workspace, userId: string) {
+function readSession(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string) {
   assertWorkspace(row, workspace);
   if (row.creator_id !== userId) throw new AuthError('protocol');
   return {
@@ -77,7 +77,7 @@ function readSession(row: Record<string, unknown>, workspace: Workspace, userId:
   };
 }
 
-export async function listChatSessions(connection: WorkspaceConnection, workspace: Workspace, userId: string) {
+export async function listChatSessions(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string) {
   return unique(rows(await connection.request('/api/chat/sessions', 'GET', workspace.slug))
     .map((row) => readSession(row, workspace, userId)));
 }
@@ -86,7 +86,7 @@ export type ChatCursor = { createdAt: string; id: string };
 const chatPageSize = 20;
 
 export async function readChatPage(
-  connection: WorkspaceConnection, workspace: Workspace, userId: string, sessionId: string, cursor?: ChatCursor,
+  connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string, sessionId: string, cursor?: ChatCursor,
 ) {
   const path = `/api/chat/sessions/${resourceId(sessionId)}`;
   const query = cursor ? `&before_created_at=${encodeURIComponent(cursor.createdAt)}&before_id=${encodeURIComponent(cursor.id)}` : '';
