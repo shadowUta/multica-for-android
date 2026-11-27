@@ -26,7 +26,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   private clamped: { anchor: ParagraphAnchor; y: number } | null = null;
   private frame: number | null = null;
   private dragging = false;
-  private issueOffset = 0;
+  private issueOffset = this.props.returnOffset ?? 0;
 
   private setParagraph = (seq: number, node: HostInstance | null) => {
     if (node) this.paragraphs.set(seq, node);
