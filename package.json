@@ -1,6 +1,6 @@
 {
   "name": "multica-android-preview",
-  "version": "0.4.16",
+  "version": "0.4.17",
   "private": true,
   "type": "module",
   "main": "index.ts",
@@ -28,6 +28,7 @@
   "dependencies": {
     "expo": "57.0.26",
     "expo-build-properties": "57.0.22",
+    "expo-crypto": "57.0.3",
     "expo-secure-store": "57.0.4",
     "expo-system-ui": "57.0.4",
     "lucide-react-native": "1.82.0",

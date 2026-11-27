@@ -1,3 +1,5 @@
+import { isLocalCommentOrigin } from './commentDeployment.ts';
+
 export type User = { id: string; name: string; email: string };
 type Method = 'GET' | 'POST' | 'PUT';
 type Options = {
@@ -190,7 +192,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     origin: string,
     path: string,
     method: Method,
-    options: { token?: string; slug?: string; body?: object; readHeaders?: ReadHeaders } = {},
+    options: { token?: string; slug?: string; body?: object; readHeaders?: ReadHeaders; idempotencyKey?: string } = {},
   ): Promise<unknown> {
     const url = httpsOrigin(origin) + path;
     const headers: Record<string, string> = {
@@ -202,6 +204,13 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     if (options.slug) {
       if (!/^[a-zA-Z0-9_-]+$/.test(options.slug)) throw new AuthError('protocol');
       headers['X-Workspace-Slug'] = options.slug;
+    }
+    const commentPost = method === 'POST' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments$/.test(path);
+    const commentReceipt = method === 'GET' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\/idempotent(?:\?parent_id=[A-Za-z0-9_-]+)?$/.test(path);
+    if (commentPost || commentReceipt || options.idempotencyKey !== undefined) {
+      if (!(commentPost || commentReceipt) || !isLocalCommentOrigin(origin) || !options.token || !options.slug ||
+          !options.idempotencyKey || !/^[0-9a-f-]{36}$/.test(options.idempotencyKey)) throw new AuthError('forbidden');
+      headers['Idempotency-Key'] = options.idempotencyKey;
     }
 
     const controller = new AbortController();
@@ -220,7 +229,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         const kind = httpFailure(status);
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
-        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || threadNotFound) &&
+        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || threadNotFound || commentReceipt) &&
             status >= 400 && status < 500) {
           let body: unknown;
           try {
@@ -254,8 +263,9 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   return {
     workspaceRequest(
       origin: string, token: string, path: string, method: Method, slug?: string, body?: object, readHeaders?: ReadHeaders,
+      idempotencyKey?: string,
     ) {
-      return request(origin, path, method, { token, slug, body, readHeaders });
+      return request(origin, path, method, { token, slug, body, readHeaders, idempotencyKey });
     },
     async downloadAttachment(
       origin: string, token: string, slug: string, id: string, size: number, verifySession: () => void, signal?: AbortSignal,

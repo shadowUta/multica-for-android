@@ -1,6 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { View, type HostInstance } from 'react-native';
+import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
+import { readCommentAttempt, recoverComment, verifyCommentMember, type CommentDelivery } from './commentDelivery';
 import { listComments, locateDiscussionComment, readReplyParent, type CommentCursor, type DiscussionComment, type DiscussionPage } from './comments';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
@@ -9,10 +10,11 @@ import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion, discussionAnchor }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor, delivery }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
   scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
+  delivery?: CommentDelivery;
 }) {
   const { styles } = useContext(ThemeContext);
   const focusContent = useContext(FocusIssueContentContext);
@@ -88,6 +90,65 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   }, [compose, anchor, parentOutsidePage, connection, workspace, issueId, refreshDiscussion, refreshIssue, expectedProject]);
   const canPreview = !!previewScope && !!comments && !snapshot.error && !scopeUnavailable;
   const discussionDenied = isAccessError(snapshot.error) || snapshot.error === 'signedOut' || snapshot.error === 'sessionChange';
+  const receiptEnabled = !!delivery && canPreview && !hideDiscussion;
+  const loadPending = useCallback(async () => {
+    if (!delivery || !await readCommentAttempt(delivery)) return false;
+    await verifyCommentMember(delivery);
+    return true;
+  }, [delivery]);
+  const pending = useRead(loadPending, 30_000, invalidation, undefined, receiptEnabled);
+  const [notice, setNotice] = useState<{ view: object; text: string }>();
+  const [checking, setChecking] = useState(false);
+  const recovery = useRef<object | null>(null);
+  const deliveryView = useRef<object | undefined>(undefined);
+  useLayoutEffect(() => {
+    deliveryView.current = receiptEnabled ? previewView : undefined;
+    setChecking(false);
+    return () => { deliveryView.current = undefined; recovery.current = null; };
+  }, [delivery, previewView, receiptEnabled]);
+
+  function sent() {
+    setNotice({ view: previewView, text: '已核对服务端评论。' });
+    setAllDiscussions(true);
+    setPages([]);
+    setVisible(20);
+    void refreshDiscussion();
+    previewScope?.onRetry();
+  }
+
+  async function checkReceipt() {
+    if (!delivery || !refreshIssue || recovery.current || !receiptEnabled || !pending.data) return;
+    const ticket = {};
+    recovery.current = ticket;
+    const current = () => deliveryView.current === previewView && recovery.current === ticket &&
+      AppState.currentState === 'active';
+    setChecking(true);
+    setNotice(undefined);
+    try {
+      const id = await recoverComment(delivery, async () => {
+        const currentIssue = await refreshIssue();
+        if (currentIssue.id !== issueId || (currentIssue.projectId ?? null) !== delivery.issueProjectId) {
+          throw new AuthError('sessionChange');
+        }
+      }, current);
+      if (id && current()) sent();
+    } catch (error) {
+      if (current()) {
+        const kind = error instanceof AuthError ? error.kind : 'protocol';
+        const text = kind === 'missing' ? '服务没有可读回执，可能已过期。发送结果仍无法确认。' :
+          kind === 'forbidden' ? '当前权限无法读取回执。发送结果仍无法确认。' :
+          '暂时无法核对回执。发送结果仍无法确认。';
+        setNotice({ view: previewView, text });
+      }
+    } finally {
+      if (recovery.current === ticket) {
+        recovery.current = null;
+        setChecking(false);
+      }
+      void pending.refresh();
+    }
+  }
+
   const showPreview = !!previewScope && !discussionDenied && compose?.view === previewView && !listedParent?.deleted;
   useLayoutEffect(() => {
     activeCompose.current = showPreview ? compose : undefined;
@@ -98,11 +159,28 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     {showPreview && previewScope && (
       <IssuePreview key={anchor?.id ?? ''} action={{ kind: 'comment', parentId: anchor?.id }} scope={previewScope}
         onClose={() => setCompose(undefined)}
-        scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion} />
+        scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion}
+        delivery={delivery} deliveryReady={receiptEnabled && pending.data === false && !pending.error}
+        onDelivery={(result) => {
+          setCompose(undefined);
+          if (result === 'sent') sent();
+          void pending.refresh();
+        }} />
     )}
     {!hideDiscussion && <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>{thread ? '通知关联的讨论' : '讨论'}</Text>
       <ReadStatus {...snapshot} label="讨论" onRefresh={() => void snapshot.refresh()} />
+      {receiptEnabled && notice?.view === previewView && <Text accessibilityLiveRegion="polite" style={styles.notice}>
+        {notice.text}
+      </Text>}
+      {receiptEnabled && pending.data && !pending.error && <View style={styles.actions}>
+        <Text accessibilityLiveRegion="polite" style={styles.notice}>有一条评论发送结果待核对。核对仅查询回执。</Text>
+        <Button title={checking ? '正在核对回执…' : '核对评论回执'} secondary disabled={checking}
+          onPress={() => void checkReceipt()} />
+      </View>}
+      {receiptEnabled && pending.error && <Text accessibilityLiveRegion="polite" style={styles.notice}>
+        当前无法读取评论发送记录或核对权限。
+      </Text>}
       {thread && (isAccessError(snapshot.error) || (target && target.deleted)) && <Text accessibilityRole="alert" style={styles.notice}>
         通知指向的评论已删除，或当前账号无权查看。
       </Text>}

@@ -135,8 +135,10 @@ export class PreviewSession {
     return {
       request: (
         path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object,
-        readHeaders?: Parameters<Api['workspaceRequest']>[6],
-      ) => withSession(({ origin, token }) => this.api.workspaceRequest(origin, token, path, method, slug, body, readHeaders)),
+        readHeaders?: Parameters<Api['workspaceRequest']>[6], idempotencyKey?: string,
+      ) => withSession(({ origin, token }) => this.api.workspaceRequest(
+        origin, token, path, method, slug, body, readHeaders, idempotencyKey,
+      )),
       downloadAttachment: (slug: string, id: string, size: number, signal?: AbortSignal) =>
         withSession(({ origin, token }) => this.api.downloadAttachment(origin, token, slug, id, size, currentSession, signal)),
       downloadAttachmentFile: async (slug: string, id: string, name: string, size: number, signal?: AbortSignal) => {

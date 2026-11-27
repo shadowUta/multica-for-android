@@ -1,6 +1,7 @@
 module.exports = {
   preset: '@react-native/jest-preset',
   testMatch: ['<rootDir>/tests/**/*.test.tsx'],
+  moduleNameMapper: { '^expo-crypto$': '<rootDir>/tests/secureRandom.cjs' },
   transform: {
     '^.+\\.(?:[jt]sx?|mjs)$': ['babel-jest', { presets: ['module:@react-native/babel-preset'] }],
   },

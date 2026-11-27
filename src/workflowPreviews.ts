@@ -1,6 +1,6 @@
-import { AuthError, object } from './auth';
-import { issuePath, type Issue } from './issues';
-import { assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces';
+import { AuthError, object } from './auth.ts';
+import { issuePath, type Issue } from './issues.ts';
+import { assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
 
 export async function readPreviewMember(connection: WorkspaceConnection, workspace: Workspace, userId: string) {
   if (!/^[a-zA-Z0-9_-]+$/.test(workspace.id)) throw new AuthError('protocol');

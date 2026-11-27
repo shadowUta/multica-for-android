@@ -1,7 +1,9 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
+import { AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
+import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthError } from './auth';
+import { sendComment, type CommentDelivery } from './commentDelivery';
 import type { DiscussionComment } from './comments';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { previewComment, previewStatus, readPreviewMember } from './workflowPreviews';
@@ -15,7 +17,7 @@ export type PreviewAction = { kind: 'status' } | {
 
 type Preview = { revision: number; target: string } & (
   { kind: 'status'; value: Awaited<ReturnType<typeof previewStatus>> } |
-  { kind: 'comment'; value: Awaited<ReturnType<typeof previewComment>> }
+  { kind: 'comment'; content: string; parentId: string | null; value: Awaited<ReturnType<typeof previewComment>> }
 );
 
 function canPreview(role?: string) {
@@ -39,9 +41,16 @@ export type IssuePreviewScope = {
   statusLabel: (key: string, name?: string) => string; onRetry: () => void;
 };
 
-export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion }: {
+function sameCommentPreview(a: Awaited<ReturnType<typeof previewComment>>, b: typeof a) {
+  const agents = (value: typeof a) => value.agents.map(({ id, name }) => JSON.stringify([id, name])).sort();
+  return a.blocked === b.blocked && JSON.stringify(agents(a)) === JSON.stringify(agents(b));
+}
+
+export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion,
+  delivery, deliveryReady = false, onDelivery }: {
   action: PreviewAction; scope: IssuePreviewScope; onClose: () => void; scopeUnavailable?: boolean;
   verifyDiscussion?: () => Promise<DiscussionComment | undefined>;
+  delivery?: CommentDelivery; deliveryReady?: boolean; onDelivery?: (result: 'sent' | 'pending') => void;
 }) {
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
@@ -49,6 +58,7 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   const [draft, setDraft] = useState('');
   const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<Preview>();
   const request = useRef<object | null>(null);
@@ -117,7 +127,8 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
       }
       const data: Preview = action.kind === 'status'
         ? { kind: 'status', revision, target: status, value: await previewStatus(connection, workspace, issue, status) }
-        : { kind: 'comment', revision, target: '', value: await previewComment(connection, workspace, issue.id, draft, parentId) };
+        : { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null,
+          value: await previewComment(connection, workspace, issue.id, draft, parentId) };
       await verify();
       setResult(data);
     } catch (failure) {
@@ -136,11 +147,58 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
     }
   }
 
+  async function confirmComment() {
+    if (!delivery || !deliveryReady || !ready || stale || result?.kind !== 'comment' || request.current ||
+        result.content !== draft || result.parentId !== (parentId ?? null) || AppState.currentState !== 'active') return;
+    const confirmed = result;
+    const ticket = {};
+    request.current = ticket;
+    const current = () => request.current === ticket && AppState.currentState === 'active';
+    setBusy(true);
+    setSending(true);
+    setError('');
+    async function verifyIssue() {
+      const snapshot = await refreshIssue();
+      if (!current()) throw new AuthError('sessionChange');
+      if (snapshot.id !== delivery?.issueId || (snapshot.projectId ?? null) !== delivery.issueProjectId ||
+          snapshot.revision !== confirmed.revision || snapshot.status !== issue.status) throw new AuthError('conflict');
+    }
+    try {
+      const outcome = await sendComment(delivery, confirmed, randomUUID, async () => {
+        await verifyIssue();
+        const member = await options.refresh();
+        if (!current()) throw new AuthError('sessionChange');
+        if (!member || 'error' in member) throw new AuthError(member && 'error' in member ? member.error : 'protocol');
+        if (!canPreview(member.data?.member.role)) throw new AuthError('forbidden');
+        if (parentId && member.data?.parent?.id !== parentId) throw new AuthError('missing');
+        const latest = await previewComment(connection, workspace, issue.id, confirmed.content, parentId);
+        if (!sameCommentPreview(confirmed.value, latest)) throw new AuthError('conflict');
+        await verifyIssue();
+      }, current);
+      if (current()) onDelivery?.(outcome.kind);
+    } catch (failure) {
+      if (current()) {
+        setResult(undefined);
+        const kind = failure instanceof AuthError ? failure.kind : 'protocol';
+        setError(kind === 'storage' ? '无法保存本机发送记录，请重新核对后再试。' :
+          '发送前核对未通过。' + previewError(failure));
+        if (kind === 'forbidden') setDraft('');
+      }
+    } finally {
+      if (request.current === ticket) {
+        request.current = null;
+        setBusy(false);
+      }
+      setSending(false);
+    }
+  }
+
   function agentName(id: string) {
     return agents?.find((agent) => agent.id === id)?.name || id;
   }
 
   function close() {
+    if (sending) return;
     request.current = null;
     Keyboard.dismiss();
     onClose();
@@ -152,9 +210,10 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   }}>
     <SafeAreaView style={styles.root} accessibilityViewIsModal>
       <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.actions}><Button title="关闭预览" secondary onPress={close} /></View>
+        <View style={styles.actions}><Button title="关闭预览" secondary disabled={sending} onPress={close} /></View>
         <Text accessibilityRole="header" style={styles.name}>{title}</Text>
-        <Text style={styles.body}>此版本仅提供预览。</Text>
+        <Text style={styles.body}>{delivery && action.kind === 'comment'
+          ? '隔离测试工作区。先查看预览，再确认发送。' : '此版本仅提供预览。'}</Text>
         {options.loading && !options.data && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对访问权限…</Text>}
         {options.error && !paused && <ReadStatus {...options} label="预览权限" onRefresh={() => void options.refresh()} />}
         {paused && <>
@@ -165,6 +224,9 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
         </>}
         {member && !allowed && <Text accessibilityRole="alert" style={styles.notice}>
           {member.role === 'guest' ? '访客可阅读获分享项目的讨论，此账号无法使用预览。' : '当前角色无法使用预览。'}
+        </Text>}
+        {delivery && member?.role === 'guest' && <Text style={styles.body}>
+          访客回执不可用，Android 保留讨论只读。
         </Text>}
         {allowed && !paused && <>
           {issue.revision === undefined && <Text style={styles.notice}>服务未提供议题修订号，无法核对预览。</Text>}
@@ -202,6 +264,9 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
               <Text style={styles.label}>{result.value.agents.length ? '可能唤起的智能体' : '预计不会唤起智能体。'}</Text>
               {result.value.agents.map((agent) => <Text key={agent.id} style={styles.body}>{agent.name}</Text>)}
               {result.value.blocked > 0 && <Text style={styles.body}>服务标记了 {result.value.blocked} 个受限的提及目标。</Text>}
+              {delivery && (deliveryReady
+                ? <Button title={sending ? '正在发送…' : '确认发送'} disabled={!ready} onPress={() => void confirmComment()} />
+                : <Text style={styles.body}>发送前需核对本机发送记录。待核对的评论可在讨论中查询回执。</Text>)}
             </>}
           </View>}
         </>}
