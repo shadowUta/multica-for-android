@@ -15,13 +15,13 @@ export function isRetryableReadError(kind: AuthError['kind'] | undefined) {
 }
 
 export function useRead<T>(
-  read: () => Promise<T>, pollMs = 20_000, invalidation = 0, verify?: () => Promise<void>,
+  read: () => Promise<T>, pollMs = 20_000, invalidation = 0, verify?: () => Promise<void>, enabled = true,
 ) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<AuthError['kind']>();
   const [updated, setUpdated] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [source, setSource] = useState(() => read);
+  const [source, setSource] = useState(() => enabled ? read : undefined);
   const current = useRef<{ epoch: number; result?: ReadResult<T> }>({ epoch: 0 });
   const latest = useRef<{
     fetchSnapshot: (queue: boolean) => Promise<ReadResult<T> | undefined>;
@@ -32,6 +32,14 @@ export function useRead<T>(
   const revoke = useCallback((kind: AccessError) => latest.current?.revoke(kind), []);
   const seenInvalidation = useRef(invalidation);
   useEffect(() => {
+    setSource(() => enabled ? read : undefined);
+    setData(undefined);
+    setError(undefined);
+    setUpdated(0);
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     let live = true;
     let pending = false;
     let queued: ResolveRead<T>[] = [];
@@ -86,10 +94,6 @@ export function useRead<T>(
       }
     }
     latest.current = { fetchSnapshot, revoke: (kind) => { if (live) fail(kind); } };
-    setSource(() => read);
-    setData(undefined);
-    setError(undefined);
-    setUpdated(0);
     void fetchSnapshot(false);
     const listener = AppState.addEventListener('change', (state) => {
       if (state === 'active') void fetchSnapshot(true);
@@ -105,12 +109,12 @@ export function useRead<T>(
       listener.remove();
       clearInterval(interval);
     };
-  }, [read, pollMs, verify]);
+  }, [read, pollMs, verify, enabled]);
   useEffect(() => {
     if (seenInvalidation.current === invalidation) return;
     seenInvalidation.current = invalidation;
     void refresh();
   }, [invalidation, refresh]);
-  return source === read ? { data, error, loading, updated, refresh, getCurrent, revoke } :
-    { data: undefined, error: undefined, loading: true, updated: 0, refresh, getCurrent, revoke };
+  return enabled && source === read ? { data, error, loading, updated, refresh, getCurrent, revoke } :
+    { data: undefined, error: undefined, loading: enabled, updated: 0, refresh, getCurrent, revoke };
 }

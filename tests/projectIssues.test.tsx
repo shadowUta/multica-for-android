@@ -496,6 +496,7 @@ test.each(['history-denied', 'output-denied', 'record-removed'] as const)(
     const run = { id: 'prior-run', workspace_id: workspace.id, issue_id: '1', status: 'completed', result: 'Cached result' };
     let changed = false;
     let finishOutput: (() => void) | undefined;
+    let outputReads = 0;
     const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
       if (path === '/api/issues/1') return issue('1', 'a');
       if (path.endsWith('/active-task')) return { tasks: [] };
@@ -505,6 +506,7 @@ test.each(['history-denied', 'output-denied', 'record-removed'] as const)(
       }
       if (path.endsWith('/messages')) {
         const output = [{ id: 'message', task_id: run.id, issue_id: '1', seq: 1, type: 'text', content: 'Late output' }];
+        if (++outputReads === 1) return [{ ...output[0], content: 'Authorized output' }];
         return new Promise((resolve, reject) => {
           finishOutput = () => failure === 'output-denied' ? reject(new AuthError('forbidden')) : resolve(output);
         });
@@ -520,6 +522,7 @@ test.each(['history-denied', 'output-denied', 'record-removed'] as const)(
     };
     const app = render(<IssueScreen {...props} runId={run.id} />);
     await app.findByText('Cached result');
+    fireEvent.press(app.getByRole('button', { name: '刷新输出' }));
     await waitFor(() => expect(finishOutput).toBeDefined());
     changed = true;
     if (failure !== 'output-denied') {
@@ -530,12 +533,13 @@ test.each(['history-denied', 'output-denied', 'record-removed'] as const)(
     await act(async () => { finishOutput?.(); });
     expect(onRun).toHaveBeenCalledWith('');
     expect(app.queryByText('Late output')).toBeNull();
+    expect(app.queryByText('Authorized output')).toBeNull();
     expect(app.queryByText('Cached result')).toBeNull();
     app.rerender(<IssueScreen {...props} runId="" />);
     await app.findByText('Allowed discussion');
     expect(app.getByText('Readable body')).toBeVisible();
     expect(app.queryByRole('button', { name: '成功 · prior-run' })).toBeNull();
-    expect(request.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(1);
+    expect(request.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(2);
   },
 );
 

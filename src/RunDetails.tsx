@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { type HostInstance, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
@@ -64,45 +64,59 @@ type RunAccess = {
 };
 
 function RunMessages({ connection, workspace, issueId, runId, invalidation, verifyRun, allowsRun,
-  revokeRunAccess }: RunAccess & {
-  connection: WorkspaceConnection; workspace: Workspace; issueId: string; runId: string; invalidation: number;
+  onOutputDenied, accessLost, children }: Pick<RunAccess, 'verifyRun' | 'allowsRun'> & {
+  connection: WorkspaceConnection; workspace: Workspace; issueId: string; runId?: string; invalidation: number;
+  onOutputDenied?: RunAccess['revokeRunAccess']; accessLost?: boolean; children: ReactNode;
 }) {
   const { styles } = useContext(ThemeContext);
-  const source = useMemo(() => ({ connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess }),
-    [connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess]);
+  const source = useMemo(() => ({ connection, workspace, issueId, runId, verifyRun, allowsRun, onOutputDenied }),
+    [connection, workspace, issueId, runId, verifyRun, allowsRun, onOutputDenied]);
   const activeView = useRef<{ source: typeof source }>(undefined);
   const [visibleCount, setVisibleCount] = useState(messagePageSize);
+  useLayoutEffect(() => {
+    if (accessLost) setVisibleCount(messagePageSize);
+  }, [accessLost]);
   const read = useCallback(async () => {
-    const { connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess } = source;
+    const { connection, workspace, issueId, runId, verifyRun, allowsRun, onOutputDenied } = source;
     const view = activeView.current;
     const checkView = () => {
       if (view?.source !== source || activeView.current !== view) throw new AuthError('sessionChange');
     };
     checkView();
-    const epoch = await verifyRun(runId);
-    checkView();
-    if (!allowsRun(runId, epoch)) throw new AuthError('missing');
-    let messages: Awaited<ReturnType<typeof loadRunMessages>>;
+    if (!runId) throw new AuthError('sessionChange');
     try {
-      messages = await loadRunMessages(connection, workspace, issueId, runId);
+      const epoch = await verifyRun(runId);
+      checkView();
+      if (!allowsRun(runId, epoch)) throw new AuthError('missing');
+      let messages: Awaited<ReturnType<typeof loadRunMessages>>;
+      try {
+        messages = await loadRunMessages(connection, workspace, issueId, runId);
+      } catch (error) {
+        checkView();
+        if (error instanceof AuthError && isAccessError(error.kind)) onOutputDenied?.(epoch, error.kind);
+        throw error;
+      }
+      checkView();
+      await verifyRun(runId, epoch);
+      checkView();
+      return { epoch, messages };
     } catch (error) {
       checkView();
-      if (error instanceof AuthError && isAccessError(error.kind)) revokeRunAccess(epoch, error.kind);
+      if (error instanceof AuthError && isAccessError(error.kind)) setVisibleCount(messagePageSize);
       throw error;
     }
-    checkView();
-    await verifyRun(runId, epoch);
-    checkView();
-    return { epoch, messages };
   }, [source]);
   useLayoutEffect(() => {
     // A response may only affect the view and read source that started it.
     activeView.current = { source };
     return () => { activeView.current = undefined; };
   }, [source]);
-  const messages = useRead(read, 12_000, invalidation);
+  const messages = useRead(read, 12_000, invalidation, undefined, !!runId);
+  if (!runId) return null;
   const visible = messages.data && allowsRun(runId, messages.data.epoch) ? messages.data.messages : undefined;
-  return (
+  return <>
+    {/* History metadata and output use the same authorization, including when a refresh is pending. */}
+    {visible && children}
     <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>运行输出</Text>
       <ReadStatus {...messages} label="输出" onRefresh={() => void messages.refresh()} />
@@ -116,42 +130,46 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation, veri
         <RunOutputParagraph key={seq} seq={seq} content={content} />
       ))}
     </View>
-  );
+  </>;
 }
 
 export function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation,
-  verifyRun, allowsRun, revokeRunAccess }: RunAccess & {
-  run: Run; selectedRuntimeId?: string | null; devices?: Devices; connection: WorkspaceConnection;
-  workspace: Workspace; issueId: string; invalidation: number;
+  verifyRun, allowsRun, onOutputDenied, accessLost, summary }: Pick<RunAccess, 'verifyRun' | 'allowsRun'> & {
+  run?: Run; selectedRuntimeId?: string | null; devices?: Devices; connection: WorkspaceConnection;
+  workspace: Workspace; issueId: string; invalidation: number; onOutputDenied?: RunAccess['revokeRunAccess'];
+  accessLost?: boolean; summary?: ReactNode;
 }) {
   const { styles } = useContext(ThemeContext);
-  const reportedRuntime = devices?.runtimes.find((item) => item.id === run.runtimeId);
+  const reportedRuntime = devices?.runtimes.find((item) => item.id === run?.runtimeId);
   return (
     <View style={styles.form}>
-      <View style={styles.detailSection}>
-        <Text accessibilityRole="header" style={styles.name}>运行状态 · {runStatusName(run.status)}</Text>
-        <Text selectable style={styles.body}>Run ID {run.id}</Text>
-        {!!run.agentId && <Text selectable style={styles.body}>智能体 ID {run.agentId}</Text>}
-        {!!selectedRuntimeId && <Text selectable style={styles.body}>提交时所选 Runtime {selectedRuntimeId}</Text>}
-        {selectedRuntimeId === null && <Text style={styles.body}>同一智能体有多条可能关联的设备记录，提交时所选 Runtime 无法唯一确定。</Text>}
-        <Text selectable style={styles.label}>
-          {run.runtimeId
-            ? `${run.startedAt ? '服务端记录的执行 Runtime' : '当前运行记录中的 Runtime'}\n${reportedRuntime ? reportedRuntime.name + '\n' : ''}${run.runtimeId}`
-            : '执行设备未知'}
-        </Text>
-        {!!run.runtimeId && !run.startedAt && <Text style={styles.body}>该记录尚无开始执行时间。</Text>}
-        {!!selectedRuntimeId && !!run.runtimeId && run.runtimeId !== selectedRuntimeId && (
-          <Text accessibilityRole="alert" style={styles.notice}>运行记录中的 Runtime 与提交时选择的设备不同。</Text>
-        )}
-        {!!run.startedAt && <Text style={styles.body}>开始 {run.startedAt}</Text>}
-        {!!run.completedAt && <Text style={styles.body}>结束 {run.completedAt}</Text>}
-        {!!run.retryOf && <Text selectable style={styles.body}>服务端重试自 {run.retryOf}</Text>}
-        {!!run.reason && <Text selectable style={styles.label}>失败原因 {run.reason}</Text>}
-        {!!run.error && <Text selectable style={styles.notice}>{run.error}</Text>}
-        {!!run.result && <Text selectable style={styles.label}>{run.result}</Text>}
-      </View>
-      <RunMessages connection={connection} workspace={workspace} issueId={issueId} runId={run.id}
-        invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} revokeRunAccess={revokeRunAccess} />
+      <RunMessages connection={connection} workspace={workspace} issueId={issueId} runId={run?.id}
+        invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} onOutputDenied={onOutputDenied}
+        accessLost={accessLost}>
+        {summary}
+        {run && <View style={styles.detailSection}>
+          <Text accessibilityRole="header" style={styles.name}>运行状态 · {runStatusName(run.status)}</Text>
+          <Text selectable style={styles.body}>Run ID {run.id}</Text>
+          {!!run.agentId && <Text selectable style={styles.body}>智能体 ID {run.agentId}</Text>}
+          {!!selectedRuntimeId && <Text selectable style={styles.body}>提交时所选 Runtime {selectedRuntimeId}</Text>}
+          {selectedRuntimeId === null && <Text style={styles.body}>同一智能体有多条可能关联的设备记录，提交时所选 Runtime 无法唯一确定。</Text>}
+          <Text selectable style={styles.label}>
+            {run.runtimeId
+              ? `${run.startedAt ? '服务端记录的执行 Runtime' : '当前运行记录中的 Runtime'}\n${reportedRuntime ? reportedRuntime.name + '\n' : ''}${run.runtimeId}`
+              : '执行设备未知'}
+          </Text>
+          {!!run.runtimeId && !run.startedAt && <Text style={styles.body}>该记录尚无开始执行时间。</Text>}
+          {!!selectedRuntimeId && !!run.runtimeId && run.runtimeId !== selectedRuntimeId && (
+            <Text accessibilityRole="alert" style={styles.notice}>运行记录中的 Runtime 与提交时选择的设备不同。</Text>
+          )}
+          {!!run.startedAt && <Text style={styles.body}>开始 {run.startedAt}</Text>}
+          {!!run.completedAt && <Text style={styles.body}>结束 {run.completedAt}</Text>}
+          {!!run.retryOf && <Text selectable style={styles.body}>服务端重试自 {run.retryOf}</Text>}
+          {!!run.reason && <Text selectable style={styles.label}>失败原因 {run.reason}</Text>}
+          {!!run.error && <Text selectable style={styles.notice}>{run.error}</Text>}
+          {!!run.result && <Text selectable style={styles.label}>{run.result}</Text>}
+        </View>}
+      </RunMessages>
     </View>
   );
 }

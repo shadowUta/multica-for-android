@@ -1,10 +1,10 @@
-import { useCallback, useContext, useRef, type ReactNode } from 'react';
+import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { RunDetails, runStatusName, useRunAccess } from './RunDetails';
 import { getTeamAgent, listTeamAgentRuns, loadTeamRun, type TeamAgentScope, type TeamRunTarget } from './team';
-import { useRead } from './useRead';
+import { isAccessError, isRetryableReadError, useRead } from './useRead';
 import { runtimeStatus, type Devices, type Workspace, type WorkspaceConnection } from './workspaces';
 
 export type TeamPage =
@@ -46,6 +46,7 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
     (!!agentId && !!runtimeId && (!runtime?.selectable || visibleAgent?.runtimeId !== runtimeId))
   );
   const canRead = !!devices && !catalog.error && !outOfScope;
+  const temporarilyUnavailable = !!devices && !outOfScope && isRetryableReadError(catalog.error);
   const openAgent = (agentId: string) => open({
     kind: 'agent', scope: { agentId, runtimeId }, cursors: [''],
   });
@@ -88,12 +89,17 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
         </View>
       </>}
     </>;
+  } else if (page.kind === 'run' && (canRead || temporarilyUnavailable)) {
+    const key = JSON.stringify([reads.workspace.id, reads.workspace.slug, reads.userId, page.scope.agentId,
+      page.scope.runtimeId, page.target.issueId, page.target.projectId, page.target.id]);
+    content = <>
+      {!canRead && status}
+      <TeamRun key={key} {...reads} scope={page.scope} target={page.target} devices={devices} enabled={canRead} />
+    </>;
   } else if (!canRead) {
     content = status;
   } else if (page.kind === 'agent') {
     content = <TeamAgent {...reads} page={page} open={open} changePage={changePage} />;
-  } else {
-    content = <TeamRun {...reads} scope={page.scope} target={page.target} devices={devices} />;
   }
   return <View style={styles.form}>
     {outOfScope && <Text accessibilityRole="alert" style={styles.notice}>
@@ -151,28 +157,32 @@ function TeamAgent({ workspace, userId, connection, invalidation, page, open, ch
   </>;
 }
 
-function TeamRun({ workspace, userId, connection, invalidation, scope, target, devices }: TeamReads & {
-  scope: TeamAgentScope; target: TeamRunTarget; devices?: Devices;
+function TeamRun({ workspace, userId, connection, invalidation, scope, target, devices, enabled }: TeamReads & {
+  scope: TeamAgentScope; target: TeamRunTarget; devices?: Devices; enabled: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
   const project = useRef<string | null>(undefined);
+  const [manualRefresh, setManualRefresh] = useState(0);
   const read = useCallback(async () => {
     const result = await loadTeamRun(connection, workspace, userId, scope, target, project.current);
-    project.current = result.issue.projectId ?? null;
+    const resolvedProject = result.issue.projectId ?? null;
+    if (project.current !== undefined && project.current !== resolvedProject) throw new AuthError('missing');
+    project.current = resolvedProject;
     return result;
   }, [connection, workspace, userId, scope, target]);
-  const snapshot = useRead(read, 20_000, invalidation);
-  const access = useRunAccess(snapshot);
+  const snapshot = useRead(read, 20_000, invalidation, undefined, enabled);
+  const { verifyRun, allowsRun } = useRunAccess(snapshot);
   const visible = snapshot.data;
   return <>
-    <ReadStatus {...snapshot} label="运行详情" onRefresh={() => void snapshot.refresh()} />
-    {visible && <>
-      <View style={styles.detailSummary}>
+    {enabled && <ReadStatus {...snapshot} label="运行详情" onRefresh={() => {
+      if (visible) setManualRefresh((refresh) => refresh + 1);
+      else void snapshot.refresh();
+    }} />}
+    <RunDetails run={visible?.runs[0]} devices={devices} connection={connection} workspace={workspace}
+      issueId={target.issueId} invalidation={invalidation + manualRefresh} verifyRun={verifyRun} allowsRun={allowsRun}
+      accessLost={isAccessError(snapshot.error)} summary={visible && <View style={styles.detailSummary}>
         <Text style={styles.rowCaption}>{visible.issue.identifier}</Text>
         <Text accessibilityRole="header" style={styles.detailTitle}>{visible.issue.title}</Text>
-      </View>
-      <RunDetails run={visible.runs[0]} devices={devices} connection={connection} workspace={workspace}
-        issueId={visible.issue.id} invalidation={invalidation} {...access} />
-    </>}
+      </View>} />
   </>;
 }

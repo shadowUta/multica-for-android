@@ -6,4 +6,6 @@ Android 的「团队」目录使用工作区内的 `GET /api/agents` 和 `GET /a
 
 从两条入口打开输出时，客户端在请求 `GET /api/tasks/{id}/messages` 前后核对工作区、议题及其项目、运行历史和选中的运行。团队入口额外核对智能体权限，以及所选设备和绑定关系。消息的服务端标识为 `task_id`、`issue_id` 和 `seq`。HTTP 快照按序号去重和排序，覆盖间隔补发、重复响应和服务端清空记录。界面显示文本、执行错误和工具名称，默认显示最后 30 条，可展开更早的消息。WebSocket 事件提示重新读取，界面的数据来自经过验证的 HTTP 响应。 [任务输出接口](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/internal/handler/daemon.go) · [消息协议](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/pkg/protocol/messages.go)
 
+运行摘要、结果和消息在同一次输出读取与归属复核通过后一起显示。团队目录临时不可用时暂停读取并隐藏内容。恢复到同一运行时保留已展开的消息范围。确认失权或切换账号、工作区或运行时，消息范围恢复为默认值。
+
 在项目根目录运行 `npm run typecheck`、`npm test` 和 `npm run test:ui`。团队和议题两条入口使用 `RunDetails`，原派发防重、记录查询和提交路径由既有回归用例覆盖。

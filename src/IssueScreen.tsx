@@ -422,7 +422,7 @@ function IssueRuns({
           candidate?.run.id === run.id ? candidate.selectedRuntimeId ?? null : undefined
         }
           devices={devices} connection={connection} workspace={workspace} issueId={issueId}
-          invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} revokeRunAccess={revokeRunAccess} />
+          invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} onOutputDenied={revokeRunAccess} />
       ) : !snapshot.error && detail && <Text style={styles.body}>当前记录中找不到这次运行。</Text> : (
         <>
           {notice !== '' && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
