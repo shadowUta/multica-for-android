@@ -15,6 +15,7 @@ import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
 import { ChatScreen, InboxScreen } from './PersonalScreens';
+import { createChatAccess, type WorkspaceChatAccess } from './chatAccess';
 import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
 import { getProject } from './projects';
@@ -81,11 +82,11 @@ type WorkspaceActions = {
 };
 
 function WorkspaceHub({
-  workspace, origin, connection, userId, storageFor, navigation, scope, showingWorkspace, ref, onHeader,
+  workspace, origin, connection, userId, storageFor, chatAccess, navigation, scope, showingWorkspace, ref, onHeader,
   fontScale, contentWidth, splitWidth, invalidation, onInvalidate,
 }: {
   workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
-  navigation?: WorkspaceNavigation; scope: string; showingWorkspace: boolean;
+  navigation?: WorkspaceNavigation; scope: string; showingWorkspace: boolean; chatAccess: WorkspaceChatAccess;
   ref: Ref<WorkspaceActions>; onHeader: (header: WorkspaceHeader) => void;
   fontScale: number; contentWidth: number; splitWidth: number; invalidation: number; onInvalidate: () => void;
 }) {
@@ -469,7 +470,7 @@ function WorkspaceHub({
           }} />}
         {personalVisited.chat && <ChatScreen workspace={workspace} connection={connection} userId={userId}
           invalidation={invalidation} fontScale={fontScale} visible={tab === 'chat'}
-          sessionId={chatSession} onOpen={setChatSession} origin={origin} storageFor={storageFor} />}
+          sessionId={chatSession} onOpen={setChatSession} origin={origin} storageFor={storageFor} access={chatAccess} />}
         {tab === 'devices' && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
@@ -514,6 +515,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const [storageError, setStorageError] = useState(false);
   const selectionVersion = useRef(0);
   const selectionWrite = useRef(Promise.resolve());
+  const chatAccess = useMemo(createChatAccess, [connection, origin, userId]);
   const selection = useMemo(() => storageFor(dispatchKey(origin, userId, '', '')), [storageFor, origin, userId]);
   const read = useCallback(() => listWorkspaces(connection), [connection]);
   const snapshot = useRead(read, 20_000, invalidation, undefined, workspaceVisited || !!selected);
@@ -663,7 +665,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
           {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope}
             showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader}
             workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
-            storageFor={storageFor} navigation={navigation} fontScale={fontScale}
+            storageFor={storageFor} chatAccess={chatAccess(activeWorkspace.id)} navigation={navigation} fontScale={fontScale}
             contentWidth={usableWidth - (layout.docked ? sidebarWidth : 0)} splitWidth={splitWidth}
             invalidation={invalidation} onInvalidate={onInvalidate} />}
         </NavigationShell>

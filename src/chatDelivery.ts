@@ -29,7 +29,7 @@ type ChatScope = {
 };
 export type ChatAttempt = { id: string; fingerprint?: string; receiptMissing: boolean };
 export type ChatDeliveryResult = 'ready' | 'pending' | 'sent' | 'rejected' | 'receiptMissing' |
-  'receiptDenied' | 'invocationDenied' | 'sameText';
+  'receiptDenied' | 'invocationDenied' | 'sameText' | 'legacyPending';
 type Submission = {
   content: string;
   createId: () => string;
@@ -95,6 +95,7 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
   async function submit({ content, createId, fingerprint, isCurrent, newMessage }: Submission) {
     return locked(async () => {
       const attempts = await load();
+      if (attempts.some((attempt) => !attempt.fingerprint)) return 'legacyPending';
       if (attempts.length && (!newMessage || attempts.some((attempt) => !attempt.receiptMissing))) return 'pending';
       if (!content.trim() || content.length > chatMessageLimit || content.includes('\0')) throw new AuthError('request');
       for (const attempt of attempts) {

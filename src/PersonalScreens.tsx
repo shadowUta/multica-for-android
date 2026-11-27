@@ -1,6 +1,7 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { AuthError } from './auth';
+import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
 import { ChatComposer } from './ChatComposer';
 import { allowsChatDelivery, makeChatDelivery } from './chatDelivery';
 import type { SessionStorage } from './session';
@@ -177,58 +178,44 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
   </IssueDetailScroll>;
 }
 
-export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen, origin, storageFor, visible = true }: Scope & {
-  sessionId: string; onOpen: (id: string) => void; visible?: boolean;
+export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen, origin, storageFor, access, visible = true }: Scope & {
+  sessionId: string; onOpen: (id: string) => void; visible?: boolean; access: WorkspaceChatAccess;
   origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
   const { styles } = useContext(ThemeContext);
   const workspaceScope = usePersonalWorkspace(workspace);
-  const denied = useRef(new Map<string, symbol>());
-  const [blocked, setBlocked] = useState(denied.current);
+  const permissions = useSyncExternalStore(access.subscribe, access.snapshot);
   const read = useCallback(async () => {
-    const observed = denied.current;
+    const observed = access.snapshot();
     const sessions = await listChatSessions(connection, workspaceScope, userId);
-    const verified = new Map<string, symbol>();
     for (const session of sessions) {
-      const token = observed.get(session.id);
-      if (!token || denied.current.get(session.id) !== token) continue;
+      const permission = observed.get(session.id);
+      if (!permission?.denial || access.snapshot().get(session.id) !== permission) continue;
       try {
-        // A cached directory may still advertise a session whose history was denied.
-        await readChatPage(connection, workspaceScope, userId, session.id);
-        verified.set(session.id, token);
-      } catch (cause) {
-        if (cause instanceof AuthError && (cause.kind === 'signedOut' || cause.kind === 'sessionChange')) throw cause;
+        // A directory row alone cannot restore access to its history.
+        await access.verify(session.id, permission, () => readChatPage(connection, workspaceScope, userId, session.id));
+      } catch (error) {
+        if (error instanceof AuthError && (error.kind === 'signedOut' || error.kind === 'sessionChange')) throw error;
       }
     }
-    return { sessions, verified };
-  }, [connection, workspaceScope, userId]);
+    return { sessions, observed };
+  }, [access, connection, workspaceScope, userId]);
   const snapshot = useRead(read, 20_000, invalidation);
   const { refresh } = snapshot;
-  const onDenied = useCallback((id: string) => {
-    denied.current = new Map(denied.current).set(id, Symbol());
-    setBlocked(denied.current);
-    void refresh();
-  }, [refresh]);
-  useLayoutEffect(() => {
-    denied.current = new Map();
-    setBlocked(denied.current);
-  }, [read]);
-  useLayoutEffect(() => {
-    if (!snapshot.data || snapshot.error) return;
-    let next: Map<string, symbol> | undefined;
-    for (const [id, token] of snapshot.data.verified) {
-      if (denied.current.get(id) !== token) continue;
-      next ??= new Map(denied.current);
-      next.delete(id);
-    }
-    if (!next) return;
-    denied.current = next;
-    setBlocked(next);
-  }, [snapshot.data, snapshot.error]);
+  const previous = useRef(permissions);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = permissions;
+    if ([...permissions].some(([id, permission]) => permission.denial &&
+        before.get(id)?.version !== permission.version)) void refresh();
+  }, [permissions, refresh]);
   const scroll = useRef<IssueDetailScroll>(null);
   const listOffset = useRef(0);
   const [page, setPage] = useState(0);
-  const all = snapshot.data?.sessions.filter((item) => !blocked.has(item.id));
+  const all = snapshot.data?.sessions.filter((item) => {
+    const permission = permissions.get(item.id);
+    return !permission?.denial && permission?.version === snapshot.data?.observed.get(item.id)?.version;
+  });
   const index = Math.min(page, Math.max(0, Math.ceil((all?.length ?? 0) / listPageSize) - 1));
   useLayoutEffect(() => {
     if (all && page !== index) {
@@ -240,7 +227,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
 
   if (!visible) return null;
   if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspaceScope}
-    userId={userId} invalidation={invalidation} onDenied={onDenied} denial={blocked.get(sessionId)}
+    userId={userId} invalidation={invalidation} access={access} permission={permissions.get(sessionId)}
     origin={origin} storageFor={storageFor} />;
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
@@ -268,33 +255,24 @@ function displayTime(value: string) {
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
 }
 
-function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied, denial, origin, storageFor }: Omit<Scope, 'fontScale'> & {
-  sessionId: string; onDenied: (id: string) => void; denial?: symbol;
+function ChatHistory({ connection, workspace, userId, invalidation, sessionId, access, permission, origin, storageFor }: Omit<Scope, 'fontScale'> & {
+  sessionId: string; access: WorkspaceChatAccess; permission?: ChatPermission;
   origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
   const { styles } = useContext(ThemeContext);
   const scroll = useRef<ScrollView>(null);
   const [pages, setPages] = useState<ChatCursor[]>([]);
   const cursor = pages.at(-1);
-  const read = useCallback(() => readChatPage(connection, workspace, userId, sessionId, cursor),
-    [connection, workspace, userId, sessionId, cursor]);
-  const activeRead = useRef<typeof read>(undefined);
-  useLayoutEffect(() => {
-    activeRead.current = read;
-    return () => { activeRead.current = undefined; };
-  }, [read]);
-  const onAccessDenied = useCallback(() => {
-    if (activeRead.current === read) onDenied(sessionId);
-  }, [onDenied, read, sessionId]);
-  const snapshot = useRead(read, 20_000, invalidation, undefined, true, onAccessDenied);
-  const { data } = snapshot;
-  const { revoke } = snapshot;
-  // A write may report a denial after this session was closed and reopened.
-  useLayoutEffect(() => { if (denial) revoke('forbidden'); }, [denial, revoke]);
-  const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => {
-    revoke(kind);
-    onDenied(sessionId);
-  }, [revoke, onDenied, sessionId]);
+  const read = useCallback(async () => {
+    const observed = access.snapshot().get(sessionId);
+    const page = await access.verify(sessionId, observed,
+      () => readChatPage(connection, workspace, userId, sessionId, cursor));
+    return { page, version: observed?.version };
+  }, [access, connection, workspace, userId, sessionId, cursor]);
+  const snapshot = useRead(read, 20_000, invalidation);
+  const denial = permission?.denial;
+  const data = !denial && snapshot.data?.version === permission?.version ? snapshot.data?.page : undefined;
+  const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => access.deny(sessionId, kind), [access, sessionId]);
   const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id)
     ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }) : undefined,
   [origin, storageFor, workspace, userId, sessionId, connection, onViewDenied]);
@@ -307,10 +285,10 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
   return <ScrollView ref={scroll} style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}
     keyboardShouldPersistTaps="handled">
     {data && <Text accessibilityRole="header" style={styles.detailTitle}>{data.session.title}</Text>}
-    <ReadStatus {...snapshot} label="消息" onRefresh={() => void snapshot.refresh()} />
+    <ReadStatus {...snapshot} error={denial ?? snapshot.error} updated={data ? snapshot.updated : 0} label="消息" onRefresh={() => void snapshot.refresh()} />
     {data && !delivery && <Text style={styles.rowCaption}>聊天发送暂不可用。</Text>}
     {data?.messages.length === 0 && <Text style={styles.body}>{cursor ? '这一页暂无消息。' : '此会话暂无消息。'}</Text>}
-    {(pages.length > 0 || canGoOlder) && <View style={styles.actions}>
+    {data && (pages.length > 0 || canGoOlder) && <View style={styles.actions}>
       {canGoOlder && <Button title="更早的消息" secondary disabled={snapshot.loading || !!snapshot.error}
         onPress={() => changePage([...pages, next])} />}
       {pages.length > 0 && <Button title="较新的消息" secondary onPress={() => changePage(pages.slice(0, -1))} />}

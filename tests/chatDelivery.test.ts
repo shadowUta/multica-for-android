@@ -118,7 +118,7 @@ test('keeps each missing or uncertain ID independently after a second dropped se
   assert.deepEqual(posted.at(-1), { content: '', submission_id: second });
 });
 
-test('keeps legacy pending IDs readable and probes them by the original ID', async () => {
+test('blocks a new send until a legacy attempt has a confirmed receipt', async () => {
   const { make, setAnswer, saved, posted } = testDelivery();
   setAnswer(fail(lost));
   await make().submit(submission('original'));
@@ -129,6 +129,15 @@ test('keeps legacy pending IDs readable and probes them by the original ID', asy
   assert.equal(await make().reconcile(first, active), 'receiptMissing');
   assert.deepEqual(posted.at(-1), { content: '', submission_id: first });
   assert.equal((await make().load())[0].id, first);
+  assert.equal(await make().submit(submission('original', second, true)), 'legacyPending');
+  assert.equal(await make().submit(submission('different', second, true)), 'legacyPending');
+  assert.equal(posted.length, 2);
+  setAnswer(fail(found));
+  assert.equal(await make().reconcile(first, active), 'sent');
+  assert.deepEqual(posted.at(-1), { content: '', submission_id: first });
+  setAnswer(fail(lost));
+  assert.equal(await make().submit(submission('different', second)), 'pending');
+  assert.deepEqual(posted.at(-1), { content: 'different', submission_id: second });
 });
 
 test('distinguishes invocation denial from view loss and preserves unresolved probes', async () => {

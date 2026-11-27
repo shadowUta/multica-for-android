@@ -1,6 +1,7 @@
 import { expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { WorkspaceChatAccess } from '../src/chatAccess';
 import { AuthError } from '../src/auth';
 import { ChatScreen, InboxScreen } from '../src/PersonalScreens';
 import { WorkspaceScreen } from '../src/WorkspaceScreen';
@@ -38,7 +39,7 @@ test('a denied chat is hidden through a late directory 200, a 503, and a directo
     if (path === '/api/chat/sessions/s1') return sessions[0];
     throw new Error(path);
   });
-  const props = { connection: connection(request), workspace, userId, fontScale: 1, onOpen: jest.fn() };
+  const props = { connection: connection(request), workspace, userId, fontScale: 1, onOpen: jest.fn(), access: new WorkspaceChatAccess() };
   const app = render(<ChatScreen {...props} invalidation={0} sessionId="" />);
   await app.findByText('Private session');
   mode = 'hold';
@@ -148,7 +149,7 @@ test('a second history 403 hides the row after an independent catalog recovery',
     }
     throw new Error(path);
   });
-  const props = { connection: connection(request), workspace, userId, fontScale: 1, onOpen: jest.fn() };
+  const props = { connection: connection(request), workspace, userId, fontScale: 1, onOpen: jest.fn(), access: new WorkspaceChatAccess() };
   const app = render(<ChatScreen {...props} invalidation={0} sessionId="" />);
   await app.findByText('Private session');
 

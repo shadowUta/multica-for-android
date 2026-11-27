@@ -55,7 +55,7 @@ export function ChatComposer({ delivery, active, canSend, afterSent }: {
     return () => { live = false; };
   }, [delivery, reload]);
 
-  const canStartNew = !!attempts?.length && attempts.every((attempt) => attempt.receiptMissing);
+  const canStartNew = !!attempts?.length && attempts.every((attempt) => attempt.receiptMissing && attempt.fingerprint);
   const composing = !!attempts && (!attempts.length || (canStartNew && newMessage));
 
   async function act(id?: string) {
@@ -106,6 +106,7 @@ export function ChatComposer({ delivery, active, canSend, afterSent }: {
         {attempts.length > 1 && <Text style={styles.label}>发送记录 {attempt.id.slice(-8)}</Text>}
         <Text accessibilityLiveRegion="polite" style={styles.body}>{attempt.receiptMissing
           ? '服务尚未找到该发送的回执，结果仍未确认。' : '发送结果待核对。'}</Text>
+        {!attempt.fingerprint && <Text style={styles.rowCaption}>旧版记录缺少正文摘要。请先核对原发送结果。</Text>}
         <Button title="核对发送结果" secondary disabled={busy}
           accessibilityLabel={attempts.length > 1 ? '核对发送结果 ' + attempt.id.slice(-8) : undefined}
           onPress={() => void act(attempt.id)} />
