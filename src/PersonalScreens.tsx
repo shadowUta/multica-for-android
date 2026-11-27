@@ -287,9 +287,14 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
   }, [onDenied, read, sessionId]);
   const snapshot = useRead(read, 20_000, invalidation, undefined, true, onAccessDenied);
   const { data } = snapshot;
+  const { revoke } = snapshot;
+  const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => {
+    revoke(kind);
+    onDenied(sessionId);
+  }, [revoke, onDenied, sessionId]);
   const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id)
-    ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor }) : undefined,
-  [origin, storageFor, workspace, userId, sessionId, connection]);
+    ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }) : undefined,
+  [origin, storageFor, workspace, userId, sessionId, connection, onViewDenied]);
   const next = data?.next;
   const canGoOlder = next && !pages.some((page) => page.id === next.id);
   function changePage(value: ChatCursor[]) {
@@ -314,7 +319,6 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
         message.kind === 'no_response' ? message.content || '未收到回复' : message.content}</Text>
     </View>)}
     {data && !cursor && delivery && <ChatComposer delivery={delivery} active={data.session.active}
-      canSend={!snapshot.error} afterSent={() => void snapshot.refresh()}
-      onAccessDenied={(kind) => { snapshot.revoke(kind); onAccessDenied(); }} />}
+      canSend={!snapshot.error} afterSent={() => void snapshot.refresh()} />}
   </ScrollView>;
 }

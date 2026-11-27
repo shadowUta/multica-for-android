@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { AuthError } from '../src/auth.ts';
 import { makeChatDelivery } from '../src/chatDelivery.ts';
@@ -7,21 +8,30 @@ import type { WorkspaceConnection } from '../src/workspaces.ts';
 const origin = 'https://127.0.0.1:19485';
 const workspace = { id: '42202611-2700-4000-8000-000000000042', slug: 'workspace' };
 const sessionId = '10000000-0000-4000-8000-000000000001';
-const submitId = '20000000-0000-4000-8000-000000000002';
-const alternateId = '30000000-0000-4000-8000-000000000003';
+const first = '20000000-0000-4000-8000-000000000002';
+const second = '30000000-0000-4000-8000-000000000003';
 const scope = { origin, workspace, sessionId, userId: 'member' };
 const active = () => true;
-const conflict = 'submission_id was already accepted with a different payload';
+const accepted = { message_id: second, task_id: sessionId, supports_queue: true, queued: false };
+const absent = new AuthError('request', { status: 400, body: { error: 'content is required' } });
+const found = new AuthError('conflict', {
+  status: 409, body: { error: 'submission_id was already accepted with a different payload' },
+});
+const invokeDenied = new AuthError('forbidden', {
+  status: 403, body: { error: 'invocation denied', reason_code: 'invocation_not_allowed' },
+});
+const viewDenied = new AuthError('forbidden', { status: 403, body: { error: 'you do not have access to this agent' } });
+const lost = new AuthError('network');
+const fail = (error: AuthError) => () => { throw error; };
 
 function testDelivery() {
   process.env.EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN = origin;
   process.env.EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE = workspace.id;
   const saved = new Map<string, string>();
   const posted: object[] = [];
+  const denied: string[] = [];
   let writeFails = false;
-  let answer: () => unknown = () => ({
-    message_id: alternateId, task_id: sessionId, supports_queue: true, queued: false,
-  });
+  let answer: () => unknown = () => accepted;
   const connection = {
     request: async (_path, method, slug, body) => {
       assert.equal(slug, workspace.slug);
@@ -29,68 +39,122 @@ function testDelivery() {
         id: sessionId, workspace_id: workspace.id, creator_id: 'member', status: 'active',
         title: 'Synthetic', updated_at: '2026-11-27T00:00:00Z', unread_count: 0,
       };
-      assert.ok([...saved.values()].some((item) => item.includes(submitId)));
-      assert.ok(body);
+      assert.ok(body && 'submission_id' in body);
+      assert.ok([...saved.values()].some((item) => item.includes(String(body.submission_id))));
       posted.push(body);
       return answer();
     },
   } satisfies Pick<WorkspaceConnection, 'request'>;
   const make = (override: Partial<typeof scope> = {}) => makeChatDelivery({
     ...scope, ...override, connection: connection as WorkspaceConnection,
+    onViewDenied: (kind) => denied.push(kind),
     storageFor: (key) => ({
       read: async () => saved.get(key) ?? null,
       write: async (value) => { if (writeFails) throw new Error('secure storage'); saved.set(key, value); },
     }),
   });
-  return { make, saved, posted, setAnswer: (next: typeof answer) => { answer = next; },
+  return { make, saved, posted, denied, setAnswer: (next: typeof answer) => { answer = next; },
     failWrite: () => { writeFails = true; } };
+}
+
+function submission(content: string, id = first, newMessage = false, isCurrent = active) {
+  return {
+    content, newMessage, isCurrent, createId: () => id,
+    fingerprint: async (attemptId: string, body: string) =>
+      createHash('sha256').update(attemptId + '\0' + body).digest('hex'),
+  };
 }
 
 test('writes the original scope and ID before posting once and never stores plaintext', async () => {
   const { make, setAnswer, posted, saved } = testDelivery();
-  setAnswer(() => { throw new AuthError('network'); });
+  setAnswer(fail(lost));
   const delivery = make();
-  const send = delivery.submit('original text', () => submitId, active);
-  assert.equal(await make().submit('double tap', () => alternateId, active), 'pending');
-  assert.equal(await send, 'pending');
-  assert.deepEqual(posted, [{ content: 'original text', submission_id: submitId }]);
+  const sending = delivery.submit(submission('original text'));
+  assert.equal(await make().submit(submission('double tap', second)), 'pending');
+  assert.equal(await sending, 'pending');
+  assert.deepEqual(posted, [{ content: 'original text', submission_id: first }]);
   assert.ok(![...saved.values()].some((item) => item.includes('original text')));
-  assert.equal(await make().load(), submitId);
-  assert.equal(await make({ userId: 'guest' }).load(), null);
-  assert.equal(await make({ sessionId: alternateId }).load(), null);
-  await assert.rejects(make({ workspace: { ...workspace, id: alternateId } }).load(), new AuthError('forbidden'));
+  assert.deepEqual((await make().load()).map(({ id }) => id), [first]);
+  assert.deepEqual(await make({ userId: 'guest' }).load(), []);
+  assert.deepEqual(await make({ sessionId: second }).load(), []);
+  await assert.rejects(make({ workspace: { ...workspace, id: second } }).load(), new AuthError('forbidden'));
 });
 
-test('reopens the original ID and probes with no text even after denial and an absent receipt', async () => {
+test('persists the missing receipt and requires an explicit different draft with a new ID', async () => {
   const { make, setAnswer, posted } = testDelivery();
-  setAnswer(() => { throw new AuthError('network'); });
-  assert.equal(await make().submit('original text', () => submitId, active), 'pending');
-  setAnswer(() => { throw new AuthError('request', { status: 400, body: { error: 'content is required' } }); });
-  assert.equal(await make().reconcile(active), 'receiptMissing');
-  assert.equal(await make().submit('must not resend', () => alternateId, active), 'pending');
-  setAnswer(() => { throw new AuthError('forbidden'); });
-  assert.equal(await make().reconcile(active), 'receiptDenied');
-  assert.equal(await make().load(), submitId);
-  setAnswer(() => { throw new AuthError('conflict', { status: 409, body: { error: conflict } }); });
-  assert.equal(await make().reconcile(active), 'sent');
-  assert.equal(await make().load(), null);
+  setAnswer(fail(lost));
+  assert.equal(await make().submit(submission('original text')), 'pending');
+  assert.equal(await make().submit(submission('different text', second, true)), 'pending');
+  setAnswer(fail(absent));
+  assert.equal(await make().reconcile(first, active), 'receiptMissing');
+  assert.equal((await make().load())[0].receiptMissing, true);
+  assert.equal(await make().submit(submission('different text', second)), 'pending');
+  assert.equal(await make().submit(submission('original text', second, true)), 'sameText');
+  setAnswer(() => accepted);
+  assert.equal(await make().submit(submission('different text', second, true)), 'sent');
+  assert.deepEqual((await make().load()).map(({ id }) => id), [first]);
+  setAnswer(fail(absent));
+  assert.equal(await make().reconcile(first, active), 'receiptMissing');
   assert.deepEqual(posted, [
-    { content: 'original text', submission_id: submitId },
-    ...Array.from({ length: 3 }, () => ({ content: '', submission_id: submitId })),
+    { content: 'original text', submission_id: first },
+    { content: '', submission_id: first },
+    { content: 'different text', submission_id: second },
+    { content: '', submission_id: first },
   ]);
 });
 
-test('handles online acceptance, explicit refusal and local preconditions', async () => {
-  const { make, setAnswer, posted, failWrite } = testDelivery();
-  assert.equal(await make().submit('text', () => submitId, active), 'sent');
-  assert.equal(await make().load(), null);
-  setAnswer(() => {
-    throw new AuthError('forbidden', { status: 403, body: { error: 'invocation denied', reason_code: 'invocation_not_allowed' } });
-  });
-  assert.equal(await make().submit('text', () => submitId, active), 'rejected');
-  assert.equal(await make().load(), null);
-  assert.equal(await make().submit('text', () => submitId, () => false), 'ready');
+test('keeps each missing or uncertain ID independently after a second dropped send', async () => {
+  const { make, setAnswer, posted } = testDelivery();
+  setAnswer(fail(lost));
+  assert.equal(await make().submit(submission('original')), 'pending');
+  setAnswer(fail(absent));
+  await make().reconcile(first, active);
+  setAnswer(fail(lost));
+  assert.equal(await make().submit(submission('different', second, true)), 'pending');
+  assert.deepEqual((await make().load()).map(({ id, receiptMissing }) => [id, receiptMissing]), [[first, true], [second, false]]);
+  setAnswer(fail(found));
+  assert.equal(await make().reconcile(second, active), 'sent');
+  assert.deepEqual((await make().load()).map(({ id }) => id), [first]);
+  assert.deepEqual(posted.at(-1), { content: '', submission_id: second });
+});
+
+test('keeps legacy pending IDs readable and probes them by the original ID', async () => {
+  const { make, setAnswer, saved, posted } = testDelivery();
+  setAnswer(fail(lost));
+  await make().submit(submission('original'));
+  const key = [...saved.keys()][0];
+  saved.set(key, JSON.stringify({ scope: key, id: first }));
+  assert.deepEqual(await make().load(), [{ id: first, receiptMissing: false }]);
+  setAnswer(fail(absent));
+  assert.equal(await make().reconcile(first, active), 'receiptMissing');
+  assert.deepEqual(posted.at(-1), { content: '', submission_id: first });
+  assert.equal((await make().load())[0].id, first);
+});
+
+test('distinguishes invocation denial from view loss and preserves unresolved probes', async () => {
+  const { make, setAnswer, denied } = testDelivery();
+  setAnswer(fail(invokeDenied));
+  assert.equal(await make().submit(submission('text')), 'invocationDenied');
+  assert.deepEqual(denied, []);
+  setAnswer(fail(viewDenied));
+  assert.equal(await make().submit(submission('text')), 'rejected');
+  assert.deepEqual(denied, ['forbidden']);
+  assert.deepEqual(await make().load(), []);
+  setAnswer(fail(lost));
+  await make().submit(submission('text'));
+  setAnswer(fail(invokeDenied));
+  assert.equal(await make().reconcile(first, active), 'receiptDenied');
+  assert.deepEqual(denied, ['forbidden']);
+  setAnswer(fail(new AuthError('missing')));
+  assert.equal(await make().reconcile(first, active), 'receiptDenied');
+  assert.deepEqual(denied, ['forbidden', 'missing']);
+  assert.equal((await make().load())[0].id, first);
+});
+
+test('does not send if the view changes or the original ID cannot be saved', async () => {
+  const { make, posted, failWrite } = testDelivery();
+  assert.equal(await make().submit(submission('text', first, false, () => false)), 'ready');
   failWrite();
-  await assert.rejects(make().submit('text', () => submitId, active), new AuthError('storage'));
-  assert.equal(posted.length, 2);
+  await assert.rejects(make().submit(submission('text')), new AuthError('storage'));
+  assert.equal(posted.length, 0);
 });
