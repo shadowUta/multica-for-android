@@ -73,7 +73,19 @@
       },
       {
         "batch": 6,
-        "scope": "按部署能力与用户使用频率选择 PR、自动化、文档及设置"
+        "scope": "评估关联 PR、自动化、唤醒、Docs 和团队设置，按目标部署能力确定实现条件",
+        "issue": "AETHERA-40",
+        "baseline": "99c8b7748152aee93ce050fcb28734938236acdd",
+        "android_version": "0.4.14",
+        "decision": "assessment_only",
+        "evidence": "docs/batch-6-service-assessment.md",
+        "checks": {
+          "target_cloud_pr_reads": 7,
+          "known_merged_prs_without_visible_link": 6,
+          "isolated_oss_http_checks": 47,
+          "upstream_handler_tests": 9,
+          "android_fixture_and_device": "not_run"
+        }
       }
     ]
   },
@@ -347,48 +359,142 @@
     {
       "id": "pr",
       "batch": 6,
-      "status": "可迁移",
+      "status": "需契约或授权",
       "desktop": "Issue → Pull requests",
-      "android": "议题 → 关联 PR 状态",
+      "android": "规划为议题详情 → 关联 PR（只读）；待目标 Cloud 提供已同步样本",
       "api": [
         "GET /api/issues/{id}/pull-requests"
       ],
-      "access": "可见议题与已同步集成；手机只读服务端关联和快照。",
-      "evidence": "AETHERA-28 记录 #5，平台链接表曾为空；实际存在的 PR 和同步状态可能不同步。",
-      "acceptance": "无关联、未同步、过期快照和已合并分别呈现；无需手机 GitHub 凭据。",
-      "source": "server/cmd/server/router.go"
+      "access": "以 Multica 工作区及议题可见性为准，共享项目访客可读。手机使用 Multica 会话与工作区范围。",
+      "evidence": "隔离 OSS 验证四种 GitHub 生命周期、GitLab 当前 head 检查及撤权。目标 Cloud 7 条议题返回空，其中 6 条在 GitHub 有已合并、标题中含对应议题号的 PR。",
+      "acceptance": "先在目标部署核对非空、空列表和角色。空结果统一为「暂无可显示的关联 PR」。实现后验失权、切换、断线、晚响应、明暗与响应式。",
+      "source": "server/internal/handler/github.go",
+      "assessment": {
+        "decision": "assessment_only",
+        "user_value": "从议题判断代码是否仍待评审或已合入。",
+        "response": {
+          "list_key": "pull_requests",
+          "lifecycle": [
+            "draft",
+            "open",
+            "closed",
+            "merged"
+          ],
+          "empty_distinguishes_link_from_sync": false,
+          "merged_at": "nullable",
+          "github_snapshot": {
+            "available": "服务已启用且已有当前 head 快照",
+            "stale_with_open_or_draft_after_minutes": 30,
+            "unavailable_causes": [
+              "disabled",
+              "not_fetched",
+              "head_mismatch"
+            ],
+            "null_rollup": "只有快照可用时表示无检查"
+          },
+          "webhook_status_providers": [
+            "forgejo",
+            "gitea",
+            "gitlab"
+          ]
+        },
+        "observed": {
+          "fixture": "not_run",
+          "isolated_oss": "200 有记录及空结果；401 无会话；404 跨工作区、无权及撤权",
+          "target_cloud": "list_reachable_positive_association_unverified"
+        },
+        "reopen_when": "授权的目标仓库和工作区具备 GitHub App 绑定、投递及关联；同工作区服务读到曾开放且现已合并的样本，移动用户角色另验。"
+      }
     },
     {
       "id": "automation",
       "batch": 6,
       "status": "需契约或授权",
       "desktop": "Auto → Autopilots / Issue → Wakeups / Quick Actions",
-      "android": "议题 → 自动化与触发历史，后评估手动执行",
+      "android": "规划为查看自动化记录及议题唤醒；执行动作单独验收",
       "api": [
         "GET /api/autopilots",
+        "GET /api/autopilots/{id}/runs",
+        "GET /api/autopilots/{id}/deliveries",
+        "POST /api/autopilots/{id}/trigger",
         "GET /api/issues/{id}/wakeups",
+        "GET /api/issues/{id}/wakeups/{wakeupID}/runs",
+        "POST /api/issues/{id}/wakeups/{wakeupID}/trigger",
         "POST /api/issues/{id}/quick-actions/{quickActionId}/run"
       ],
-      "access": "须检查规则所有权、范围及运行授权；启动、修改或关闭规则影响后续任务。",
-      "evidence": "上游有读取和触发端点，首版未提供。",
-      "acceptance": "只读状态与历史先核对；无运行授权或未知副作用时不发送执行请求。",
-      "source": "server/cmd/server/router.go"
+      "access": "自动化读限可见工作区与项目。唤醒规则读取另受智能体可访问性影响。触发分别走实际授权人、规则和运行授权。",
+      "evidence": "Cloud 自动化可见总数为 0；本议题读到 2 条唤醒、两份空历史。隔离 OSS 读验证成员 200、访客 403。",
+      "acceptance": "先验证非空记录及权限撤销；执行须在获准隔离环境计数与核对回执。",
+      "source": "server/cmd/server/router.go",
+      "assessment": {
+        "autopilot_read": {
+          "user_value": "找计划、失败原因和投递记录。",
+          "authorization": "成员和可见项目；凭据按写权限脱敏。",
+          "observed": "Cloud 0；OSS 验成员/访客及脱敏测试。",
+          "defer_until": "有非空规则、运行和投递样本。",
+          "verify": "验证私有项目、普通成员、访客和数据脱敏。"
+        },
+        "autopilot_execute": {
+          "user_value": "恢复失败或主动运行。",
+          "authorization": "实际授权人为创建者、协作者或管理员；活跃规则和运行配额。",
+          "observed": "固定上游契约与隔离权限测试；Cloud 执行未验。",
+          "defer_until": "获准验证排队、可能的计费、回执与重放。",
+          "verify": "合成目标下同幂等键重放，确认净增一次任务并检查状态和拒绝。"
+        },
+        "issue_wakeup_read": {
+          "user_value": "看下一次触发、暂停与运行结果。",
+          "authorization": "议题项目可见、规则列表受智能体访问约束；历史校验议题与规则归属。",
+          "observed": "Cloud 两条规则、两份空历史；OSS 访客 403。",
+          "defer_until": "补齐非空历史和智能体撤权。",
+          "verify": "只从可读列表进历史；测试跨议题、跨工作区与规则/智能体失权。"
+        },
+        "issue_wakeup_execute": {
+          "user_value": "按需补查或管理调度。",
+          "authorization": "创建者或 owner/admin，并复核调用智能体权限、规则及议题状态。",
+          "observed": "固定上游可触发与启停；Cloud 执行未验。",
+          "defer_until": "允许隔离测试执行与撤回调度。",
+          "verify": "校验关闭、暂停、越权、队列及回执。"
+        }
+      }
     },
     {
       "id": "docs",
       "batch": 6,
       "status": "需契约或授权",
       "desktop": "Work → Docs",
-      "android": "工作 → 文档树 → 阅读",
+      "android": "规划为工作 → 文档树 → 阅读；等待目标部署启用 docs_v1",
       "api": [
         "GET /api/docs",
         "GET /api/docs/{id}",
-        "GET /api/docs/search"
+        "GET /api/docs/search",
+        "PATCH /api/docs/{id}",
+        "POST /api/docs/{id}/edits",
+        "POST /api/docs/{id}/collab-ticket"
       ],
-      "access": "需 docs_v1、工作区身份及文档可见性；协同编辑要另验票据及版本。",
-      "evidence": "router 以 RequireDocsV1 包围文档路由。",
-      "acceptance": "关闭功能、空树、失权、读取成功四种结果可区分。",
-      "source": "server/cmd/server/router.go"
+      "access": "全局 docs_v1、当前非访客工作区身份。更新需原修订，协作编辑另依赖服务与短期票据。",
+      "evidence": "目标 Cloud 返回 403 docs_disabled。隔离 OSS 验证开关、空树、正文、访客 403、跨区 404、非协作更新与旧修订 409。",
+      "acceptance": "先验目标 Cloud 的可用、关闭、空目录与失权；协作编辑需验证会话、版本与断线恢复。",
+      "source": "server/internal/handler/doc.go",
+      "assessment": {
+        "read": {
+          "user_value": "在手机查阅说明和决策。",
+          "authorization": "docs_v1 开启、非访客、文档属于当前工作区。",
+          "observed_target_cloud": {
+            "status": 403,
+            "code": "docs_disabled"
+          },
+          "observed_oss": "开关打开后 200 空树与详情；访客 403，跨区 404。",
+          "defer_until": "目标部署启用功能并提供可读样本。",
+          "verify": "实际 API 响应与配置旗标对照，核实权限与刷新。"
+        },
+        "collaborative_write": {
+          "user_value": "移动端修改文档。",
+          "authorization": "工作区身份、短期文档票据、已配置的协作服务；普通 PATCH 需 base_revision。",
+          "observed_oss": "非协作 PATCH 200/409；未配置时 collab-ticket 200 enabled=false。",
+          "defer_until": "启用协作服务并获准测试真实协作。",
+          "verify": "双端并发、票据刷新、断线保存、修订和恢复。"
+        }
+      }
     },
     {
       "id": "team-config",
@@ -401,10 +507,22 @@
         "GET /api/skills",
         "GET /api/workspaces/{id}/members"
       ],
-      "access": "配置会影响团队或连接外部资源，按对象所有者及管理权限审查。",
-      "evidence": "教程含配置流程；手机高频派发和读取不依赖编辑配置。",
-      "acceptance": "如纳入批次，先取目标权限与用户任务，再以隔离对象验证读写双方。",
-      "source": "apps/docs/content/docs/tutorial.mdx"
+      "access": "成员目录含访客可见性过滤；owner/admin 管理设置和成员；owner 变更有额外限制。Squad 与 Skill 编辑限创建者或 owner/admin。",
+      "evidence": "隔离 OSS 验成员目录及访客筛选入口，未授权、admin 变更 owner、最后 owner 保护。Team 已有智能体及运行设备只读路径。",
+      "acceptance": "保留已验收的设备查看；按成员、项目、资源创建者和管理者分别复查授权后再评估配置。",
+      "source": "server/internal/handler/workspace.go",
+      "assessment": {
+        "user_value": "找成员与设备，按需设置角色、团队和集成。",
+        "observed_oss": "成员和访客目录 200；外部账号 404；普通成员变更角色 403，admin 变更 owner 403，最后 owner 降级 400。",
+        "authorization": {
+          "directory": "工作区成员；访客同项目范围",
+          "workspace_writes": "owner/admin；变更 owner 需 owner，须保留一名 owner",
+          "squad_skill_writes": "创建者或 owner/admin；Squad 绑定还受智能体授权",
+          "code_integration": "工作区 owner/admin 及提供商安装授权"
+        },
+        "defer_until": "确定优先的移动配置任务，并在隔离环境获准验证实际角色与副作用。",
+        "verify": "核对列表脱敏、成员提权与所有者边界；按对象补验权限。"
+      }
     },
     {
       "id": "host",
@@ -418,7 +536,13 @@
       "access": "电脑由其持有人注册并管理；手机仅用 Multica 会话。",
       "evidence": "Desktop 文档及 daemon-manager.ts 说明机器本地进程与配置。",
       "acceptance": "移动端流程不依赖连接电脑本地路径或终端。",
-      "source": "apps/docs/content/docs/desktop-app.mdx"
+      "source": "apps/docs/content/docs/desktop-app.mdx",
+      "assessment": {
+        "user_value": "查远端运行设备状态。",
+        "authorization": "远端只读遵循 Multica 会话和设备可见性，主机管理由设备持有人完成。",
+        "decision": "keep_host_install_paths_and_updates_on_device",
+        "verify": "在原设备管理安装、目录和更新；手机验证远端状态。"
+      }
     },
     {
       "id": "desktop-input",
