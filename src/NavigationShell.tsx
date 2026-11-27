@@ -61,7 +61,6 @@ export type ShellNavigation = {
   layout: ReturnType<typeof useSidebarLayout>;
   onSwitch: () => void;
   onAccount: () => void;
-  onResume: () => void;
   accountOpen: boolean;
   pickerOpen: boolean;
 };

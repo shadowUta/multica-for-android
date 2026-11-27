@@ -1,5 +1,6 @@
 import {
-  useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
+  useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  type ReactNode, type Ref,
 } from 'react';
 import { Keyboard, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,7 +8,7 @@ import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import Plus from 'lucide-react-native/icons/plus';
 import X from 'lucide-react-native/icons/x';
 import { Button, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
-import { NavigationShell, sidebarWidth, useSidebarLayout, type ShellNavigation, type WorkspaceTab } from './NavigationShell';
+import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { dispatchKey } from './dispatch';
 import { IssueDetailScroll } from './IssueDetailScroll';
@@ -32,6 +33,7 @@ type RelatedBack = { id: string; scope?: IssueScope; y: number };
 export type WorkspaceNavigation = {
   selected?: string;
   accountOpen?: boolean;
+  accountReturnsToWorkspace?: boolean;
   detail?: {
     workspaceId: string;
     workspaceSlug: string;
@@ -60,16 +62,34 @@ export type WorkspaceNavigation = {
 };
 const minimumSplitWidth = 760;
 
+type WorkspaceHeader = {
+  scope: string;
+  tab: WorkspaceTab;
+  title: string;
+  projectName?: string;
+  backLabel?: string;
+  dispatching: boolean;
+  creating: boolean;
+  createBusy: boolean;
+  canCreate: boolean;
+};
+
+type WorkspaceActions = {
+  back: () => boolean;
+  navigate: (tab: WorkspaceTab) => void;
+  createIssue: () => void;
+};
+
 function WorkspaceHub({
-  workspace, origin, connection, userId, storageFor, navigation, shell, pageContent, onBackPage,
-  fontScale, usableWidth, splitWidth, invalidation, onInvalidate,
+  workspace, origin, connection, userId, storageFor, navigation, scope, showingWorkspace, ref, onHeader,
+  fontScale, contentWidth, splitWidth, invalidation, onInvalidate,
 }: {
   workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
-  navigation?: WorkspaceNavigation; shell: ShellNavigation; pageContent: ReactNode; onBackPage: () => boolean;
-  fontScale: number; usableWidth: number; splitWidth: number; invalidation: number; onInvalidate: () => void;
+  navigation?: WorkspaceNavigation; scope: string; showingWorkspace: boolean;
+  ref: Ref<WorkspaceActions>; onHeader: (header: WorkspaceHeader) => void;
+  fontScale: number; contentWidth: number; splitWidth: number; invalidation: number; onInvalidate: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  const showingWorkspace = !shell.accountOpen && !shell.pickerOpen;
   const previous = navigation?.detail;
   const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
   const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
@@ -79,7 +99,6 @@ function WorkspaceHub({
   const teamPage = teamVisit?.page;
   const teamScroll = useRef<IssueDetailScroll>(null);
   const teamCatalogY = useRef(restored?.teamCatalogY ?? 0);
-  const contentWidth = usableWidth - (shell.layout.docked ? sidebarWidth : 0);
   const split = tab === 'issues' && contentWidth >= splitWidth;
   const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
   const [query, setQuery] = useState(restored?.query ?? '');
@@ -177,7 +196,6 @@ function WorkspaceHub({
 
   const back = useCallback(() => {
     if (dispatching || createBusy) return true;
-    if (!showingWorkspace) return onBackPage();
     if (creating) {
       Keyboard.dismiss();
       setCreating(false);
@@ -216,10 +234,9 @@ function WorkspaceHub({
       setTab(fromSearch ? 'search' : 'projects');
       setFromSearch(false);
       listOffset.current = 0;
-    } else shell.onSwitch();
+    } else return false;
     return true;
-  }, [dispatching, createBusy, showingWorkspace, onBackPage, creating, runId, issueId, projectId, fromSearch,
-    relatedBack, shell, tab, team, chatSession]);
+  }, [dispatching, createBusy, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, chatSession]);
 
   function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
@@ -356,26 +373,25 @@ function WorkspaceHub({
     : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
     tab === 'inbox' ? '返回收件箱' : tab === 'chat' ? '返回会话列表' :
     tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
-  function navigateFromShell(next: WorkspaceTab) {
-    if (!showingWorkspace) shell.onResume();
-    if (showingWorkspace || next !== tab) navigate(next);
-  }
-
-  const title = shell.accountOpen ? '你的账号' : shell.pickerOpen ? '选择工作区' : pageTitle;
-  const showBack = showingWorkspace && !creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) ||
+  const showBack = !creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) ||
     (!issueId && fromSearch) || (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession));
+  const projectName = project.data?.title;
+  const canCreate = !creating && tab === 'issues' && listVisible && !runId && !projectId;
+  useImperativeHandle(ref, () => ({
+    back,
+    navigate: (next) => { if (showingWorkspace || next !== tab) navigate(next); },
+    createIssue: () => { Keyboard.dismiss(); setCreating(true); },
+  }));
+  // The scoped pages can unmount as directory access changes. The shell and account form stay mounted.
+  useLayoutEffect(() => {
+    onHeader({
+      scope, tab, title: pageTitle, projectName, backLabel: showBack ? backLabel : undefined,
+      dispatching, creating, createBusy, canCreate,
+    });
+  }, [onHeader, scope, tab, pageTitle, projectName, showBack, backLabel, dispatching, creating, createBusy, canCreate]);
+
   return (
-    <NavigationShell navigation={shell} title={title} workspaceName={workspace.name}
-      projectName={showingWorkspace ? project.data?.title : undefined} tab={tab} locked={dispatching}
-      onNavigate={navigateFromShell} onBack={back}
-      leading={creating ? <IconButton label="关闭新建议题" icon={X} onPress={back} disabled={createBusy} /> : undefined}
-      actions={<>
-        {showingWorkspace && !creating && tab === 'issues' && listVisible && !runId && !projectId &&
-          <IconButton label="新建议题" icon={Plus} disabled={dispatching}
-            onPress={() => { Keyboard.dismiss(); setCreating(true); }} />}
-        {showBack && <IconButton label={backLabel} icon={ArrowLeft} disabled={dispatching} onPress={back} />}
-      </>}>
-      {pageContent}
+    <>
       {creating && <CreateIssueScreen scope={creationScope} onCreated={showCreated} onBusy={setCreateBusy} />}
       <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating}
@@ -465,7 +481,7 @@ function WorkspaceHub({
           </IssueDetailScroll>
         )}
       </View>
-    </NavigationShell>
+    </>
   );
 }
 
@@ -488,9 +504,11 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const splitWidth = minimumSplitWidth + Math.max(0, fontScale - 1) * 120;
   const layout = useSidebarLayout(usableWidth, splitWidth);
   const [accountOpen, setAccountOpen] = useState(() => !!account && (navigation?.accountOpen ?? true));
-  const [picking, setPicking] = useState(false);
+  const [accountReturnsToWorkspace, setAccountReturnsToWorkspace] = useState(navigation?.accountReturnsToWorkspace ?? false);
+  const [pickerReturn, setPickerReturn] = useState<'account' | 'workspace'>();
   const [workspaceVisited, setWorkspaceVisited] = useState(!accountOpen);
-  const pickerFromAccount = useRef(false);
+  const workspaceActions = useRef<WorkspaceActions>(null);
+  const [workspaceHeader, setWorkspaceHeader] = useState<WorkspaceHeader>();
   const [selected, setSelected] = useState(navigation?.selected ?? '');
   const [invalidation, setInvalidation] = useState(0);
   const [storageError, setStorageError] = useState(false);
@@ -535,9 +553,15 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
     if (!open) account?.onLeave();
   }
 
+  function setAccountReturn(returnsToWorkspace: boolean) {
+    if (navigation) navigation.accountReturnsToWorkspace = returnsToWorkspace;
+    setAccountReturnsToWorkspace(returnsToWorkspace);
+  }
+
   function resumeWorkspace() {
     setWorkspaceVisited(true);
-    setPicking(false);
+    setPickerReturn(undefined);
+    setAccountReturn(false);
     showAccount(false);
   }
 
@@ -559,38 +583,53 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   }
 
   function openWorkspacePicker() {
-    if (!picking) pickerFromAccount.current = accountOpen;
+    setPickerReturn((current) => current ?? (accountOpen || !activeWorkspace ? 'account' : 'workspace'));
     setWorkspaceVisited(true);
-    setPicking(true);
     showAccount(false);
   }
 
-  function openAccount() {
-    if (!account) { onClose?.(); return; }
-    setPicking(false);
-    showAccount(true);
-  }
-
-  function backPage(): boolean {
-    if (accountOpen) {
-      if (account?.onBack()) return true;
-      if (!activeWorkspace) return false;
-      resumeWorkspace();
-      return true;
+  function openAccount(returnsToWorkspace: boolean): boolean {
+    if (!account) {
+      onClose?.();
+      return !!onClose;
     }
-    if (picking && activeWorkspace && !pickerFromAccount.current) resumeWorkspace();
-    else openAccount();
+    setAccountReturn(returnsToWorkspace);
+    setPickerReturn(undefined);
+    showAccount(true);
     return true;
   }
 
-  const pickerOpen = !accountOpen && (picking || !activeWorkspace);
+  const pickerOpen = !accountOpen && (!!pickerReturn || !activeWorkspace);
+  const showingWorkspace = !accountOpen && !pickerOpen;
+  function back(): boolean {
+    if (accountOpen) {
+      if (account?.onBack()) return true;
+      if (!accountReturnsToWorkspace || !activeWorkspace) return false;
+      resumeWorkspace();
+      return true;
+    }
+    if (pickerOpen) {
+      if (pickerReturn === 'workspace' && activeWorkspace) {
+        resumeWorkspace();
+        return true;
+      }
+      return openAccount(accountReturnsToWorkspace);
+    }
+    return workspaceActions.current?.back() || openAccount(false);
+  }
+
+  const scope = activeWorkspace && dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug);
+  const header = scope && workspaceHeader?.scope === scope ? workspaceHeader : undefined;
   const shell = {
-    layout, accountOpen, pickerOpen, onSwitch: openWorkspacePicker, onAccount: openAccount, onResume: resumeWorkspace,
+    layout, accountOpen, pickerOpen, onSwitch: openWorkspacePicker,
+    onAccount: () => {
+      if (!accountOpen) openAccount(showingWorkspace || (pickerReturn === 'workspace' && !!activeWorkspace));
+    },
   };
   const pageContent = accountOpen ? account?.content(resumeWorkspace) : pickerOpen && (
     <ScrollView style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
-      <Button title={activeWorkspace && !pickerFromAccount.current ? '返回工作区' : '返回账号'}
-        secondary onPress={backPage} />
+      <Button title={activeWorkspace && pickerReturn === 'workspace' ? '返回工作区' : '返回账号'}
+        secondary onPress={back} />
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {selected && snapshot.data && !workspace && <Text accessibilityRole="alert" style={styles.notice}>
         当前账号无权访问，或资源已移除。
@@ -605,15 +644,29 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
     <WorkspaceFontSizeContext.Provider value={resolveFontSize}>
       <View style={styles.workspaceFrame}>
         {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
-        {activeWorkspace ? <WorkspaceHub key={dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug)}
-          workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
-          storageFor={storageFor} navigation={navigation} shell={shell} pageContent={pageContent}
-          onBackPage={backPage} fontScale={fontScale} usableWidth={usableWidth} splitWidth={splitWidth}
-          invalidation={invalidation} onInvalidate={onInvalidate} /> : (
-          <NavigationShell navigation={shell} title={accountOpen ? '你的账号' : '选择工作区'} onBack={backPage}>
-            {pageContent}
-          </NavigationShell>
-        )}
+        <NavigationShell navigation={shell} title={accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : header?.title ?? '工作区'}
+          workspaceName={activeWorkspace?.name} projectName={showingWorkspace ? header?.projectName : undefined}
+          tab={header?.tab} locked={header?.dispatching} onBack={back}
+          onNavigate={activeWorkspace ? (tab) => {
+            workspaceActions.current?.navigate(tab);
+            if (!showingWorkspace) resumeWorkspace();
+          } : undefined}
+          leading={showingWorkspace && header?.creating ?
+            <IconButton label="关闭新建议题" icon={X} onPress={back} disabled={header.createBusy} /> : undefined}
+          actions={showingWorkspace && header && <>
+            {header.canCreate && <IconButton label="新建议题" icon={Plus} disabled={header.dispatching}
+              onPress={() => workspaceActions.current?.createIssue()} />}
+            {header.backLabel && <IconButton label={header.backLabel} icon={ArrowLeft}
+              disabled={header.dispatching} onPress={back} />}
+          </>}>
+          {pageContent}
+          {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope}
+            showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader}
+            workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
+            storageFor={storageFor} navigation={navigation} fontScale={fontScale}
+            contentWidth={usableWidth - (layout.docked ? sidebarWidth : 0)} splitWidth={splitWidth}
+            invalidation={invalidation} onInvalidate={onInvalidate} />}
+        </NavigationShell>
       </View>
     </WorkspaceFontSizeContext.Provider>
   );
