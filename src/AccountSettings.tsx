@@ -1,0 +1,83 @@
+import { useContext, useState } from 'react';
+import { Keyboard, ScrollView, useWindowDimensions, View } from 'react-native';
+import ArrowRight from 'lucide-react-native/icons/arrow-right';
+import LogOut from 'lucide-react-native/icons/log-out';
+import UserRound from 'lucide-react-native/icons/user-round';
+import type { User } from './auth';
+import { Button, Text, ThemeContext, UiIcon } from './controls';
+import { ServiceCard, ServiceForm, SessionNotice } from './ServiceControls';
+import type { PreviewSession, SessionStorage } from './session';
+import { WorkspaceScreen, type WorkspaceNavigation } from './WorkspaceScreen';
+
+export function AccountSettings({ user, state, session, storageFor, navigation }: {
+  user: User; state: ReturnType<PreviewSession['snapshot']>; session: PreviewSession;
+  storageFor: (key: string) => SessionStorage; navigation: WorkspaceNavigation;
+}) {
+  const { colors, styles } = useContext(ThemeContext);
+  const { width, height } = useWindowDimensions();
+  const { origin, busy, notice } = state;
+  const [connection] = useState(() => session.workspaceConnection());
+  const [editing, setEditing] = useState(false);
+
+  function cancelEdit() {
+    Keyboard.dismiss();
+    setEditing(false);
+  }
+
+  const account = {
+    onLeave: cancelEdit,
+    onBack: () => {
+      if (!editing) return false;
+      if (!busy) cancelEdit();
+      return true;
+    },
+    content: (openWorkspace: () => void) => (
+      <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.page, width < 360 && styles.narrowPage]}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" scrollsChildToFocus>
+        <View style={[styles.content, height < 520 && styles.shortContent]}>
+          {editing ? (
+            <>
+              <View style={styles.heading}>
+                <Text accessibilityRole="header" style={styles.detailTitle}>更改服务地址</Text>
+                <Text style={styles.body}>连接到其他服务后，需要重新登录。</Text>
+              </View>
+              <ServiceForm origin={origin} busy={busy} onCancel={cancelEdit} onSave={async (value) => {
+                Keyboard.dismiss();
+                if (await session.changeOrigin(value)) setEditing(false);
+              }} />
+            </>
+          ) : (
+            <>
+              <View style={styles.account}>
+                <UiIcon icon={UserRound} color={colors.muted} />
+                <View style={styles.accountDetails}>
+                  <Text style={styles.name}>{user.name || user.email}</Text>
+                  {!!user.name && user.email !== user.name && <Text style={styles.body}>{user.email}</Text>}
+                </View>
+              </View>
+              <ServiceCard origin={origin} busy={busy} onEdit={() => setEditing(true)} />
+              <View style={styles.form}>
+                <Button title="查看工作区" icon={ArrowRight} disabled={busy} onPress={openWorkspace} />
+                {notice && notice !== 'address' && notice !== 'sessionChange' &&
+                  <Button title="重试检查" secondary disabled={busy} onPress={() => { void session.refresh(true); }} />}
+                <View style={styles.accountActions}>
+                  <Button title="退出登录" icon={LogOut} testID="logout" secondary disabled={busy}
+                    onPress={() => { void session.logout(); }} />
+                </View>
+              </View>
+            </>
+          )}
+          {editing && <SessionNotice notice={notice === 'address' ? notice : undefined} />}
+        </View>
+      </ScrollView>
+    ),
+  };
+
+  return (
+    <>
+      <SessionNotice notice={notice === 'address' ? undefined : notice} />
+      <WorkspaceScreen connection={connection} userId={user.id} origin={origin} storageFor={storageFor}
+        navigation={navigation} account={account} />
+    </>
+  );
+}

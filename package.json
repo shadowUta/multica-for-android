@@ -1,6 +1,6 @@
 {
   "name": "multica-android-preview",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "private": true,
   "type": "module",
   "main": "index.ts",
@@ -30,9 +30,11 @@
     "expo-build-properties": "57.0.22",
     "expo-secure-store": "57.0.4",
     "expo-system-ui": "57.0.4",
+    "lucide-react-native": "1.82.0",
     "react": "19.2.3",
     "react-native": "0.86.3",
-    "react-native-safe-area-context": "5.7.0"
+    "react-native-safe-area-context": "5.7.0",
+    "react-native-svg": "15.15.4"
   },
   "devDependencies": {
     "@jest/globals": "29.7.0",

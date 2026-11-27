@@ -40,7 +40,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   getItem.mockReset();
   setItem.mockReset();
-  getItem.mockResolvedValue(JSON.stringify({ origin }));
+  getItem.mockImplementation(async (key) => key === 'multica.preview.session.v1' ? JSON.stringify({ origin }) : null);
   setItem.mockResolvedValue(undefined);
 });
 
@@ -157,6 +157,37 @@ test('shows a native write error and keeps the account visible when logout fails
   expect(screen.getByText('Test Account')).toBeOnTheScreen();
   expect(screen.queryByLabelText('邮箱')).not.toBeOnTheScreen();
   expect(setItem).toHaveBeenCalledWith('multica.preview.session.v1', JSON.stringify({ origin }));
+});
+
+test('keeps account navigation usable with an empty workspace directory and leaves it on session expiry', async () => {
+  let expired = false;
+  getItem.mockImplementation(async (key) => key === 'multica.preview.session.v1'
+    ? JSON.stringify({ origin, token: 'empty-token', userId: account.id }) : null);
+  fetchMock.mockImplementation(async (url) => {
+    if (url === origin + '/api/me') return reply(account);
+    if (url === origin + '/api/workspaces') return expired ? reply({}, 401) : reply([]);
+    throw new Error('Unexpected request ' + url);
+  });
+  render(<App />);
+  await screen.findByRole('header', { name: '你的账号' });
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  expect(screen.getByRole('button', { name: '账号与设置', selected: true })).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: '聊天' })).toBeDisabled();
+  fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
+  await screen.findByText('当前账号暂无可访问的工作区。');
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  expect(screen.getByRole('button', { name: '切换工作区', selected: true })).toBeOnTheScreen();
+  fireEvent.press(screen.getByRole('button', { name: '账号与设置' }));
+  expect(screen.getByText(account.name)).toBeOnTheScreen();
+
+  fireEvent.press(screen.getByRole('button', { name: '查看工作区' }));
+  await screen.findByText('当前账号暂无可访问的工作区。');
+  expired = true;
+  fireEvent.press(screen.getByRole('button', { name: '刷新' }));
+  await screen.findByRole('header', { name: '邮箱登录' });
+  expect(screen.getByText('会话已失效，请重新登录。')).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: '打开导航' })).not.toBeOnTheScreen();
+  expect(screen.queryByText(account.name)).not.toBeOnTheScreen();
 });
 
 test('opens scoped Runtime and agent data and clears it when access is revoked', async () => {
@@ -512,6 +543,17 @@ test('updates measured text and retains the Android run when native font size ch
     emitNativeChange();
     expect(screen.getByTestId('workspace-sidebar')).toBeOnTheScreen();
     expect(status).toHaveStyle({ fontSize: 19 });
+
+    fireEvent.press(screen.getByRole('button', { name: '账号与设置' }));
+    expect(screen.getByRole('header', { name: '你的账号' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '账号与设置', selected: true })).toBeVisible();
+    expect(screen.queryByRole('header', { name: '运行状态 · 成功' })).not.toBeOnTheScreen();
+    fireEvent.press(screen.getByRole('button', { name: '收起侧栏' }));
+    fireEvent.press(screen.getByRole('button', { name: '展开侧栏' }));
+    fireEvent.press(screen.getByRole('button', { name: '议题' }));
+    expect(screen.getByRole('header', { name: '运行状态 · 成功' })).toBeVisible();
+    expect(screen.getByTestId('issue-detail-pane')).toBe(pane);
+    expect(screen.getByLabelText('搜索议题')).toHaveProp('value', 'font');
 
     app.unmount();
     expect(listeners.size).toBe(0);
