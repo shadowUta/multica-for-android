@@ -242,6 +242,8 @@ test('keeps the service field mounted through directory recovery and discards th
   const otherAccount = { ...account, id: 'other-account', name: 'Other account' };
   let release = (_response: ReturnType<typeof reply>) => {};
   let directory = new Promise<ReturnType<typeof reply>>((resolve) => { release = resolve; });
+  let releaseRefresh = (_response: ReturnType<typeof reply>) => {};
+  const sessionRefresh = new Promise<ReturnType<typeof reply>>((resolve) => { releaseRefresh = resolve; });
   const foreground = new Set<() => void>();
   jest.spyOn(AppState, 'addEventListener').mockImplementation((type, handler) => {
     const activate = () => handler('active');
@@ -256,7 +258,7 @@ test('keeps the service field mounted through directory recovery and discards th
   fetchMock.mockImplementation(async (url) => {
     if (url === origin + '/api/me') return reply(account);
     if (url === origin + '/api/workspaces') return directory;
-    if (url === origin + '/api/auth/refresh') return reply({ renewed: false, check_again_in_seconds: 60 });
+    if (url === origin + '/api/auth/refresh') return sessionRefresh;
     if (url === other + '/auth/verify-code') return reply({ token: 'other-token', user: otherAccount });
     if (url === other + '/api/me') return reply(otherAccount);
     return reply([]);
@@ -279,12 +281,15 @@ test('keeps the service field mounted through directory recovery and discards th
     expect(current).toBe(field);
     expect(current).toHaveDisplayValue(other);
     expect(current).toHaveStyle({ borderWidth: 2 });
+    expect(current).toHaveProp('editable', true);
   }
   await refreshDirectory([]);
   expect(screen.queryByText(workspace.name)).not.toBeOnTheScreen();
   await refreshDirectory([workspace]);
   expect(screen.getByText(workspace.name)).toBeOnTheScreen();
 
+  expect(screen.getByRole('button', { name: '保存服务地址' })).toBeDisabled();
+  await act(async () => { releaseRefresh(reply({ renewed: false, check_again_in_seconds: 60 })); });
   fireEvent.press(screen.getByRole('button', { name: '保存服务地址' }));
   await screen.findByRole('header', { name: '邮箱登录' });
   expect(screen.getByText(other)).toBeOnTheScreen();

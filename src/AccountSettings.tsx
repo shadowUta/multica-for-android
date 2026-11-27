@@ -18,10 +18,21 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
   const { origin, busy, notice } = state;
   const [connection] = useState(() => session.workspaceConnection());
   const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   function cancelEdit() {
     Keyboard.dismiss();
     setEditing(false);
+  }
+
+  async function saveOrigin(value: string) {
+    Keyboard.dismiss();
+    setSaving(true);
+    try {
+      if (await session.changeOrigin(value)) setEditing(false);
+    } finally {
+      setSaving(false);
+    }
   }
 
   const account = {
@@ -41,10 +52,8 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
                 <Text accessibilityRole="header" style={styles.detailTitle}>更改服务地址</Text>
                 <Text style={styles.body}>连接到其他服务后，需要重新登录。</Text>
               </View>
-              <ServiceForm origin={origin} busy={busy} onCancel={cancelEdit} onSave={async (value) => {
-                Keyboard.dismiss();
-                if (await session.changeOrigin(value)) setEditing(false);
-              }} />
+              <ServiceForm origin={origin} busy={busy || saving} editable={!saving}
+                onCancel={cancelEdit} onSave={saveOrigin} />
             </>
           ) : (
             <>

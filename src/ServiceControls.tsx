@@ -42,8 +42,8 @@ export function Field({ label, onFocus, onBlur, ...input }: TextInputProps & { l
   );
 }
 
-export function ServiceForm({ origin, busy, onCancel, onSave }: {
-  origin: string; busy: boolean; onCancel?: () => void; onSave: (draft: string) => void;
+export function ServiceForm({ origin, busy, editable = !busy, onCancel, onSave }: {
+  origin: string; busy: boolean; editable?: boolean; onCancel?: () => void; onSave: (draft: string) => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const [draft, setDraft] = useState(origin);
@@ -58,7 +58,7 @@ export function ServiceForm({ origin, busy, onCancel, onSave }: {
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
-        editable={!busy}
+        editable={editable}
         maxLength={512}
         returnKeyType="go"
         onSubmitEditing={() => { if (draft.trim() && !busy) onSave(draft); }}
