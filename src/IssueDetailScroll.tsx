@@ -1,7 +1,8 @@
 import { Component, createContext, createRef, type ReactNode } from 'react';
-import { Platform, ScrollView, type HostInstance, type ScrollViewProps } from 'react-native';
+import { AccessibilityInfo, Platform, ScrollView, type HostInstance, type ScrollViewProps } from 'react-native';
 
 export const RunOutputParagraphContext = createContext<(seq: number, node: HostInstance | null) => void>(() => {});
+export const FocusIssueContentContext = createContext<(node: HostInstance) => boolean>(() => false);
 
 type DetailProps = Pick<ScrollViewProps, 'style' | 'contentContainerStyle'> & {
   children: ReactNode;
@@ -117,6 +118,19 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
 
   getOffset = () => this.scroll.current?.getNativeScrollRef()?.scrollTop ?? 0;
 
+  private focusContent = (node: HostInstance) => {
+    const scroll = this.scroll.current?.getNativeScrollRef();
+    const rect = node.getBoundingClientRect?.();
+    if (!scroll?.getBoundingClientRect || !rect?.height) return false;
+    const viewport = scroll.getBoundingClientRect();
+    if (!viewport.height) return false;
+    const target = scroll.scrollTop + rect.top - viewport.top;
+    this.issueOffset = 0;
+    this.scroll.current?.scrollTo({ y: Math.max(0, target - 16), animated: false });
+    AccessibilityInfo.sendAccessibilityEvent?.(node, 'focus');
+    return true;
+  };
+
   private scrollToIssueOffset = () => {
     const scroll = this.scroll.current?.getNativeScrollRef();
     if (!scroll) return;
@@ -165,7 +179,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
         onScrollBeginDrag={this.startDragging}
         onScrollEndDrag={() => { this.dragging = false; }}>
         <RunOutputParagraphContext.Provider value={this.setParagraph}>
-          {this.props.children}
+          <FocusIssueContentContext.Provider value={this.focusContent}>{this.props.children}</FocusIssueContentContext.Provider>
         </RunOutputParagraphContext.Provider>
       </ScrollView>
     );

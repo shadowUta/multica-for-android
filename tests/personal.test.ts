@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AuthError } from '../src/auth.ts';
-import { listComments } from '../src/comments.ts';
+import { listComments, locateDiscussionComment } from '../src/comments.ts';
 import { listChatSessions, markNotificationRead, readChatPage, readInbox } from '../src/personal.ts';
 import type { WorkspaceConnection } from '../src/workspaces.ts';
 
@@ -91,4 +91,43 @@ test('a notification opens the bounded thread projection, including replies with
   const thread = await listComments(connection, workspace, 'issue', undefined, 'reply');
   assert.equal(thread.comments[1].content, 'Reply');
   assert.equal(thread.next?.id, 'reply');
+});
+
+test('an old linked reply is found through exact cursors, and deleted targets cannot publish their body', async () => {
+  const before = '2026-11-27T00:00:00.000123Z';
+  const paths: string[] = [];
+  let deleted = false;
+  const root = { id: 'root', issue_id: 'issue', content: 'Root' };
+  const connection = mock(async (path, _method, _slug, _body, headers) => {
+    paths.push(path);
+    if (path.includes('before_id=newer')) {
+      return [root, { ...root, id: 'target', parent_id: 'root', content: 'Old reply', deleted_at: deleted ? when : null }];
+    }
+    headers?.(new Headers({ 'X-Multica-Next-Before': before, 'X-Multica-Next-Before-Id': 'newer' }));
+    return [root, { ...root, id: 'newer', parent_id: 'root' }];
+  });
+  const found = await locateDiscussionComment(connection, workspace, 'issue', 'target', [], () => {});
+  assert.equal(found.comments[1].content, 'Old reply');
+  assert.equal(found.lookupPath?.[0].before, before);
+  assert.match(paths[1], /before=2026-11-27T00%3A00%3A00.000123Z&before_id=newer$/);
+  deleted = true;
+  await assert.rejects(locateDiscussionComment(connection, workspace, 'issue', 'target', [], () => {}), { kind: 'missing' });
+});
+
+test('thread lookup bounds continuation and stops reading after its scope changes', async () => {
+  let calls = 0;
+  const connection = mock(async (_path, _method, _slug, _body, headers) => {
+    calls++;
+    headers?.(new Headers({ 'X-Multica-Next-Before': when, 'X-Multica-Next-Before-Id': 'reply-' + calls }));
+    return [{ id: 'root', issue_id: 'issue', content: 'Root' }];
+  });
+  const page = await locateDiscussionComment(connection, workspace, 'issue', 'target', [], () => {});
+  assert.equal(page.lookupLimit, true);
+  assert.equal(page.lookupPath?.length, calls - 1);
+  assert.equal(calls, 12);
+  calls = 0;
+  await assert.rejects(locateDiscussionComment(connection, workspace, 'issue', 'target', [], () => {
+    if (calls) throw new AuthError('sessionChange');
+  }), { kind: 'sessionChange' });
+  assert.equal(calls, 1);
 });

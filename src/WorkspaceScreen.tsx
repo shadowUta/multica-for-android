@@ -115,6 +115,7 @@ function WorkspaceHub({
   const previous = navigation?.detail;
   const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
   const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
+  const [personalVisited, setPersonalVisited] = useState(() => ({ inbox: tab === 'inbox', chat: tab === 'chat' }));
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
   const teamPage = teamVisit?.page;
@@ -322,6 +323,9 @@ function WorkspaceHub({
   }
 
   function navigate(next: WorkspaceTab) {
+    if ((next === 'inbox' || next === 'chat') && !personalVisited[next]) {
+      setPersonalVisited({ ...personalVisited, [next]: true });
+    }
     if (next === 'issues' && projectId) browseIssues('');
     else if (next !== tab) {
       setTab(next);
@@ -555,14 +559,15 @@ function WorkspaceHub({
         {split && !issueId && projectAvailable && <View style={styles.emptyDetail}>
           <Text style={styles.body}>选择议题以查看详情</Text>
         </View>}
-        {tab === 'inbox' && <InboxScreen workspace={workspace} connection={connection} userId={userId}
-          invalidation={invalidation} fontScale={fontScale} visible={!issueId} onIssue={(notification) => {
+        {personalVisited.inbox && <InboxScreen workspace={workspace} connection={connection} userId={userId}
+          invalidation={invalidation} fontScale={fontScale} visible={tab === 'inbox' && !issueId} onIssue={(notification) => {
             if (!notification.issueId) return;
             openIssue(notification.issueId, notification.projectId);
             setInboxComment(notification.commentId ?? '');
           }} />}
-        {tab === 'chat' && <ChatScreen workspace={workspace} connection={connection} userId={userId}
-          invalidation={invalidation} fontScale={fontScale} sessionId={chatSession} onOpen={setChatSession} />}
+        {personalVisited.chat && <ChatScreen workspace={workspace} connection={connection} userId={userId}
+          invalidation={invalidation} fontScale={fontScale} visible={tab === 'chat'}
+          sessionId={chatSession} onOpen={setChatSession} />}
         {tab === 'devices' && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
@@ -666,7 +671,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   return (
     <View style={styles.workspaceFrame}>
       {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
-      {activeWorkspace ? <WorkspaceHub key={activeWorkspace.id + ':' + activeWorkspace.slug}
+      {activeWorkspace ? <WorkspaceHub key={dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug)}
         workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
         storageFor={storageFor} navigation={navigation}
         onSwitch={switchWorkspace} onClose={onClose} invalidation={invalidation} onInvalidate={onInvalidate} /> : (

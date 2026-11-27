@@ -6,13 +6,14 @@ import { IssueDetailScroll } from './IssueDetailScroll';
 import {
   inboxLimit, listChatSessions, markNotificationRead, readChatPage, readInbox, type ChatCursor, type InboxNotification,
 } from './personal';
-import { isAccessError, isRetryableReadError, useRead } from './useRead';
+import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 type Scope = {
   connection: WorkspaceConnection; workspace: Workspace; userId: string; invalidation: number; fontScale: number;
 };
 const listPageSize = 20;
+type ReadMark = { phase: 'submitting' | 'checking' | 'confirmed' | 'denied'; changed?: number };
 
 function PageButtons({ page, next, loading, onPage }: {
   page: number; next: boolean; loading: boolean; onPage: (page: number) => void;
@@ -30,66 +31,83 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
   visible: boolean; onIssue: (notification: InboxNotification) => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  const read = useCallback(() => readInbox(connection, workspace, userId), [connection, workspace, userId]);
+  const marks = useRef(new Map<string, ReadMark>());
+  const [readMarks, setReadMarks] = useState(marks.current);
+  const read = useCallback(async () => {
+    const checking = marks.current;
+    return { ...await readInbox(connection, workspace, userId), checking };
+  }, [connection, workspace, userId]);
   const snapshot = useRead(read, 20_000, invalidation);
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [writing, setWriting] = useState(false);
-  const [receipt, setReceipt] = useState<{ id: string; message: string }>();
   const scope = useRef<typeof read>(undefined);
-  const pending = useRef(false);
   const scroll = useRef<IssueDetailScroll>(null);
   const listOffset = useRef(0);
   const { refresh, revoke } = snapshot;
 
   useLayoutEffect(() => {
     scope.current = read;
-    pending.current = false;
+    marks.current = new Map();
+    setReadMarks(marks.current);
     return () => { scope.current = undefined; };
   }, [read]);
+
+  function ownMark(id: string, mark: ReadMark) {
+    marks.current = new Map(marks.current).set(id, mark);
+    setReadMarks(marks.current);
+  }
+
+  const data = snapshot.data;
+  useLayoutEffect(() => {
+    if (!data || snapshot.error) return;
+    let reconciled: Map<string, ReadMark> | undefined;
+    for (const item of data.notifications) {
+      const mark = data.checking.get(item.id);
+      if (!item.read || item.issueId || mark?.phase !== 'checking' || marks.current.get(item.id) !== mark) continue;
+      reconciled ??= new Map(marks.current);
+      reconciled.set(item.id, { ...mark, phase: 'confirmed' });
+    }
+    if (!reconciled) return;
+    marks.current = reconciled;
+    setReadMarks(reconciled);
+  }, [data, snapshot.error]);
 
   const all = snapshot.data?.notifications;
   const index = Math.min(page, Math.max(0, Math.ceil((all?.length ?? 0) / listPageSize) - 1));
   const items = all?.slice(index * listPageSize, (index + 1) * listPageSize);
   const candidate = items?.find((item) => item.id === confirm && !item.issueId && !item.read);
   useLayoutEffect(() => {
-    if (snapshot.error || (confirm && !candidate)) setConfirm('');
+    if (!visible || snapshot.error || (confirm && !candidate)) setConfirm('');
     if (all && index !== page) {
       setPage(index);
       listOffset.current = 0;
       scroll.current?.scrollToTop();
     }
-  }, [snapshot.error, confirm, candidate, all, index, page]);
+  }, [visible, snapshot.error, confirm, candidate, all, index, page]);
 
   async function mark() {
-    if (!candidate || pending.current || scope.current !== read || snapshot.loading || snapshot.error) return;
-    pending.current = true;
-    setWriting(true);
+    if (!visible || !candidate || scope.current !== read || snapshot.loading || snapshot.error) return;
+    const previous = marks.current.get(candidate.id);
+    if (previous && previous.phase !== 'denied') return;
+    const current = snapshot.getCurrent().result;
+    if (!current || !('data' in current) ||
+        !current.data.notifications.some((item) => item.id === candidate.id && !item.read && !item.issueId)) return;
+    ownMark(candidate.id, { phase: 'submitting' });
     setConfirm('');
-    setReceipt(undefined);
     try {
       const changed = await markNotificationRead(connection, workspace, userId, candidate);
       if (scope.current !== read) return;
-      const reread = await refresh();
-      if (scope.current !== read || !reread || (('error' in reread) && !isRetryableReadError(reread.error))) return;
-      setReceipt({ id: candidate.id, message: `服务端已确认，更新了 ${changed} 条通知。` });
+      ownMark(candidate.id, { phase: 'checking', changed });
     } catch (cause) {
       if (scope.current !== read) return;
       const kind = cause instanceof AuthError ? cause.kind : 'protocol';
       if (isAccessError(kind)) revoke(kind);
-      const reread = await refresh();
-      if (scope.current !== read || !reread) return;
-      const current = 'data' in reread && reread.data.notifications.find((item) => item.id === candidate.id);
-      setReceipt({ id: candidate.id, message: isAccessError(kind) ? '服务端拒绝了标记已读。' :
-        current && current.read ? '重新读取后已确认这条通知为已读。' :
-          '未能确认标记结果。刷新后可核对当前状态。' });
-    } finally {
-      if (scope.current === read) {
-        pending.current = false;
-        setWriting(false);
-      }
+      ownMark(candidate.id, { phase: isAccessError(kind) ? 'denied' : 'checking' });
     }
+    // Reconcile using a new owner-scoped list and count. An uncertain result
+    // stays locked across tab visits and later refreshes never repeat the POST.
+    void refresh();
   }
 
   if (!visible) return null;
@@ -100,9 +118,16 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
     {all?.length === 0 && <Text style={styles.body}>收件箱暂无通知。</Text>}
     {items?.map((item) => {
       const active = expanded === item.id;
+      const markState = readMarks.get(item.id);
+      const canMark = !item.issueId && !item.read && (!markState || markState.phase === 'denied');
+      const receipt = markState?.phase === 'submitting' ? '正在提交已读请求…' :
+        markState?.phase === 'checking' ? '正在核对已读状态。可刷新收件箱重新核对。' :
+        markState?.phase === 'denied' ? '服务端拒绝了标记已读。' :
+        markState?.phase === 'confirmed' ? markState.changed === undefined ? '重新读取后已确认这条通知为已读。' :
+          `服务端已确认，更新了 ${markState.changed} 条通知。` : undefined;
       return <View key={item.id} style={styles.form}>
-        <Pressable accessibilityRole="button" accessibilityState={item.issueId ? { disabled: !!snapshot.error || writing } :
-          { expanded: active, disabled: writing }} disabled={writing || (!!item.issueId && !!snapshot.error)}
+        <Pressable accessibilityRole="button" accessibilityState={item.issueId ? { disabled: !!snapshot.error } :
+          { expanded: active }} disabled={!!item.issueId && !!snapshot.error}
           style={({ pressed }) => [styles.listRow, pressed && styles.pressed]} onPress={() => {
             if (item.issueId) {
               listOffset.current = scroll.current?.getOffset() ?? 0;
@@ -117,17 +142,17 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
           <Text style={styles.rowCaption}>{displayTime(item.createdAt)}</Text>
         </Pressable>
         {active && !!item.body && <Text selectable style={styles.body}>{item.body}</Text>}
-        {active && !item.read && confirm !== item.id && <Button title="标记此通知为已读" secondary
-          disabled={snapshot.loading || !!snapshot.error || writing} onPress={() => setConfirm(item.id)} />}
-        {active && confirm === item.id && <View style={styles.actions}>
-          <Button title="确认标记已读" disabled={snapshot.loading || !!snapshot.error || writing} onPress={() => void mark()} />
+        {active && canMark && confirm !== item.id && <Button title="标记此通知为已读" secondary
+          disabled={snapshot.loading || !!snapshot.error} onPress={() => setConfirm(item.id)} />}
+        {active && canMark && confirm === item.id && <View style={styles.actions}>
+          <Button title="确认标记已读" disabled={snapshot.loading || !!snapshot.error} onPress={() => void mark()} />
           <Button title="取消" secondary onPress={() => setConfirm('')} />
         </View>}
-        {active && receipt?.id === item.id && <Text accessibilityLiveRegion="polite" style={styles.body}>{receipt.message}</Text>}
+        {active && receipt && <Text accessibilityLiveRegion="polite" style={styles.body}>{receipt}</Text>}
       </View>;
     })}
     <PageButtons page={index} next={!!all && (index + 1) * listPageSize < all.length}
-      loading={snapshot.loading || !!snapshot.error || writing} onPage={(value) => {
+      loading={snapshot.loading || !!snapshot.error} onPage={(value) => {
         setPage(value);
         setExpanded('');
         setConfirm('');
@@ -138,16 +163,56 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
   </IssueDetailScroll>;
 }
 
-export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen }: Scope & {
-  sessionId: string; onOpen: (id: string) => void;
+export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen, visible = true }: Scope & {
+  sessionId: string; onOpen: (id: string) => void; visible?: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
-  const read = useCallback(() => listChatSessions(connection, workspace, userId), [connection, workspace, userId]);
+  const denied = useRef(new Map<string, symbol>());
+  const [blocked, setBlocked] = useState(denied.current);
+  const read = useCallback(async () => {
+    const observed = denied.current;
+    const sessions = await listChatSessions(connection, workspace, userId);
+    const verified = new Map<string, symbol>();
+    for (const session of sessions) {
+      const token = observed.get(session.id);
+      if (!token || denied.current.get(session.id) !== token) continue;
+      try {
+        // A cached directory may still advertise a session whose history was denied.
+        await readChatPage(connection, workspace, userId, session.id);
+        verified.set(session.id, token);
+      } catch (cause) {
+        if (cause instanceof AuthError && (cause.kind === 'signedOut' || cause.kind === 'sessionChange')) throw cause;
+      }
+    }
+    return { sessions, verified };
+  }, [connection, workspace, userId]);
   const snapshot = useRead(read, 20_000, invalidation);
+  const { refresh } = snapshot;
+  const onDenied = useCallback((id: string) => {
+    denied.current = new Map(denied.current).set(id, Symbol());
+    setBlocked(denied.current);
+    void refresh();
+  }, [refresh]);
+  useLayoutEffect(() => {
+    denied.current = new Map();
+    setBlocked(denied.current);
+  }, [read]);
+  useLayoutEffect(() => {
+    if (!snapshot.data || snapshot.error) return;
+    let next: Map<string, symbol> | undefined;
+    for (const [id, token] of snapshot.data.verified) {
+      if (denied.current.get(id) !== token) continue;
+      next ??= new Map(denied.current);
+      next.delete(id);
+    }
+    if (!next) return;
+    denied.current = next;
+    setBlocked(next);
+  }, [snapshot.data, snapshot.error]);
   const scroll = useRef<IssueDetailScroll>(null);
   const listOffset = useRef(0);
   const [page, setPage] = useState(0);
-  const all = snapshot.data;
+  const all = snapshot.data?.sessions.filter((item) => !blocked.has(item.id));
   const index = Math.min(page, Math.max(0, Math.ceil((all?.length ?? 0) / listPageSize) - 1));
   useLayoutEffect(() => {
     if (all && page !== index) {
@@ -157,12 +222,13 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
     }
   }, [all, index, page]);
 
+  if (!visible) return null;
   if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspace}
-    userId={userId} invalidation={invalidation} />;
+    userId={userId} invalidation={invalidation} onDenied={onDenied} />;
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
-    {all?.length === 0 && <Text style={styles.body}>当前账号暂无可见会话。</Text>}
+    {!snapshot.error && all?.length === 0 && <Text style={styles.body}>当前账号暂无可见会话。</Text>}
     {all?.slice(index * listPageSize, (index + 1) * listPageSize).map((item) => (
       <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ disabled: !!snapshot.error }}
         disabled={!!snapshot.error} style={({ pressed }) => [styles.listRow, pressed && styles.pressed]}
@@ -185,8 +251,8 @@ function displayTime(value: string) {
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
 }
 
-function ChatHistory({ connection, workspace, userId, invalidation, sessionId }: Omit<Scope, 'fontScale'> & {
-  sessionId: string;
+function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied }: Omit<Scope, 'fontScale'> & {
+  sessionId: string; onDenied: (id: string) => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const scroll = useRef<ScrollView>(null);
@@ -195,6 +261,9 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId }:
   const read = useCallback(() => readChatPage(connection, workspace, userId, sessionId, cursor),
     [connection, workspace, userId, sessionId, cursor]);
   const snapshot = useRead(read, 20_000, invalidation);
+  useLayoutEffect(() => {
+    if (isAccessError(snapshot.error)) onDenied(sessionId);
+  }, [snapshot.error, onDenied, sessionId]);
   const { data } = snapshot;
   const next = data?.next;
   const canGoOlder = next && !pages.some((page) => page.id === next.id);
