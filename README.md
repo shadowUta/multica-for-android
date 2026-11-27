@@ -2,6 +2,8 @@
 
 版本 0.4.17（versionCode 34），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、项目与议题读取、创建、派发及状态同步需要能访问 Multica 服务。
 
+默认构建的评论与回复提供预览。隔离验收构建使用 `EXPO_PUBLIC_AETHERA35_COMMENT_ORIGIN` 与 `EXPO_PUBLIC_AETHERA35_COMMENT_WORKSPACE` 绑定获准的 HTTPS 回环地址和工作区 ID。绑定工作区的成员可在议题详情预览并确认发送，发送结果不明时可返回同一议题核对回执。状态工作流提供预览。
+
 ## 安装与测试
 
 1. 下载 AETHERA-35 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.4.17.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
