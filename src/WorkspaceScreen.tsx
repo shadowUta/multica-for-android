@@ -10,7 +10,7 @@ import X from 'lucide-react-native/icons/x';
 import { Button, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
 import { CreateIssueScreen } from './CreateIssueScreen';
-import { allowsCommentDelivery } from './commentDeployment';
+import { allowsCommentReceipts } from './commentDeployment';
 import { dispatchKey } from './dispatch';
 import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
@@ -457,7 +457,7 @@ function WorkspaceHub({
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
               runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
-              openCommentStorage={allowsCommentDelivery(origin, workspace.id) ? openCommentStorage : undefined}
+              openCommentStorage={allowsCommentReceipts(origin, workspace.id) ? openCommentStorage : undefined}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
               discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}
               resources={{ open: resourcesOpen, disabled: dispatching, onIssue: openRelated,

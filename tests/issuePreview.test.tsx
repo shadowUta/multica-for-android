@@ -15,8 +15,18 @@ const firstReplyPage = '/api/issues/issue/comments?thread=' + olderReplyId + '&t
   encodeURIComponent('2026-11-26T08:00:01.000Z') + '&before_id=00000000-0000-0000-0000-000000000000&summary=true';
 const parentPath = '/api/issues/issue/comments?thread=parent&tail=0&summary=true';
 
-function setup(role = 'member') {
-  const workspace = { id: 'workspace', slug: 'fixture', name: 'Fixture' };
+function setup(role = 'member', delivery?: 'synthetic' | 'readonly', legacy?: { content: string; parentId: string | null }) {
+  const origin = 'https://127.0.0.1:19483';
+  const scopeKey = 'test-comment-journal';
+  const legacyKey = '12345678-0000-4000-8000-000000000070';
+  const workspace = { id: delivery ? '12345678-0000-4000-8000-000000000040' : 'workspace', slug: 'fixture', name: 'Fixture' };
+  if (delivery) {
+    process.env.EXPO_PUBLIC_AETHERA35_COMMENT_ORIGIN = origin;
+    process.env.EXPO_PUBLIC_AETHERA35_COMMENT_WORKSPACE = workspace.id;
+  }
+  let journal = legacy ? JSON.stringify({ ...legacy, scope: scopeKey, key: legacyKey }) : 'null';
+  const sendGate: { beforeResponse?: () => Promise<void> } = {};
+  const writes: { content: string; parentId: string | null; key: string }[] = [];
   const issue = {
     id: 'issue', identifier: 'TEST-5', title: 'Fixture issue', status: 'todo', revision: 3,
     project_id: 'project', workspace_id: workspace.id, assignee_id: null, assignee_type: null,
@@ -40,7 +50,10 @@ function setup(role = 'member') {
   };
   const request = jest.fn<WorkspaceConnection['request']>(async (path, _method, _slug, _body, headers) => {
     if (service.offline) throw new AuthError('network');
-    if (path === '/api/workspaces/workspace/members') return [
+    if (path.includes('/comments/idempotent')) throw new AuthError('missing', {
+      status: 404, body: { error: 'no comment has been posted with this Idempotency-Key' },
+    });
+    if (path === `/api/workspaces/${workspace.id}/members`) return [
       { user_id: 'viewer', workspace_id: workspace.id, role: service.role },
       { user_id: 'author', workspace_id: workspace.id, role: 'member', name: 'Fixture author' },
     ];
@@ -64,6 +77,16 @@ function setup(role = 'member') {
     workspace, connection, userId: 'viewer', issueId: 'issue', projectId: 'project', runId: '',
     onRun: jest.fn(), invalidation: 0, dispatchStorage: { read: async () => null, write: async () => {} },
     storageKey: 'fixture', devicesFresh: true, setDispatching: jest.fn(),
+    openCommentStorage: delivery ? () => ({
+      origin, key: scopeKey, storage: { read: async () => journal, write: async (value: string) => { journal = value; } },
+      submit: delivery === 'synthetic' ? async (draft, key) => {
+        writes.push({ ...draft, key });
+        await sendGate.beforeResponse?.();
+        issue.revision++;
+        return { id: 'saved', issue_id: issue.id, author_id: 'viewer', author_type: 'member',
+          content: draft.content, parent_id: draft.parentId, type: 'comment' };
+      } : undefined,
+    }) : undefined,
     onInvalidate: () => rerender(),
     devices: { agents: [{ id: 'reviewer', name: 'Review agent', runtimeId: '', callable: false }], runtimes: [] },
   };
@@ -81,13 +104,69 @@ function setup(role = 'member') {
     const button = await app.findByRole('button', { name });
     await act(async () => { fireEvent.press(button); });
   }
-  return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection, parentRow };
+  return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection, parentRow,
+    writes, sendGate, journal: () => JSON.parse(journal), legacyKey };
 }
 
 const initialAppState = AppState.currentState;
 afterEach(() => {
   AppState.currentState = initialAppState;
   jest.useRealTimers();
+});
+
+async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = true) {
+  if (open) await ui.press('预览评论');
+  fireEvent.changeText(await ui.app.findByLabelText('评论内容'), text);
+  await ui.press('查看预览');
+  await ui.app.findByText('可能唤起的智能体');
+}
+
+test.each(['', 'A later draft'])('background acknowledgement reconciles the submitted draft and preserves %j', async (later) => {
+  AppState.currentState = 'active';
+  const ui = setup('member', 'synthetic');
+  let resolveSend!: () => void;
+  ui.sendGate.beforeResponse = () => new Promise<void>((resolve) => { resolveSend = resolve; });
+  await draftPreview(ui, 'Original confirmed comment');
+  await ui.press('确认发送');
+  await waitFor(() => expect(ui.writes).toHaveLength(1));
+  expect(ui.journal()[0]).toMatchObject(ui.writes[0]);
+
+  AppState.currentState = 'background';
+  if (later) act(() => ui.app.getByLabelText('评论内容').props.onChangeText(later));
+  await act(async () => { resolveSend(); });
+  AppState.currentState = 'active';
+  await act(async () => ui.rerender());
+
+  expect(ui.app.getByLabelText('评论内容').props.value).toBe(later);
+  expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
+  await waitFor(() => expect(ui.journal()).toBeNull());
+  expect(ui.writes).toHaveLength(1);
+});
+
+test('an expired legacy record blocks its exact draft and a different draft gets fresh confirmation', async () => {
+  AppState.currentState = 'active';
+  const legacy = { content: 'Old unresolved comment', parentId: null };
+  const ui = setup('member', 'synthetic', legacy);
+  await ui.press('核对评论回执');
+  await ui.app.findByText('服务没有可读回执，可能已过期。发送结果仍无法确认。');
+  await draftPreview(ui, legacy.content);
+  expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
+  await ui.app.findByText('同一正文和父评论已有待核对记录。可在讨论中查询回执。');
+  await draftPreview(ui, 'Independent new comment', false);
+  await ui.press('确认发送');
+  await waitFor(() => expect(ui.writes).toHaveLength(1));
+  expect(ui.writes[0]).toMatchObject({ content: 'Independent new comment', parentId: null });
+  expect(ui.writes[0].key).not.toBe(ui.legacyKey);
+  await waitFor(() => expect(ui.journal()).toEqual([{ ...legacy, scope: 'test-comment-journal', key: ui.legacyKey }]));
+});
+
+test('the bound receipt-only deployment previews a fresh draft without exposing confirmation', async () => {
+  const ui = setup('member', 'readonly', { content: 'Old reply', parentId: 'parent' });
+  await draftPreview(ui, 'Different body');
+  await ui.app.findByText('当前服务提交时无法保证成员权限。可查询已有发送记录的回执。');
+  expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
+  expect(ui.writes).toHaveLength(0);
+  expect(ui.journal()).toMatchObject({ key: ui.legacyKey, parentId: 'parent' });
 });
 
 test('a workflow change at the same issue revision cannot combine a handoff with an independent trigger preview', async () => {

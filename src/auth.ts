@@ -207,8 +207,10 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     }
     const commentPost = method === 'POST' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments$/.test(path);
     const commentReceipt = method === 'GET' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\/idempotent(?:\?parent_id=[A-Za-z0-9_-]+)?$/.test(path);
-    if (commentPost || commentReceipt || options.idempotencyKey !== undefined) {
-      if (!(commentPost || commentReceipt) || !isLocalCommentOrigin(origin) || !options.token || !options.slug ||
+    // The pinned OSS write route does not enforce the Android member policy.
+    if (commentPost) throw new AuthError('forbidden');
+    if (commentReceipt || options.idempotencyKey !== undefined) {
+      if (!commentReceipt || !isLocalCommentOrigin(origin) || !options.token || !options.slug ||
           !options.idempotencyKey || !/^[0-9a-f-]{36}$/.test(options.idempotencyKey)) throw new AuthError('forbidden');
       headers['Idempotency-Key'] = options.idempotencyKey;
     }

@@ -3,7 +3,7 @@ import { AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-na
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthError } from './auth';
-import { sendComment, type CommentDelivery } from './commentDelivery';
+import { sameCommentDraft, sendComment, type CommentAttempt, type CommentDelivery } from './commentDelivery';
 import type { DiscussionComment } from './comments';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { previewComment, previewStatus, readPreviewMember } from './workflowPreviews';
@@ -47,15 +47,17 @@ function sameCommentPreview(a: Awaited<ReturnType<typeof previewComment>>, b: ty
 }
 
 export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion,
-  delivery, deliveryReady = false, onDelivery }: {
+  delivery, attempts, onDelivery }: {
   action: PreviewAction; scope: IssuePreviewScope; onClose: () => void; scopeUnavailable?: boolean;
   verifyDiscussion?: () => Promise<DiscussionComment | undefined>;
-  delivery?: CommentDelivery; deliveryReady?: boolean; onDelivery?: (result: 'sent' | 'pending') => void;
+  delivery?: CommentDelivery; attempts?: CommentAttempt[]; onDelivery?: (result: 'sent' | 'pending') => void;
 }) {
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
   const [status, setStatus] = useState('');
   const [draft, setDraft] = useState('');
+  const draftValue = useRef('');
+  const [deliveryNotice, setDeliveryNotice] = useState('');
   const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
@@ -81,6 +83,8 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   const paused = action.kind === 'comment' && (scopeUnavailable || (!!options.error && !accessLost));
   const parentId = action.kind === 'comment' ? action.parentId : undefined;
   const parent = options.data?.parent;
+  const draftPending = attempts?.some((attempt) =>
+    sameCommentDraft(attempt, { content: draft, parentId: parentId ?? null }));
   const title = action.kind === 'status' ? '预览状态流转' : parentId ? '预览回复' : '预览评论';
   const stale = !!result && (result.revision !== issue.revision ||
     (result.kind === 'status' && !statuses.some((item) => item.key === result.target)));
@@ -97,10 +101,16 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
       setError('');
     }
     if (accessLost) {
-      setDraft('');
+      updateDraft('');
+      setDeliveryNotice('');
       setStatus('');
     }
   }, [allowed, paused, accessLost]);
+
+  function updateDraft(value: string) {
+    draftValue.current = value;
+    setDraft(value);
+  }
 
   async function runPreview() {
     const revision = issue.revision;
@@ -135,7 +145,7 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
       if (request.current === ticket) {
         setError(previewError(failure));
         if (action.kind === 'comment' && failure instanceof AuthError) {
-          if (failure.kind === 'forbidden') setDraft('');
+          if (failure.kind === 'forbidden') updateDraft('');
           if (failure.kind === 'missing' || failure.kind === 'forbidden') scope.onRetry();
         }
       }
@@ -148,8 +158,8 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   }
 
   async function confirmComment() {
-    if (!delivery || !deliveryReady || !ready || stale || result?.kind !== 'comment' || request.current ||
-        result.content !== draft || result.parentId !== (parentId ?? null) || AppState.currentState !== 'active') return;
+    if (!delivery?.submit || !attempts || draftPending || !ready || stale || result?.kind !== 'comment' || request.current ||
+        result.content !== draftValue.current || result.parentId !== (parentId ?? null) || AppState.currentState !== 'active') return;
     const confirmed = result;
     const ticket = {};
     request.current = ticket;
@@ -175,14 +185,25 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
         if (!sameCommentPreview(confirmed.value, latest)) throw new AuthError('conflict');
         await verifyIssue();
       }, current);
-      if (current()) onDelivery?.(outcome.kind);
+      // Foreground is required before transmission. A verified response may
+      // arrive while hidden, and still belongs to this mounted composer.
+      if (request.current !== ticket) return;
+      if (outcome.kind === 'sent') {
+        if (draftValue.current === confirmed.content) updateDraft('');
+        setResult((latest) => latest === confirmed ? undefined : latest);
+        setDeliveryNotice('已核对服务端评论。');
+        await outcome.acknowledge().catch(() => {});
+      } else {
+        setDeliveryNotice('发送结果待核对。请在讨论中查询回执。');
+      }
+      if (request.current === ticket) onDelivery?.(outcome.kind);
     } catch (failure) {
       if (current()) {
         setResult(undefined);
         const kind = failure instanceof AuthError ? failure.kind : 'protocol';
         setError(kind === 'storage' ? '无法保存本机发送记录，请重新核对后再试。' :
           '发送前核对未通过。' + previewError(failure));
-        if (kind === 'forbidden') setDraft('');
+        if (kind === 'forbidden') updateDraft('');
       }
     } finally {
       if (request.current === ticket) {
@@ -212,8 +233,11 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
       <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
         <View style={styles.actions}><Button title="关闭预览" secondary disabled={sending} onPress={close} /></View>
         <Text accessibilityRole="header" style={styles.name}>{title}</Text>
-        <Text style={styles.body}>{delivery && action.kind === 'comment'
-          ? '隔离测试工作区。先查看预览，再确认发送。' : '此版本仅提供预览。'}</Text>
+        <Text style={styles.body}>{delivery?.submit
+          ? '先查看预览，再确认发送。' : '此版本仅提供预览。'}</Text>
+        {delivery && !delivery.submit && <Text style={styles.body}>
+          当前服务提交时无法保证成员权限。可查询已有发送记录的回执。
+        </Text>}
         {options.loading && !options.data && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对访问权限…</Text>}
         {options.error && !paused && <ReadStatus {...options} label="预览权限" onRefresh={() => void options.refresh()} />}
         {paused && <>
@@ -245,8 +269,9 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
             </View>}
             <TextInput accessibilityLabel="评论内容" multiline maxLength={8000} value={draft} editable={!busy}
               {...inputStyle} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-              onChangeText={(value) => { setDraft(value.replaceAll('\0', '')); setResult(undefined); setError(''); }} />
+              onChangeText={(value) => { updateDraft(value.replaceAll('\0', '')); setResult(undefined); setError(''); setDeliveryNotice(''); }} />
           </>}
+          {deliveryNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{deliveryNotice}</Text>}
           <Button title={busy ? '正在读取预览…' : '查看预览'} disabled={!ready} onPress={() => void runPreview()} />
           {(error || stale) && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
             {error || '议题已更新，请核对后重新预览。'}
@@ -264,9 +289,10 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
               <Text style={styles.label}>{result.value.agents.length ? '可能唤起的智能体' : '预计不会唤起智能体。'}</Text>
               {result.value.agents.map((agent) => <Text key={agent.id} style={styles.body}>{agent.name}</Text>)}
               {result.value.blocked > 0 && <Text style={styles.body}>服务标记了 {result.value.blocked} 个受限的提及目标。</Text>}
-              {delivery && (deliveryReady
+              {delivery?.submit && (attempts && !draftPending
                 ? <Button title={sending ? '正在发送…' : '确认发送'} disabled={!ready} onPress={() => void confirmComment()} />
-                : <Text style={styles.body}>发送前需核对本机发送记录。待核对的评论可在讨论中查询回执。</Text>)}
+                : <Text style={styles.body}>{draftPending ? '同一正文和父评论已有待核对记录。可在讨论中查询回执。'
+                  : '正在核对本机发送记录。'}</Text>)}
             </>}
           </View>}
         </>}

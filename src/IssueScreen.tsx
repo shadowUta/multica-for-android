@@ -294,7 +294,7 @@ type IssueScreenProps = {
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
   projectId?: string | null; projectError?: AuthError['kind'];
   discussionAnchor?: string;
-  openCommentStorage?: (projectId: string | null) => Pick<CommentDelivery, 'origin' | 'key' | 'storage'>;
+  openCommentStorage?: (projectId: string | null) => Pick<CommentDelivery, 'origin' | 'key' | 'storage' | 'submit'>;
   resources?: {
     open: boolean; disabled: boolean; toggle: () => void;
     onIssue: (id: string, projectId: string | null) => void;

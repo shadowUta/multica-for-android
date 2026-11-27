@@ -1,7 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
-import { readCommentAttempt, recoverComment, verifyCommentMember, type CommentDelivery } from './commentDelivery';
+import { readCommentAttempts, recoverComment, verifyCommentMember, type CommentDelivery } from './commentDelivery';
 import { listComments, locateDiscussionComment, readReplyParent, type CommentCursor, type DiscussionComment, type DiscussionPage } from './comments';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
@@ -92,11 +92,13 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   const discussionDenied = isAccessError(snapshot.error) || snapshot.error === 'signedOut' || snapshot.error === 'sessionChange';
   const receiptEnabled = !!delivery && canPreview && !hideDiscussion;
   const loadPending = useCallback(async () => {
-    if (!delivery || !await readCommentAttempt(delivery)) return false;
-    await verifyCommentMember(delivery);
-    return true;
+    if (!delivery) return [];
+    const attempts = await readCommentAttempts(delivery);
+    if (attempts.length) await verifyCommentMember(delivery);
+    return attempts;
   }, [delivery]);
   const pending = useRead(loadPending, 30_000, invalidation, undefined, receiptEnabled);
+  const pendingAttempts = receiptEnabled && !pending.error ? pending.data : undefined;
   const [notice, setNotice] = useState<{ view: object; text: string }>();
   const [checking, setChecking] = useState(false);
   const recovery = useRef<object | null>(null);
@@ -116,8 +118,9 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     previewScope?.onRetry();
   }
 
-  async function checkReceipt() {
-    if (!delivery || !refreshIssue || recovery.current || !receiptEnabled || !pending.data) return;
+  async function checkReceipt(key: string) {
+    if (!delivery || !refreshIssue || recovery.current || activeCompose.current ||
+        !pendingAttempts?.some((attempt) => attempt.key === key)) return;
     const ticket = {};
     recovery.current = ticket;
     const current = () => deliveryView.current === previewView && recovery.current === ticket &&
@@ -125,13 +128,16 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     setChecking(true);
     setNotice(undefined);
     try {
-      const id = await recoverComment(delivery, async () => {
+      const outcome = await recoverComment(delivery, key, async () => {
         const currentIssue = await refreshIssue();
         if (currentIssue.id !== issueId || (currentIssue.projectId ?? null) !== delivery.issueProjectId) {
           throw new AuthError('sessionChange');
         }
       }, current);
-      if (id && current()) sent();
+      if (outcome && current()) {
+        sent();
+        await outcome.acknowledge();
+      }
     } catch (error) {
       if (current()) {
         const kind = error instanceof AuthError ? error.kind : 'protocol';
@@ -160,9 +166,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
       <IssuePreview key={anchor?.id ?? ''} action={{ kind: 'comment', parentId: anchor?.id }} scope={previewScope}
         onClose={() => setCompose(undefined)}
         scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion}
-        delivery={delivery} deliveryReady={receiptEnabled && pending.data === false && !pending.error}
+        delivery={delivery} attempts={pendingAttempts}
         onDelivery={(result) => {
-          setCompose(undefined);
           if (result === 'sent') sent();
           void pending.refresh();
         }} />
@@ -173,10 +178,18 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
       {receiptEnabled && notice?.view === previewView && <Text accessibilityLiveRegion="polite" style={styles.notice}>
         {notice.text}
       </Text>}
-      {receiptEnabled && pending.data && !pending.error && <View style={styles.actions}>
-        <Text accessibilityLiveRegion="polite" style={styles.notice}>有一条评论发送结果待核对。核对仅查询回执。</Text>
-        <Button title={checking ? '正在核对回执…' : '核对评论回执'} secondary disabled={checking}
-          onPress={() => void checkReceipt()} />
+      {!!pendingAttempts?.length && <View style={styles.actions}>
+        <Text accessibilityLiveRegion="polite" style={styles.notice}>
+          {pendingAttempts.length === 1 ? '有一条评论发送结果待核对。核对仅查询回执。' : '有多条评论发送结果待核对。核对仅查询回执。'}
+        </Text>
+        {pendingAttempts.map((attempt, index) => <View key={attempt.key} style={styles.rowDetails}>
+          {pendingAttempts.length > 1 && <Text style={styles.body}>
+            {attempt.parentId ? '回复' : '评论'} · {attempt.content.trim().slice(0, 80)}
+          </Text>}
+          <Button title={checking ? '正在核对回执…' :
+            pendingAttempts.length === 1 ? '核对评论回执' : `核对评论回执 ${index + 1}`}
+            secondary disabled={checking} onPress={() => void checkReceipt(attempt.key)} />
+        </View>)}
       </View>}
       {receiptEnabled && pending.error && <Text accessibilityLiveRegion="polite" style={styles.notice}>
         当前无法读取评论发送记录或核对权限。
@@ -194,7 +207,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         setAllDiscussions(true);
       }} />}
       {canPreview && <View style={styles.actions}>
-        <Button title="预览评论" secondary onPress={() => setCompose({ view: previewView })} />
+        <Button title="预览评论" secondary disabled={checking}
+          onPress={() => { if (!recovery.current) setCompose({ view: previewView }); }} />
       </View>}
       {comments?.length === 0 && <Text style={styles.body}>
         {cursor ? '没有更早的讨论。' : '暂无评论。'}
@@ -213,7 +227,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
             onLayout={comment.id === thread ? focusTarget : undefined}>{comment.content}</Text>}
           {!comment.deleted && canPreview && <View style={styles.actions}>
             <Button title="预览回复" accessibilityLabel={`预览回复 · ${comment.content.trim().slice(0, 80) || comment.id}`}
-              secondary onPress={() => setCompose({ view: previewView, parent: comment })} />
+              secondary disabled={checking} onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} />
           </View>}
         </View>
       ))}
