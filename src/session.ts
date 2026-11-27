@@ -1,4 +1,4 @@
-import { AuthError, httpsOrigin, type Api, type User } from './auth.ts';
+import { AuthError, httpsOrigin, type Api, type StagedAttachment, type User } from './auth.ts';
 
 type StoredSession = { origin: string; token?: never; userId?: never } |
   { origin: string; token: string; userId: string };
@@ -117,22 +117,38 @@ export class PreviewSession {
           !session?.token || session.token === this.rejectedToken) throw new AuthError('signedOut');
       return session;
     };
+    const withSession = async <T>(action: (session: ReturnType<typeof currentSession>) => Promise<T>) => {
+      const session = currentSession();
+      try {
+        const result = await action(session);
+        currentSession();
+        return result;
+      } catch (error) {
+        if (error instanceof AuthError && error.kind === 'signedOut' &&
+            generation === this.generation && this.saved?.token === session.token) {
+          this.rejectedToken = session.token;
+          if (!this.current.busy) await this.run(async () => {});
+        }
+        throw error;
+      }
+    };
     return {
-      request: async (
+      request: (
         path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object,
         readHeaders?: Parameters<Api['workspaceRequest']>[6],
-      ) => {
-        const { origin, token } = currentSession();
+      ) => withSession(({ origin, token }) => this.api.workspaceRequest(origin, token, path, method, slug, body, readHeaders)),
+      downloadAttachment: (slug: string, id: string, size: number, signal?: AbortSignal) =>
+        withSession(({ origin, token }) => this.api.downloadAttachment(origin, token, slug, id, size, currentSession, signal)),
+      downloadAttachmentFile: async (slug: string, id: string, name: string, size: number, signal?: AbortSignal) => {
+        let staged: StagedAttachment | undefined;
         try {
-          const response = await this.api.workspaceRequest(origin, token, path, method, slug, body, readHeaders);
-          currentSession();
-          return response;
+          return await withSession(async ({ origin, token }) => {
+            staged = await this.api.downloadAttachmentFile(origin, token, slug, id, name, size, currentSession, signal);
+            if (signal?.aborted) throw new AuthError('sessionChange');
+            return staged;
+          });
         } catch (error) {
-          if (error instanceof AuthError && error.kind === 'signedOut' &&
-              generation === this.generation && this.saved?.token === token) {
-            this.rejectedToken = token;
-            if (!this.current.busy) await this.run(async () => {});
-          }
+          staged?.discard();
           throw error;
         }
       },

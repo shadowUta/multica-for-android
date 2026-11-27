@@ -311,7 +311,7 @@ test('keeps the selected issue and run, search and page across viewport changes'
   });
   const back = jest.spyOn(BackHandler, 'addEventListener');
   resize(390);
-  const app = render(<WorkspaceScreen connection={{ request, authenticateSocket: () => {} }}
+  const app = render(<WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: () => {} }}
     userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
     onClose={() => {}} />);
   try {
@@ -376,7 +376,7 @@ test('returns only sidebar focus to the menu across width, font and repeated col
     handOff(sidebar as unknown as View, menu as unknown as View),
   );
   resize(1040);
-  const app = render(<WorkspaceScreen connection={{ request, authenticateSocket: () => {} }}
+  const app = render(<WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: () => {} }}
     userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
     onClose={() => {}} />);
   try {
@@ -564,7 +564,7 @@ test('groups issues by ordered workflow keys and filters the whole search on the
     }
     throw new Error('Unexpected workflow request ' + path);
   });
-  render(<WorkspaceScreen connection={{ request, authenticateSocket: () => {} }}
+  render(<WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: () => {} }}
     userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
     onClose={() => {}} />);
   fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
@@ -615,7 +615,7 @@ function mockIssueScreen(stored: string | null, options: {
       write: async (value) => { stored = value; },
     }}
     connection={{
-      authenticateSocket: () => {},
+      downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: () => {},
       request: async (path, method, _slug, body) => {
         const assignment = body as { assignee_id: string };
         if (method === 'PUT') {

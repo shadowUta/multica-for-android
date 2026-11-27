@@ -4,6 +4,7 @@ import { BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
+import { IssueResources } from '../src/IssueResources';
 import { WorkspaceScreen } from '../src/WorkspaceScreen';
 import type { WorkspaceConnection } from '../src/workspaces';
 
@@ -19,6 +20,252 @@ function issue(id: string, projectId: string) {
   };
 }
 const storage = { read: async () => null, write: async () => {} };
+
+test('workspace search replaces delayed results and returns from typed targets to the submitted query', async () => {
+  let finishOld: ((value: unknown) => void) | undefined;
+  let denied = false;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path, _method, slug) => {
+    if (path === '/api/workspaces') return [workspace];
+    expect(slug).toBe(workspace.slug);
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path === '/api/projects/b') return projects[1];
+    if (path === '/api/issue-statuses') return { statuses: [] };
+    if (path.startsWith('/api/issues?')) return { issues: [], total: 0 };
+    if (path.startsWith('/api/issues/search')) {
+      if (path.includes('q=old')) return new Promise((resolve) => { finishOld = resolve; });
+      if (denied) throw new AuthError('forbidden');
+      if (path.includes('q=paged')) {
+        if (path.includes('offset=20')) throw new AuthError('server');
+        return { issues: Array.from({ length: 20 }, (_, index) => issue(String(index + 10), 'b')) };
+      }
+      return { issues: [issue('2', 'b')] };
+    }
+    if (path.startsWith('/api/projects/search')) {
+      expect(path).toContain('&include_archived=true');
+      return { projects: [projects[1]] };
+    }
+    if (path === '/api/issues/2') return issue('2', 'b');
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs') || path.includes('/comments?')) return [];
+    throw new Error(path);
+  });
+  const app = render(<SafeAreaProvider initialMetrics={{
+    frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  }}>
+    <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }}
+      userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
+  </SafeAreaProvider>);
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => { fireEvent.press(button); });
+  }
+  await press(workspace.name);
+  await press('打开导航');
+  await press('工作区搜索');
+  fireEvent.changeText(app.getByLabelText('搜索当前工作区'), 'old');
+  await press('搜索');
+  expect(finishOld).toBeDefined();
+  fireEvent.changeText(app.getByLabelText('搜索当前工作区'), 'new & safe');
+  await press('搜索');
+  await act(async () => { finishOld?.({ issues: [issue('1', 'a')] }); });
+  expect(app.queryByText('a issue')).toBeNull();
+  expect(request.mock.calls.some(([path]) => path.includes('q=new%20%26%20safe'))).toBe(true);
+  await press('议题 DEMO-2 b issue');
+  await app.findByText('Readable body');
+  await press('返回搜索结果');
+  expect(app.getByLabelText('搜索当前工作区')).toHaveDisplayValue('new & safe');
+  await press('项目 Shared title');
+  await app.findByLabelText('搜索议题');
+  await press('返回搜索结果');
+  expect(app.getByLabelText('搜索当前工作区')).toHaveDisplayValue('new & safe');
+  fireEvent.changeText(app.getByLabelText('搜索当前工作区'), 'paged');
+  await press('搜索');
+  await press('下一页搜索结果');
+  await app.findByRole('alert');
+  await press('上一页搜索结果');
+  await app.findByRole('button', { name: '议题 DEMO-10 b issue' });
+  expect(app.getByLabelText('搜索当前工作区')).toHaveDisplayValue('paged');
+  fireEvent.changeText(app.getByLabelText('搜索当前工作区'), 'new & safe');
+  await press('搜索');
+  await app.findByRole('button', { name: '议题 DEMO-2 b issue' });
+  denied = true;
+  await press('刷新搜索结果');
+  await app.findByRole('alert');
+  expect(app.queryByRole('button', { name: '议题 DEMO-2 b issue' })).toBeNull();
+  expect(app.queryByRole('button', { name: '项目 Shared title' })).toBeNull();
+});
+
+test('project board uses workflow order, server counts and cursors, retaining its page after a detail', async () => {
+  let allowed = true;
+  let failRows = false;
+  let holdProjectRefresh = false;
+  let finishProjectRefresh: (() => void) | undefined;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path, method, _slug, body) => {
+    if (path === '/api/workspaces') return [workspace];
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path.startsWith('/api/projects?')) return { projects: [projects[1]], total: 1, has_more: false };
+    if (path === '/api/projects/b') {
+      if (!allowed) throw new AuthError('forbidden');
+      if (holdProjectRefresh) {
+        holdProjectRefresh = false;
+        return new Promise((resolve) => { finishProjectRefresh = () => resolve({ ...projects[1], workflow_id: 'workflow' }); });
+      }
+      return { ...projects[1], workflow_id: 'workflow' };
+    }
+    if (path.startsWith('/api/issues?')) return { issues: [], total: 0 };
+    if (path === '/api/issue-statuses') return { statuses: [{ key: 'gate', name: '签核' }, { key: 'done', name: '完成' }] };
+    if (path === '/api/issue-workflows') return { workflows: [{
+      id: 'workflow', name: '自定工作流', project_ids: ['b'], workspace_id: workspace.id,
+      steps: [{ status_key: 'done' }, { status_key: 'gate' }],
+    }] };
+    if (path === '/api/issues/table/groups') {
+      expect(method).toBe('POST');
+      expect(body).toMatchObject({ query: { scope: { kind: 'project', project_id: 'b' } }, group: { kind: 'status' } });
+      return { groups: [{ key: 'status:gate', value: { kind: 'status', status: 'gate' }, count: 21 }], next_cursor: null };
+    }
+    if (path === '/api/issues/table/rows') {
+      if (failRows) throw new AuthError('server');
+      expect(body).toMatchObject({ group_key: 'status:gate', hierarchy: { enabled: false } });
+      const { page } = body as { page: { cursor: string | null } };
+      const last = page.cursor === 'server-cursor';
+      const result = last ? [{ ...issue('21', 'b'), title: '第二页议题', status: 'gate' }] :
+        Array.from({ length: 20 }, (_, index) => ({ ...issue(String(index + 1), 'b'), status: 'gate' }));
+      return { group_key: 'status:gate', parent_id: null, branch_total: result.length,
+        rows: result.map((issue) => ({ issue })), next_cursor: last ? null : 'server-cursor' };
+    }
+    if (path === '/api/issues/21') return { ...issue('21', 'b'), title: '第二页议题', status: 'gate' };
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs') || path.includes('/comments?')) return [];
+    throw new Error(path);
+  });
+  const app = render(<SafeAreaProvider initialMetrics={{
+    frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  }}>
+    <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }}
+      userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
+  </SafeAreaProvider>);
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => { fireEvent.press(button); });
+  }
+  await press(workspace.name);
+  await press('打开导航');
+  await press('项目');
+  await press('Shared title · 项目 · b');
+  await press('切换到看板');
+  await app.findByText('工作流 · 自定工作流');
+  await app.findByText('此状态组没有议题。');
+  await press('状态组 · 完成 · 0');
+  await press('签核，21 项议题');
+  await press('下一页状态组');
+  await press('DEMO-21 · 第二页议题');
+  await app.findByText('Readable body');
+  await press('返回议题列表');
+  await app.findByRole('button', { name: 'DEMO-21 · 第二页议题' });
+  await app.findByRole('button', { name: '上一页状态组' });
+  expect(app.getByRole('button', { name: '状态组 · 签核 · 21' })).toBeVisible();
+  await press('上一页状态组');
+  failRows = true;
+  await press('下一页状态组');
+  await app.findByRole('button', { name: '刷新状态组' });
+  expect(app.getByText('工作流 · 自定工作流')).toBeVisible();
+  expect(app.getByRole('button', { name: '状态组 · 签核 · 21' })).toBeVisible();
+
+  holdProjectRefresh = true;
+  await press('刷新项目');
+  expect(finishProjectRefresh).toBeDefined();
+  allowed = false;
+  failRows = false;
+  await press('刷新状态组');
+  await waitFor(() => expect(app.queryByText('工作流 · 自定工作流')).toBeNull());
+  await act(async () => { finishProjectRefresh?.(); });
+  expect(app.queryByRole('button', { name: '状态组 · 签核 · 21' })).toBeNull();
+  expect(app.queryByRole('button', { name: '上一页状态组' })).toBeNull();
+  expect(app.queryByText('第二页议题')).toBeNull();
+});
+
+test('related issues recheck the edge and target, then return to the expanded source', async () => {
+  let removed = false;
+  const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+    if (path === '/api/workspaces') return [workspace];
+    if (path === '/api/runtimes' || path === '/api/agents') return [];
+    if (path === '/api/issue-statuses') return { statuses: [] };
+    if (path.startsWith('/api/issues?')) return { issues: [issue('1', 'a')], total: 1 };
+    if (path === '/api/issues/1') return issue('1', 'a');
+    if (path === '/api/issues/2') return { ...issue('2', 'b'), parent_issue_id: '1' };
+    if (path === '/api/issues/1/children') return { issues: [{ ...issue('2', 'b'), parent_issue_id: '1' }] };
+    if (path === '/api/issues/1/duplicates') return { duplicate_of: null, duplicates: removed ? [] : [issue('3', 'b')] };
+    if (path === '/api/issues/1/attachments') return [{
+      id: 'att', issue_id: '1', workspace_id: 'ws', filename: 'notes.txt', size_bytes: 4, content_type: 'text/plain',
+    }];
+    if (path.endsWith('/active-task')) return { tasks: [] };
+    if (path.endsWith('/task-runs') || path.includes('/comments?')) return [];
+    throw new Error(path);
+  });
+  const downloadAttachment = jest.fn<WorkspaceConnection['downloadAttachment']>(async () => new Uint8Array([110, 111, 116, 101]));
+  const app = render(<SafeAreaProvider initialMetrics={{
+    frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
+  }}>
+    <WorkspaceScreen connection={{ request, downloadAttachment, downloadAttachmentFile: jest.fn<WorkspaceConnection['downloadAttachmentFile']>(),
+      authenticateSocket: jest.fn() }}
+      userId="guest" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
+  </SafeAreaProvider>);
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => { fireEvent.press(button); });
+  }
+  await press(workspace.name);
+  await press('打开导航');
+  await press('议题');
+  await press('DEMO-1 · a issue · 待办');
+  await press('附件与关联');
+  await press('打开附件 notes.txt');
+  await app.findByText('note');
+  expect(downloadAttachment.mock.calls).toEqual([[workspace.slug, 'att', 4, expect.anything()]]);
+  await press('关闭附件预览');
+  await press('打开子议题 DEMO-2 b issue');
+  await press('返回原议题');
+  await app.findByRole('button', { name: '收起附件与关联' });
+  await app.findByRole('button', { name: '打开重复项 DEMO-3 b issue' });
+  removed = true;
+  await press('打开重复项 DEMO-3 b issue');
+  await app.findByText('当前账号无权打开，或资源已移除。');
+  await app.findByText('暂无重复关联。');
+  expect(request.mock.calls.some(([path]) => path === '/api/issues/3')).toBe(false);
+});
+
+test.each([true, false])('attachment visibility is rechecked before inline preview or staged file handoff, inline=%s', async (inline) => {
+  let visible = true;
+  let finish: (() => void) | undefined;
+  const file = { id: 'att', issue_id: '1', workspace_id: 'ws', filename: 'fixture.dat',
+    size_bytes: inline ? 4 : 21 * 1024 * 1024, content_type: inline ? 'text/plain' : 'application/octet-stream' };
+  const staged = { open: jest.fn(), discard: jest.fn() };
+  const request = jest.fn<WorkspaceConnection['request']>(async (path) => {
+    if (path.endsWith('/attachments')) return visible ? [file] : [];
+    if (path.endsWith('/children')) return { issues: [] };
+    if (path.endsWith('/duplicates')) return { duplicates: [], duplicate_of: null };
+    throw new Error(path);
+  });
+  const connection: WorkspaceConnection = {
+    request, authenticateSocket: jest.fn(),
+    downloadAttachment: jest.fn<WorkspaceConnection['downloadAttachment']>(
+      () => new Promise((resolve) => { finish = () => resolve(new Uint8Array([1, 2, 3, 4])); })),
+    downloadAttachmentFile: jest.fn<WorkspaceConnection['downloadAttachmentFile']>(
+      () => new Promise((resolve) => { finish = () => resolve(staged); })),
+  };
+  const active = { id: '1', projectId: 'a', title: 'Issue', identifier: 'DEMO-1', status: 'todo', statusName: '',
+    assigneeId: '', assigneeType: '', assignmentKnown: true };
+  const app = render(<IssueResources workspace={workspace} connection={connection} invalidation={0}
+    issue={active} disabled={false} onIssue={jest.fn()} refreshIssue={async () => active} />);
+  fireEvent.press(await app.findByRole('button', { name: '打开附件 fixture.dat' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  visible = false;
+  await act(async () => { finish?.(); });
+  await app.findByText('当前账号无权打开，或资源已移除。');
+  expect(app.queryByText('附件预览 · fixture.dat')).toBeNull();
+  expect(staged.open).not.toHaveBeenCalled();
+  if (!inline) expect(staged.discard).toHaveBeenCalledTimes(1);
+});
 
 test('project pages and issue filters use server scope, ignoring an earlier project response', async () => {
   let finishA: ((value: unknown) => void) | undefined;
@@ -51,7 +298,7 @@ test('project pages and issue filters use server scope, ignoring an earlier proj
   const app = render(<SafeAreaProvider initialMetrics={{
     frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
   }}>
-    <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+    <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }}
       userId="member" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
   </SafeAreaProvider>);
   async function press(name: string) {
@@ -120,7 +367,7 @@ test('a guest can read and page discussions while run access is denied', async (
     }
     throw new Error(path);
   });
-  const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+  const app = render(<IssueScreen workspace={workspace} connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }}
     userId="guest" issueId="1" projectId="a" runId="" onRun={jest.fn()} invalidation={0}
     dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
   await app.findByText('Visible reply');
@@ -161,7 +408,7 @@ test.each([false, true])('a move suppresses fresh discussion and run data with r
     throw new Error(path);
   });
   const props = {
-    workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1',
+    workspace, connection: { request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1',
     projectId: 'a', runId: runOpen ? runId : '', onRun: jest.fn(), dispatchStorage: storage, storageKey: 'fixture',
     devicesFresh: true, setDispatching: jest.fn(), onInvalidate: jest.fn(),
   };
@@ -220,7 +467,7 @@ test.each(['forbidden', 'missing'] as const)(
       throw new Error(path);
     });
     const onRun = jest.fn();
-    const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+    const app = render(<IssueScreen workspace={workspace} connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }}
       userId="member" issueId="1" projectId="a" runId="" onRun={onRun} invalidation={0}
       dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
     await app.findByText('Allowed discussion');
@@ -267,7 +514,7 @@ test.each(['history-denied', 'output-denied', 'record-removed'] as const)(
     });
     const onRun = jest.fn();
     const props = {
-      workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
+      workspace, connection: { request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
       onRun, invalidation: 0, dispatchStorage: storage, storageKey: 'fixture', devicesFresh: true,
       setDispatching: jest.fn(), onInvalidate: jest.fn(),
     };
@@ -304,7 +551,7 @@ test('an output already in flight is discarded if the issue moves before it retu
     });
     throw new Error(path);
   });
-  const app = render(<IssueScreen workspace={workspace} connection={{ request, authenticateSocket: jest.fn() }}
+  const app = render(<IssueScreen workspace={workspace} connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }}
     userId="member" issueId="1" projectId="a" runId="run" onRun={jest.fn()} invalidation={0}
     dispatchStorage={storage} storageKey="fixture" devicesFresh={true} setDispatching={jest.fn()} onInvalidate={jest.fn()} />);
   await waitFor(() => expect(finishOutput).toBeDefined());
@@ -343,7 +590,7 @@ test.each([
   });
   const onRun = jest.fn();
   const props = {
-    workspace, connection: { request, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
+    workspace, connection: { request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }, userId: 'member', issueId: '1', projectId: 'a',
     onRun, invalidation: 0, dispatchStorage: storage, storageKey: 'fixture', devicesFresh: true,
     setDispatching: jest.fn(), onInvalidate: jest.fn(),
   };
@@ -394,7 +641,7 @@ test('Android back restores the project directory page and switching workspaces 
     const app = render(<SafeAreaProvider initialMetrics={{
       frame: { x: 0, y: 0, width: 390, height: 780 }, insets: { top: 0, bottom: 0, left: 0, right: 0 },
     }}>
-      <WorkspaceScreen connection={{ request, authenticateSocket: jest.fn() }}
+      <WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() }}
         userId="member" origin="https://example.test" storageFor={() => storage} onClose={jest.fn()} />
     </SafeAreaProvider>);
     async function press(name: string) {

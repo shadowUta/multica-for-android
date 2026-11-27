@@ -1,6 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, type HostInstance, View } from 'react-native';
 import { AuthError } from './auth';
+import { IssueResources } from './IssueResources';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
   closeDispatchAttempt, dispatchAttempts, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
@@ -300,7 +301,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError,
+  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -318,9 +319,9 @@ export function IssueScreen({
     // Comments, runs and messages carry an issue ID but no project ID. Check
     // the issue after each response so newly moved content cannot use the old scope.
     const current = await readCurrentIssue();
-    if (current.id !== issueId || current.projectId !== projectId) throw new AuthError('missing');
+    if (current.id !== issueId || (current.projectId ?? null) !== projectId) throw new AuthError('missing');
   }, [readCurrentIssue, issueId, projectId]);
-  const verifyProject = projectId ? verifyIssueProject : undefined;
+  const verifyProject = projectId || projectId === null ? verifyIssueProject : undefined;
   const previewView = useMemo(() => ({ workspace, connection, userId, issueId, projectId, actualProjectId: issue?.projectId }),
     [workspace, connection, userId, issueId, projectId, issue?.projectId]);
   const [statusPreview, setStatusPreview] = useState<typeof previewView>();
@@ -354,6 +355,11 @@ export function IssueScreen({
         {statusPreview === previewView && <IssuePreview action={{ kind: 'status' }} scope={previewScope}
           onClose={() => setStatusPreview(undefined)} />}
       </View>}
+      {canOpenPreview && resources && <Button title={resources.open ? '收起附件与关联' : '附件与关联'}
+        secondary disabled={resources.disabled} onPress={resources.toggle} />}
+      {canOpenPreview && issue && resources?.open && <IssueResources key={`${issue.id}:${issue.projectId ?? ''}`}
+        workspace={workspace} connection={connection} invalidation={invalidation} issue={issue}
+        disabled={resources.disabled} refreshIssue={readCurrentIssue} onIssue={resources.onIssue} />}
       {issue && (!verifyProject || !snapshot.error) && (
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
           workspace={workspace} connection={connection} userId={userId} issueId={issueId}
@@ -376,7 +382,11 @@ type IssueScreenProps = {
   runId: string; onRun: (id: string) => void; invalidation: number; dispatchStorage: SessionStorage;
   storageKey: string; devices?: Devices; devicesFresh: boolean;
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
-  projectId?: string; projectError?: AuthError['kind'];
+  projectId?: string | null; projectError?: AuthError['kind'];
+  resources?: {
+    open: boolean; disabled: boolean; toggle: () => void;
+    onIssue: (id: string, projectId: string | null) => void;
+  };
 };
 
 function IssueRuns({

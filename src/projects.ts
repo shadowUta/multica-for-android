@@ -3,11 +3,14 @@ import { assertWorkspace, requiredString, rows, type Workspace, type WorkspaceCo
 
 const projectPageSize = 30;
 
-function readProject(row: Record<string, unknown>, workspace: Workspace) {
+export function readProject(row: Record<string, unknown>, workspace: Workspace) {
   assertWorkspace(row, workspace);
   const id = requiredString(row.id);
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new AuthError('protocol');
-  return { id, title: requiredString(row.title), private: row.visibility === 'private' };
+  return {
+    id, title: requiredString(row.title), private: row.visibility === 'private',
+    workflowId: row.workflow_id == null ? undefined : requiredString(row.workflow_id),
+  };
 }
 
 export async function listProjects(connection: WorkspaceConnection, workspace: Workspace, offset: number) {

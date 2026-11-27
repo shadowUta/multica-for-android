@@ -8,6 +8,7 @@ type DetailProps = Pick<ScrollViewProps, 'style' | 'contentContainerStyle'> & {
   issueId: string;
   runId: string;
   fontScale: number;
+  returnOffset?: number;
 };
 
 type ParagraphAnchor = {
@@ -25,6 +26,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   private clamped: { anchor: ParagraphAnchor; y: number } | null = null;
   private frame: number | null = null;
   private dragging = false;
+  private issueOffset = 0;
 
   private setParagraph = (seq: number, node: HostInstance | null) => {
     if (node) this.paragraphs.set(seq, node);
@@ -70,6 +72,10 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   }
 
   componentDidUpdate(previous: DetailProps, _previousState: unknown, snapshot: ReadingAnchor | null) {
+    if (previous.issueId !== this.props.issueId) {
+      this.issueOffset = this.props.returnOffset ?? 0;
+      this.scrollToIssueOffset();
+    }
     if (!this.sameRun(previous)) {
       this.clamped = null;
       this.dragging = false;
@@ -97,14 +103,27 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
 
   scrollToTop = () => {
     this.clamped = null;
+    this.issueOffset = 0;
     this.cancelRestore();
     this.scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
   private onContentSizeChange = () => {
+    if (this.issueOffset) this.scrollToIssueOffset();
     if (!this.pending) return;
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(this.restore);
+  };
+
+  getOffset = () => this.scroll.current?.getNativeScrollRef()?.scrollTop ?? 0;
+
+  private scrollToIssueOffset = () => {
+    const scroll = this.scroll.current?.getNativeScrollRef();
+    if (!scroll) return;
+    const max = scroll.scrollHeight - scroll.getBoundingClientRect().height;
+    const y = this.issueOffset;
+    this.scroll.current?.scrollTo({ y, animated: false });
+    if (max >= y) this.issueOffset = 0;
   };
 
   private restore = () => {
@@ -133,6 +152,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
 
   private startDragging = () => {
     this.dragging = true;
+    this.issueOffset = 0;
     this.clamped = null;
     this.cancelRestore();
   };
