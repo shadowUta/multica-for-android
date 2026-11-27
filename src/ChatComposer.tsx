@@ -69,7 +69,7 @@ export function ChatComposer({ delivery, active, canSend, afterSent }: {
       const outcome = id ? await delivery.reconcile(id, () => current.current) :
         await delivery.submit({
           content: draft.trim(), createId: randomUUID, newMessage,
-          fingerprint: (attemptId, body) => digestStringAsync(CryptoDigestAlgorithm.SHA256, attemptId + '\0' + body),
+          fingerprint: (attemptId, body) => digestStringAsync(CryptoDigestAlgorithm.SHA256, attemptId + ':' + body),
           isCurrent: () => current.current && allowed.current,
         });
       if (!current.current) return;

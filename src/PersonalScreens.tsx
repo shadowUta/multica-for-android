@@ -240,7 +240,8 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
 
   if (!visible) return null;
   if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspaceScope}
-    userId={userId} invalidation={invalidation} onDenied={onDenied} origin={origin} storageFor={storageFor} />;
+    userId={userId} invalidation={invalidation} onDenied={onDenied} denial={blocked.get(sessionId)}
+    origin={origin} storageFor={storageFor} />;
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
@@ -267,8 +268,8 @@ function displayTime(value: string) {
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
 }
 
-function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied, origin, storageFor }: Omit<Scope, 'fontScale'> & {
-  sessionId: string; onDenied: (id: string) => void;
+function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied, denial, origin, storageFor }: Omit<Scope, 'fontScale'> & {
+  sessionId: string; onDenied: (id: string) => void; denial?: symbol;
   origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -288,6 +289,8 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
   const snapshot = useRead(read, 20_000, invalidation, undefined, true, onAccessDenied);
   const { data } = snapshot;
   const { revoke } = snapshot;
+  // A write may report a denial after this session was closed and reopened.
+  useLayoutEffect(() => { if (denial) revoke('forbidden'); }, [denial, revoke]);
   const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => {
     revoke(kind);
     onDenied(sessionId);

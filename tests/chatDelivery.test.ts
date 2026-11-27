@@ -61,7 +61,7 @@ function submission(content: string, id = first, newMessage = false, isCurrent =
   return {
     content, newMessage, isCurrent, createId: () => id,
     fingerprint: async (attemptId: string, body: string) =>
-      createHash('sha256').update(attemptId + '\0' + body).digest('hex'),
+      createHash('sha256').update(attemptId + ':' + body).digest('hex'),
   };
 }
 
