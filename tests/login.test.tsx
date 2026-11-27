@@ -190,6 +190,28 @@ test('keeps account navigation usable with an empty workspace directory and leav
   expect(screen.queryByText(account.name)).not.toBeOnTheScreen();
 });
 
+test('retries saving the current workspace when the picker is reopened after a storage failure', async () => {
+  const workspace = { id: 'retry-workspace', slug: 'retry', name: 'Retry workspace' };
+  getItem.mockImplementation(async (key) => key === 'multica.preview.session.v1'
+    ? JSON.stringify({ origin, token: 'retry-token', userId: account.id }) : null);
+  setItem.mockRejectedValueOnce(new Error('SecureStore commit failed'));
+  fetchMock.mockImplementation(async (url) => {
+    if (url === origin + '/api/me') return reply(account);
+    if (url === origin + '/api/workspaces') return reply([workspace]);
+    return reply([]);
+  });
+  render(<App />);
+  fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
+  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  await screen.findByText('无法读取或保存上次选择的工作区。');
+  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
+  fireEvent.press(screen.getByRole('button', { name: workspace.name }));
+  await waitFor(() => expect(setItem).toHaveBeenCalledTimes(2));
+  expect(setItem.mock.calls[1]).toEqual(setItem.mock.calls[0]);
+  expect(screen.queryByText('无法读取或保存上次选择的工作区。')).not.toBeOnTheScreen();
+});
+
 test('opens scoped Runtime and agent data and clears it when access is revoked', async () => {
   getItem.mockResolvedValue(JSON.stringify({ origin, token: 'device-token', userId: account.id }));
   const workspace = { id: 'ws-1', slug: 'test-workspace', name: 'Test Workspace' };

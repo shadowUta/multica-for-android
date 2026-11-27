@@ -542,15 +542,16 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   }
 
   function choose(id: string) {
-    // Also invalidate an in-flight read when the user confirms the current selection.
-    const version = ++selectionVersion.current;
     resumeWorkspace();
-    if (id === selected) return;
-    if (navigation) {
-      navigation.selected = id;
-      navigation.detail = undefined;
+    if (id === selected && !storageError) return;
+    const version = ++selectionVersion.current;
+    if (id !== selected) {
+      if (navigation) {
+        navigation.selected = id;
+        navigation.detail = undefined;
+      }
+      setSelected(id);
     }
-    setSelected(id);
     setStorageError(false);
     selectionWrite.current = selectionWrite.current.then(() => selection.write(id)).catch(() => {
       if (version === selectionVersion.current) setStorageError(true);
