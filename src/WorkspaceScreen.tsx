@@ -9,6 +9,7 @@ import { dispatchKey } from './dispatch';
 import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
+import { ChatScreen, InboxScreen } from './PersonalScreens';
 import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
 import { getProject } from './projects';
@@ -23,7 +24,7 @@ import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWor
 import { listWorkspaces, loadDevices, type Workspace, type WorkspaceConnection } from './workspaces';
 
 type StorageFactory = (key: string) => SessionStorage;
-type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search';
+type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat';
 type IssueScope = { projectId: string | null };
 type RelatedBack = { id: string; scope?: IssueScope; y: number };
 export type WorkspaceNavigation = {
@@ -50,6 +51,8 @@ export type WorkspaceNavigation = {
     searchY?: number;
     team?: TeamVisit[];
     teamCatalogY?: number;
+    inboxComment?: string;
+    chatSession?: string;
   };
 };
 const sidebarWidth = 240;
@@ -81,8 +84,10 @@ function NavigationLinks({ tab, disabled, onNavigate, onSwitch, onClose }: {
         <NavigationRow title="工作区搜索" selected={tab === 'search'} onPress={() => onNavigate('search')} disabled={disabled} />
         <NavigationRow title="项目" selected={tab === 'projects'} onPress={() => onNavigate('projects')} disabled={disabled} />
         <NavigationRow title="议题" selected={tab === 'issues'} onPress={() => onNavigate('issues')} disabled={disabled} />
+        <NavigationRow title="收件箱" selected={tab === 'inbox'} onPress={() => onNavigate('inbox')} disabled={disabled} />
       </View>
       <View style={styles.drawerGroup}>
+        <NavigationRow title="聊天" selected={tab === 'chat'} onPress={() => onNavigate('chat')} disabled={disabled} />
         <NavigationRow title="团队" selected={tab === 'devices'} onPress={() => onNavigate('devices')} disabled={disabled} />
       </View>
       <View style={styles.drawerGroup}>
@@ -110,6 +115,7 @@ function WorkspaceHub({
   const previous = navigation?.detail;
   const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
   const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
+  const [personalVisited, setPersonalVisited] = useState(() => ({ inbox: tab === 'inbox', chat: tab === 'chat' }));
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
   const teamPage = teamVisit?.page;
@@ -130,6 +136,8 @@ function WorkspaceHub({
   const [projectOffsets, setProjectOffsets] = useState(restored?.projectOffsets ?? [0]);
   const [page, setPage] = useState(restored?.page ?? 0);
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
+  const [inboxComment, setInboxComment] = useState(restored?.inboxComment ?? '');
+  const [chatSession, setChatSession] = useState(restored?.chatSession ?? '');
   const [runId, setRunId] = useState(restored?.runId ?? '');
   const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
   const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
@@ -199,11 +207,11 @@ function WorkspaceHub({
       navigation.detail = {
         workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
         page, issueId, runId, search, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team,
-        listY: listOffset.current, searchY: searchOffset.current, teamCatalogY: teamCatalogY.current,
+        listY: listOffset.current, searchY: searchOffset.current, teamCatalogY: teamCatalogY.current, inboxComment, chatSession,
       };
     }
   }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search,
-    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team]);
+    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team, inboxComment, chatSession]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -254,6 +262,9 @@ function WorkspaceHub({
     else if (tab === 'devices' && team.length) {
       setTeam(team.slice(0, -1));
     }
+    else if (tab === 'chat' && chatSession) {
+      setChatSession('');
+    }
     else if (runId) {
       setRunId('');
       detailScroll.current?.scrollToTop();
@@ -268,6 +279,7 @@ function WorkspaceHub({
     } else if (issueId) {
       setIssueScope(undefined);
       setIssueId('');
+      setInboxComment('');
       setResourcesOpen(false);
       setReturnOffset(0);
     }
@@ -282,7 +294,8 @@ function WorkspaceHub({
       setFromSearch(false);
       listOffset.current = 0;
     } else onSwitch();
-  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, fromSearch, relatedBack, onSwitch, tab, team]);
+  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, fromSearch, relatedBack, onSwitch,
+    tab, team, chatSession]);
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
@@ -302,6 +315,7 @@ function WorkspaceHub({
     setResourcesOpen(false);
     setReturnOffset(0);
     setIssueId('');
+    setInboxComment('');
     setRunId('');
     setQuery('');
     setStatus('');
@@ -309,6 +323,9 @@ function WorkspaceHub({
   }
 
   function navigate(next: WorkspaceTab) {
+    if ((next === 'inbox' || next === 'chat') && !personalVisited[next]) {
+      setPersonalVisited({ ...personalVisited, [next]: true });
+    }
     if (next === 'issues' && projectId) browseIssues('');
     else if (next !== tab) {
       setTab(next);
@@ -318,6 +335,8 @@ function WorkspaceHub({
       setResourcesOpen(false);
       setReturnOffset(0);
       setIssueId('');
+      setInboxComment('');
+      setChatSession('');
       setRunId('');
       if (projectId) {
         setProjectId('');
@@ -409,12 +428,15 @@ function WorkspaceHub({
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const pageTitle = creating ? '新建议题' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
+    tab === 'inbox' && !issueId ? '收件箱' :
+    tab === 'chat' ? chatSession ? '会话消息' : '聊天' :
     tab === 'devices' ? teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
       teamPage ? '设备详情' : '团队' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
   const backLabel = tab === 'devices' && teamPage
     ? teamPage.kind === 'run' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
     : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
+    tab === 'inbox' ? '返回收件箱' : tab === 'chat' ? '返回会话列表' :
     tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
   const navigationLinks = <NavigationLinks tab={tab} disabled={dispatching} onNavigate={navigate}
@@ -456,7 +478,8 @@ function WorkspaceHub({
           </View>
         </Pressable>}
         {!creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) || (!issueId && fromSearch) ||
-            (tab === 'devices' && !!teamPage)) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+            (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession)) &&
+          <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
           accessibilityState={{ disabled: dispatching }} disabled={dispatching} onPress={back}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
           <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
@@ -528,6 +551,7 @@ function WorkspaceHub({
               runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
+              discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}
               resources={{ open: resourcesOpen, disabled: dispatching, onIssue: openRelated,
                 toggle: () => setResourcesOpen(!resourcesOpen) }} />
           </IssueDetailScroll>
@@ -535,6 +559,15 @@ function WorkspaceHub({
         {split && !issueId && projectAvailable && <View style={styles.emptyDetail}>
           <Text style={styles.body}>选择议题以查看详情</Text>
         </View>}
+        {personalVisited.inbox && <InboxScreen workspace={workspace} connection={connection} userId={userId}
+          invalidation={invalidation} fontScale={fontScale} visible={tab === 'inbox' && !issueId} onIssue={(notification) => {
+            if (!notification.issueId) return;
+            openIssue(notification.issueId, notification.projectId);
+            setInboxComment(notification.commentId ?? '');
+          }} />}
+        {personalVisited.chat && <ChatScreen workspace={workspace} connection={connection} userId={userId}
+          invalidation={invalidation} fontScale={fontScale} visible={tab === 'chat'}
+          sessionId={chatSession} onOpen={setChatSession} />}
         {tab === 'devices' && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
@@ -638,7 +671,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   return (
     <View style={styles.workspaceFrame}>
       {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
-      {activeWorkspace ? <WorkspaceHub key={activeWorkspace.id + ':' + activeWorkspace.slug}
+      {activeWorkspace ? <WorkspaceHub key={dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug)}
         workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
         storageFor={storageFor} navigation={navigation}
         onSwitch={switchWorkspace} onClose={onClose} invalidation={invalidation} onInvalidate={onInvalidate} /> : (

@@ -39,6 +39,8 @@ function readComments(response: unknown, workspace: Workspace, issueId: string) 
 }
 
 export type DiscussionComment = ReturnType<typeof readComments>[number];
+type CommentPage = { comments: DiscussionComment[]; next?: CommentCursor };
+export type DiscussionPage = CommentPage & { lookupPath?: CommentCursor[]; lookupLimit?: boolean };
 
 export async function readReplyParent(
   connection: WorkspaceConnection, workspace: Workspace, issueId: string, anchor: DiscussionComment, checkCompose: () => void,
@@ -80,15 +82,45 @@ export async function readReplyParent(
 }
 
 export async function listComments(
-  connection: WorkspaceConnection, workspace: Workspace, issueId: string, cursor?: CommentCursor,
-) {
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, cursor?: CommentCursor, thread?: string,
+): Promise<CommentPage> {
+  if (thread && !/^[a-zA-Z0-9_-]+$/.test(thread)) throw new AuthError('protocol');
   let next: CommentCursor | undefined;
+  const query = thread ? `?thread=${thread}&tail=19` : '?recent=10';
   const response = await connection.request(
-    issuePath(issueId) + '/comments?recent=10' + cursorQuery(cursor), 'GET', workspace.slug,
+    issuePath(issueId) + '/comments' + query + cursorQuery(cursor), 'GET', workspace.slug,
     undefined, (headers) => { next = nextCursor(headers, cursor); },
   );
   const comments = readComments(response, workspace, issueId);
   const seen = new Set(comments.map((comment) => comment.id));
-  if (comments.some((comment) => comment.parentId && !seen.has(comment.parentId))) throw new AuthError('protocol');
+  // A thread page retains its root but can omit a reply's immediate parent.
+  if (thread ? comments.filter((comment) => !comment.parentId).length !== 1 :
+      comments.some((comment) => comment.parentId && !seen.has(comment.parentId))) throw new AuthError('protocol');
   return { comments, next };
+}
+
+const discussionLookupPages = 12;
+
+export async function locateDiscussionComment(
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, thread: string,
+  path: CommentCursor[], checkScope: () => void,
+): Promise<DiscussionPage> {
+  const visited = new Set(path.map(cursorQuery));
+  let lookupPath = path;
+  for (let page = 0; page < discussionLookupPages; page++) {
+    checkScope();
+    const result = await listComments(connection, workspace, issueId, lookupPath.at(-1), thread);
+    checkScope();
+    const comment = result.comments.find((entry) => entry.id === thread);
+    if (comment?.deleted) throw new AuthError('missing');
+    if (comment) return { ...result, lookupPath };
+    const next = result.next;
+    if (!next) throw new AuthError('missing');
+    const key = cursorQuery(next);
+    if (visited.has(key)) throw new AuthError('protocol');
+    if (page === discussionLookupPages - 1) return { ...result, lookupPath, lookupLimit: true };
+    visited.add(key);
+    lookupPath = [...lookupPath, next];
+  }
+  throw new AuthError('protocol');
 }

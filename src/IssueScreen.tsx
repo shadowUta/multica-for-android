@@ -198,7 +198,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources,
+  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -233,6 +233,13 @@ export function IssueScreen({
   useLayoutEffect(() => {
     if (statusPreview && (statusPreview !== previewView || !canOpenPreview)) setStatusPreview(undefined);
   }, [statusPreview, previewView, canOpenPreview]);
+  const discussion = issue && !runId && (!verifyProject || !snapshot.error || isRetryableReadError(snapshot.error)) && (
+    <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}:${discussionAnchor ?? ''}`}
+      connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation}
+      verifyProject={verifyProject} previewScope={previewScope} previewView={previewView}
+      scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error}
+      discussionAnchor={discussionAnchor} />
+  );
 
   return (
     <View style={styles.form}>
@@ -248,6 +255,7 @@ export function IssueScreen({
         {!runId && !!issue.description && <Text selectable style={styles.body}>{issue.description}</Text>}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
+      {discussionAnchor && discussion}
       {canOpenPreview && previewScope && <View style={styles.actions}>
         <Button title="预览状态流转" secondary onPress={() => setStatusPreview(previewView)} />
         {statusPreview === previewView && <IssuePreview action={{ kind: 'status' }} scope={previewScope}
@@ -266,11 +274,7 @@ export function IssueScreen({
           setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={!projectError}
           verifyProject={verifyProject} verifyIssue={verifyIssueProject} />
       )}
-      {issue && !runId && (!verifyProject || !snapshot.error || isRetryableReadError(snapshot.error)) && (
-        <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}`} connection={connection} workspace={workspace}
-          issueId={issueId} invalidation={invalidation} verifyProject={verifyProject} previewScope={previewScope}
-          previewView={previewView} scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error} />
-      )}
+      {!discussionAnchor && discussion}
     </View>
   );
 }
@@ -281,6 +285,7 @@ type IssueScreenProps = {
   storageKey: string; devices?: Devices; devicesFresh: boolean;
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
   projectId?: string | null; projectError?: AuthError['kind'];
+  discussionAnchor?: string;
   resources?: {
     open: boolean; disabled: boolean; toggle: () => void;
     onIssue: (id: string, projectId: string | null) => void;

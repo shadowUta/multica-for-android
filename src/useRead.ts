@@ -16,6 +16,7 @@ export function isRetryableReadError(kind: AuthError['kind'] | undefined) {
 
 export function useRead<T>(
   read: () => Promise<T>, pollMs = 20_000, invalidation = 0, verify?: () => Promise<void>, enabled = true,
+  onAccessDenied?: () => void,
 ) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<AuthError['kind']>();
@@ -79,6 +80,7 @@ export function useRead<T>(
         if (!live || current.current.epoch !== epoch) return;
         const kind = failure instanceof AuthError ? failure.kind : 'protocol';
         const result = fail(kind);
+        if (isAccessError(kind)) onAccessDenied?.();
         // Invalidate the failed section before checking the parent scope.
         if (!received && verify) void verify().catch(() => {});
         return result;
@@ -109,7 +111,7 @@ export function useRead<T>(
       listener.remove();
       clearInterval(interval);
     };
-  }, [read, pollMs, verify, enabled]);
+  }, [read, pollMs, verify, enabled, onAccessDenied]);
   useEffect(() => {
     if (seenInvalidation.current === invalidation) return;
     seenInvalidation.current = invalidation;

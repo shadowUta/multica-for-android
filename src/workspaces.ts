@@ -1,7 +1,8 @@
 import { AuthError, object } from './auth.ts';
 import type { PreviewSession } from './session.ts';
 
-export type Workspace = { id: string; slug: string; name: string };
+export type WorkspaceScope = { id: string; slug: string };
+export type Workspace = WorkspaceScope & { name: string };
 export type WorkspaceConnection = ReturnType<PreviewSession['workspaceConnection']>;
 export type Runtime = {
   id: string;
@@ -39,7 +40,7 @@ export function rows(value: unknown): Record<string, unknown>[] {
   return value.map(object);
 }
 
-export function assertWorkspace(row: Record<string, unknown>, workspace: Workspace) {
+export function assertWorkspace(row: Record<string, unknown>, workspace: WorkspaceScope) {
   if (row.workspace_id !== workspace.id) throw new AuthError('protocol');
 }
 
