@@ -109,7 +109,7 @@ function readableResult(value: unknown): string {
 
 function readRun(row: Record<string, unknown>, workspace: Workspace, issueId: string): Run {
   assertWorkspace(row, workspace);
-  if (row.issue_id !== issueId) throw new AuthError('protocol');
+  if (row.issue_id !== issueId || row.restricted === true) throw new AuthError('protocol');
   const attribution = row.attribution ? object(row.attribution) : {};
   const originator = attribution.originator ? object(attribution.originator) : {};
   const evidence = attribution.evidence ? object(attribution.evidence) : {};
@@ -160,10 +160,16 @@ export async function loadRunMessages(
   const messages = new Map<number, string>();
   for (const row of rows(response)) {
     if (row.issue_id !== issueId || row.task_id !== runId ||
-        typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq)) throw new AuthError('protocol');
-    if (row.type === 'text' && typeof row.content === 'string' && row.content.trim()) {
-      messages.set(row.seq, row.content.slice(0, 8_000));
-    }
+        (row.workspace_id !== undefined && row.workspace_id !== workspace.id) ||
+        typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq) || row.seq < 0) throw new AuthError('protocol');
+    const text = textField(row.content).slice(0, 8_000);
+    const tool = textField(row.tool).slice(0, 200);
+    const content = row.type === 'text' ? text : row.type === 'error' && text.trim() ? '执行错误 · ' + text :
+      row.type === 'tool_use' && tool.trim() ? '调用工具 · ' + tool : '';
+    if (!content.trim()) continue;
+    const existing = messages.get(row.seq);
+    if (existing !== undefined && existing !== content) throw new AuthError('protocol');
+    messages.set(row.seq, content);
   }
-  return [...messages.entries()].sort(([a], [b]) => a - b).slice(-30);
+  return [...messages.entries()].sort(([a], [b]) => a - b);
 }

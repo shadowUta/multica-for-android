@@ -1,5 +1,5 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Keyboard, Pressable, TextInput, type HostInstance, View } from 'react-native';
+import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import { IssueResources } from './IssueResources';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -8,11 +8,11 @@ import {
   type DispatchTarget, type Intent,
 } from './dispatch';
 import {
-  getIssue, issuePageSize, listIssues, listIssueStatuses, readIssueRuns, loadRunMessages,
-  type Issue, type IssueStatus, type Run,
+  getIssue, issuePageSize, listIssues, listIssueStatuses, readIssueRuns,
+  type Issue, type IssueStatus,
 } from './issues';
 import { IssueComments } from './IssueComments';
-import { RunOutputParagraphContext } from './IssueDetailScroll';
+import { RunDetails, runStatusName, useRunAccess } from './RunDetails';
 import { IssuePreview } from './IssuePreview';
 import type { SessionStorage } from './session';
 import { isAccessError, isRetryableReadError, useRead } from './useRead';
@@ -178,109 +178,6 @@ function dispatchNotice(error: unknown) {
   return '无法完成派发检查，请刷新并确认服务版本。';
 }
 
-function RunOutputParagraph({ seq, content }: { seq: number; content: string }) {
-  const { styles } = useContext(ThemeContext);
-  const setParagraph = useContext(RunOutputParagraphContext);
-  const ref = useCallback((node: HostInstance | null) => { setParagraph(seq, node); }, [seq, setParagraph]);
-  return <Text ref={ref} selectable style={styles.label}>{content}</Text>;
-}
-
-type RunAccess = {
-  verifyRun: (id: string, epoch?: number) => Promise<number>;
-  allowsRun: (id: string, epoch: number) => boolean | undefined;
-  revokeRunAccess: (epoch: number, kind: 'forbidden' | 'missing') => void;
-};
-
-function RunMessages({ connection, workspace, issueId, runId, invalidation, verifyRun, allowsRun,
-  revokeRunAccess }: RunAccess & {
-  connection: WorkspaceConnection; workspace: Workspace; issueId: string; runId: string; invalidation: number;
-}) {
-  const { styles } = useContext(ThemeContext);
-  const source = useMemo(() => ({ connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess }),
-    [connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess]);
-  const activeView = useRef<{ source: typeof source }>(undefined);
-  const read = useCallback(async () => {
-    const { connection, workspace, issueId, runId, verifyRun, allowsRun, revokeRunAccess } = source;
-    const view = activeView.current;
-    const checkView = () => {
-      if (view?.source !== source || activeView.current !== view) throw new AuthError('sessionChange');
-    };
-    checkView();
-    const epoch = await verifyRun(runId);
-    checkView();
-    if (!allowsRun(runId, epoch)) throw new AuthError('missing');
-    let messages: Awaited<ReturnType<typeof loadRunMessages>>;
-    try {
-      messages = await loadRunMessages(connection, workspace, issueId, runId);
-    } catch (error) {
-      checkView();
-      if (error instanceof AuthError && isAccessError(error.kind)) revokeRunAccess(epoch, error.kind);
-      throw error;
-    }
-    checkView();
-    await verifyRun(runId, epoch);
-    checkView();
-    return { epoch, messages };
-  }, [source]);
-  useLayoutEffect(() => {
-    // A response may only affect the view and read source that started it.
-    activeView.current = { source };
-    return () => { activeView.current = undefined; };
-  }, [source]);
-  const messages = useRead(read, 12_000, invalidation);
-  const visible = messages.data && allowsRun(runId, messages.data.epoch) ? messages.data.messages : undefined;
-  return (
-    <View style={styles.detailSection}>
-      <Text accessibilityRole="header" style={styles.name}>运行输出</Text>
-      {messages.error && <Text accessibilityRole="alert" style={styles.notice}>
-        {messages.error === 'missing' || messages.error === 'forbidden'
-          ? '当前账号无法查看这次运行的输出。' : '暂时无法更新运行输出。'}
-      </Text>}
-      {visible?.length === 0 && <Text style={styles.body}>暂无文本输出。</Text>}
-      {visible?.map(([seq, content]) => (
-        <RunOutputParagraph key={seq} seq={seq} content={content} />
-      ))}
-    </View>
-  );
-}
-
-function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation,
-  verifyRun, allowsRun, revokeRunAccess }: RunAccess & {
-  run: Run; selectedRuntimeId?: string | null; devices?: Devices; connection: WorkspaceConnection;
-  workspace: Workspace; issueId: string; invalidation: number;
-}) {
-  const { styles } = useContext(ThemeContext);
-  const reportedRuntime = devices?.runtimes.find((item) => item.id === run.runtimeId);
-  return (
-    <View style={styles.form}>
-      <View style={styles.detailSection}>
-        <Text accessibilityRole="header" style={styles.name}>运行状态 · {statusName(run.status)}</Text>
-        <Text selectable style={styles.body}>Run ID {run.id}</Text>
-        {!!run.agentId && <Text selectable style={styles.body}>智能体 ID {run.agentId}</Text>}
-        {!!selectedRuntimeId && <Text selectable style={styles.body}>提交时所选 Runtime {selectedRuntimeId}</Text>}
-        {selectedRuntimeId === null && <Text style={styles.body}>同一智能体有多条可能关联的设备记录，提交时所选 Runtime 无法唯一确定。</Text>}
-        <Text selectable style={styles.label}>
-          {run.runtimeId
-            ? `${run.startedAt ? '服务端记录的执行 Runtime' : '当前运行记录中的 Runtime'}\n${reportedRuntime ? reportedRuntime.name + '\n' : ''}${run.runtimeId}`
-            : '执行设备未知'}
-        </Text>
-        {!!run.runtimeId && !run.startedAt && <Text style={styles.body}>该记录尚无开始执行时间。</Text>}
-        {!!selectedRuntimeId && !!run.runtimeId && run.runtimeId !== selectedRuntimeId && (
-          <Text accessibilityRole="alert" style={styles.notice}>运行记录中的 Runtime 与提交时选择的设备不同。</Text>
-        )}
-        {!!run.startedAt && <Text style={styles.body}>开始 {run.startedAt}</Text>}
-        {!!run.completedAt && <Text style={styles.body}>结束 {run.completedAt}</Text>}
-        {!!run.retryOf && <Text selectable style={styles.body}>服务端重试自 {run.retryOf}</Text>}
-        {!!run.reason && <Text selectable style={styles.label}>失败原因 {run.reason}</Text>}
-        {!!run.error && <Text selectable style={styles.notice}>{run.error}</Text>}
-        {!!run.result && <Text selectable style={styles.label}>{run.result}</Text>}
-      </View>
-      <RunMessages connection={connection} workspace={workspace} issueId={issueId} runId={run.id}
-        invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} revokeRunAccess={revokeRunAccess} />
-    </View>
-  );
-}
-
 function DispatchChoice({ label, status, selected, disabled, onPress }: {
   label: string; status?: string; selected: boolean; disabled: boolean; onPress: () => void;
 }) {
@@ -315,12 +212,13 @@ export function IssueScreen({
     if ('error' in result) throw new AuthError(result.error);
     return result.data;
   }, [refreshIssue]);
+  const expectedProjectId = projectId || projectId === null ? projectId : issue?.projectId ?? null;
   const verifyIssueProject = useCallback(async () => {
     // Comments, runs and messages carry an issue ID but no project ID. Check
     // the issue after each response so newly moved content cannot use the old scope.
     const current = await readCurrentIssue();
-    if (current.id !== issueId || (current.projectId ?? null) !== projectId) throw new AuthError('missing');
-  }, [readCurrentIssue, issueId, projectId]);
+    if (current.id !== issueId || (current.projectId ?? null) !== expectedProjectId) throw new AuthError('missing');
+  }, [readCurrentIssue, issueId, expectedProjectId]);
   const verifyProject = projectId || projectId === null ? verifyIssueProject : undefined;
   const previewView = useMemo(() => ({ workspace, connection, userId, issueId, projectId, actualProjectId: issue?.projectId }),
     [workspace, connection, userId, issueId, projectId, issue?.projectId]);
@@ -366,7 +264,7 @@ export function IssueScreen({
           runId={runId} onRun={onRun} invalidation={invalidation} dispatchStorage={dispatchStorage}
           storageKey={storageKey} devices={devices} devicesFresh={devicesFresh}
           setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={!projectError}
-          verifyProject={verifyProject} />
+          verifyProject={verifyProject} verifyIssue={verifyIssueProject} />
       )}
       {issue && !runId && (!verifyProject || !snapshot.error || isRetryableReadError(snapshot.error)) && (
         <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}`} connection={connection} workspace={workspace}
@@ -391,9 +289,10 @@ type IssueScreenProps = {
 
 function IssueRuns({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject,
+  devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject, verifyIssue,
 }: IssueScreenProps & {
-  issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>; projectFresh: boolean;
+  issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>;
+  verifyIssue: () => Promise<void>; projectFresh: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
   const [runtimeId, setRuntimeId] = useState('');
@@ -412,7 +311,7 @@ function IssueRuns({
     }
   }, [connection, workspace, issueId, dispatchStorage]);
   const snapshot = useRead(read, 12_000, invalidation, verifyProject);
-  const { refresh, getCurrent, revoke } = snapshot;
+  const { refresh, getCurrent } = snapshot;
   const detail = snapshot.data;
   const intent = detail?.intent;
   const run = !snapshot.error && detail?.runs.find((item) => item.id === runId);
@@ -445,28 +344,12 @@ function IssueRuns({
   }, [shouldCloseRun, onRun]);
 
   const getIssueRead = issueSnapshot.getCurrent;
-  const allowsRun = useCallback((id: string, epoch: number) => {
-    const current = getCurrent();
+  const scopeAllows = useCallback(() => {
     const currentIssue = getIssueRead().result;
-    return projectFresh && currentIssue && 'data' in currentIssue && currentIssue.data.id === issueId &&
-      currentIssue.data.projectId === issue.projectId && current.epoch === epoch &&
-      current.result && 'data' in current.result && current.result.data.runs.some((item) => item.id === id);
-  }, [getCurrent, getIssueRead, issueId, issue.projectId, projectFresh]);
-  const verifyRun = useCallback(async (id: string, epoch = getCurrent().epoch) => {
-    if (!allowsRun(id, epoch)) throw new AuthError('missing');
-    const result = await refresh();
-    if (!result) throw new AuthError('sessionChange');
-    if ('error' in result) throw new AuthError(result.error);
-    if (!result.data.runs.some((item) => item.id === id) || !allowsRun(id, epoch)) {
-      throw new AuthError('missing');
-    }
-    return epoch;
-  }, [getCurrent, allowsRun, refresh]);
-  const revokeRunAccess = useCallback((epoch: number, kind: 'forbidden' | 'missing') => {
-    if (getCurrent().epoch !== epoch) return;
-    revoke(kind);
-    if (verifyProject) void verifyProject().catch(() => {});
-  }, [getCurrent, revoke, verifyProject]);
+    return !!(projectFresh && currentIssue && 'data' in currentIssue && currentIssue.data.id === issueId &&
+      currentIssue.data.projectId === issue.projectId);
+  }, [getIssueRead, issueId, issue.projectId, projectFresh]);
+  const { verifyRun, allowsRun, revokeRunAccess } = useRunAccess(snapshot, scopeAllows, verifyIssue, !verifyProject);
 
   async function openRun(id: string) {
     if (busy || scopeUnavailable || snapshot.error) return;
@@ -626,14 +509,14 @@ function IssueRuns({
             {detail.runs.length === 0 && <Text style={styles.body}>暂无运行记录。</Text>}
             {detail.runs.map((item) => (
               <Pressable key={item.id} accessibilityRole="button"
-                accessibilityLabel={`${statusName(item.status)} · ${item.id}`}
+                accessibilityLabel={`${runStatusName(item.status)} · ${item.id}`}
                 accessibilityState={{ disabled: busy || !!snapshot.error || scopeUnavailable }}
                 disabled={busy || !!snapshot.error || scopeUnavailable}
                 onPress={() => void openRun(item.id)} style={({ pressed }) => [
                   styles.listRow, pressed && styles.pressed, (busy || !!snapshot.error) && styles.disabled,
                 ]}>
                 <Text style={[styles.rowTitle, item.status === 'failed' && styles.errorStatus,
-                  item.status === 'completed' && styles.positiveStatus]}>{statusName(item.status)}</Text>
+                  item.status === 'completed' && styles.positiveStatus]}>{runStatusName(item.status)}</Text>
                 <Text style={styles.rowCaption}>{item.id}</Text>
               </Pressable>
             ))}

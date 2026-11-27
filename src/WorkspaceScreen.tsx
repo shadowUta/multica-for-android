@@ -14,14 +14,14 @@ import { ProjectList } from './ProjectList';
 import { getProject } from './projects';
 import { useWorkspaceRealtime } from './realtime';
 import type { SessionStorage } from './session';
+import { TeamScreen, type TeamPage, type TeamVisit } from './TeamScreen';
 import { handOffSidebarFocus } from './sidebarFocus';
 import { isAccessError, useRead } from './useRead';
 import { AuthError } from './auth';
 import { WorkspaceSearch, type SearchPosition } from './WorkspaceSearch';
 import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
-import { listWorkspaces, loadDevices, runtimeStatus, type Workspace, type WorkspaceConnection } from './workspaces';
+import { listWorkspaces, loadDevices, type Workspace, type WorkspaceConnection } from './workspaces';
 
-type DeviceSnapshot = ReturnType<typeof useRead<Awaited<ReturnType<typeof loadDevices>>>>;
 type StorageFactory = (key: string) => SessionStorage;
 type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search';
 type IssueScope = { projectId: string | null };
@@ -48,6 +48,8 @@ export type WorkspaceNavigation = {
     boardPosition?: BoardPosition;
     listY?: number;
     searchY?: number;
+    team?: TeamVisit[];
+    teamCatalogY?: number;
   };
 };
 const sidebarWidth = 240;
@@ -81,55 +83,12 @@ function NavigationLinks({ tab, disabled, onNavigate, onSwitch, onClose }: {
         <NavigationRow title="议题" selected={tab === 'issues'} onPress={() => onNavigate('issues')} disabled={disabled} />
       </View>
       <View style={styles.drawerGroup}>
-        <NavigationRow title="运行设备" selected={tab === 'devices'} onPress={() => onNavigate('devices')} disabled={disabled} />
+        <NavigationRow title="团队" selected={tab === 'devices'} onPress={() => onNavigate('devices')} disabled={disabled} />
       </View>
       <View style={styles.drawerGroup}>
         <NavigationRow title="账号与设置" onPress={onClose} disabled={disabled} />
       </View>
     </ScrollView>
-  );
-}
-
-function Devices({ snapshot }: { snapshot: DeviceSnapshot }) {
-  const { styles } = useContext(ThemeContext);
-  const [expanded, setExpanded] = useState('');
-  const devices = snapshot.data;
-  return (
-    <View style={styles.form}>
-      <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
-      {devices?.runtimes.length === 0 && <Text style={styles.body}>此工作区暂无可见的 Runtime。</Text>}
-      {!!devices?.runtimes.length && <View style={styles.rowGroup}>
-        {devices.runtimes.map((runtime) => {
-          const agents = devices.agents.filter((agent) => agent.runtimeId === runtime.id);
-          const bindings = agents.length ? agents.map((agent) => agent.name).join('、') : '暂无可见的绑定智能体';
-          const open = expanded === runtime.id;
-          return (
-            <View key={runtime.id}>
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
-                accessibilityLabel={`${runtime.name} · ${runtimeStatus(runtime)} · ${bindings}`}
-                onPress={() => setExpanded(open ? '' : runtime.id)}
-                style={({ pressed }) => [styles.listRow, pressed && styles.pressed]}>
-                <Text style={styles.rowTitle}>{runtime.name}</Text>
-                <View style={styles.rowMeta}>
-                  <Text style={[styles.rowCaption, runtime.status === 'online' && styles.positiveStatus]}>
-                    {runtimeStatus(runtime)}
-                  </Text>
-                  <Text style={styles.rowCaption}>{bindings}</Text>
-                  <Text importantForAccessibility="no" style={styles.rowCaption}>{open ? '⌃' : '⌄'}</Text>
-                </View>
-              </Pressable>
-              {open && <View style={styles.rowDetails}>
-                {runtime.device !== '' && <Text style={styles.body}>{runtime.device}</Text>}
-                {runtime.lastSeen !== '' && <Text style={styles.body}>
-                  最近心跳 {new Date(runtime.lastSeen).toLocaleString()}
-                </Text>}
-                <Text selectable style={styles.body}>Runtime ID {runtime.id}</Text>
-              </View>}
-            </View>
-          );
-        })}
-      </View>}
-    </View>
   );
 }
 
@@ -151,6 +110,11 @@ function WorkspaceHub({
   const previous = navigation?.detail;
   const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
   const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
+  const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
+  const teamVisit = team[team.length - 1];
+  const teamPage = teamVisit?.page;
+  const teamScroll = useRef<IssueDetailScroll>(null);
+  const teamCatalogY = useRef(restored?.teamCatalogY ?? 0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarPreference, setSidebarPreference] = useState<boolean>();
   const docked = canDock && (sidebarPreference ?? usableWidth >= splitWidth + sidebarWidth);
@@ -234,12 +198,12 @@ function WorkspaceHub({
     if (navigation) {
       navigation.detail = {
         workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
-        page, issueId, runId, search, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen,
-        listY: listOffset.current, searchY: searchOffset.current,
+        page, issueId, runId, search, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team,
+        listY: listOffset.current, searchY: searchOffset.current, teamCatalogY: teamCatalogY.current,
       };
     }
   }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search,
-    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen]);
+    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team]);
 
   useLayoutEffect(() => {
     if (docked) {
@@ -287,6 +251,9 @@ function WorkspaceHub({
       setCreating(false);
     }
     else if (drawerOpen) closeDrawer();
+    else if (tab === 'devices' && team.length) {
+      setTeam(team.slice(0, -1));
+    }
     else if (runId) {
       setRunId('');
       detailScroll.current?.scrollToTop();
@@ -315,7 +282,7 @@ function WorkspaceHub({
       setFromSearch(false);
       listOffset.current = 0;
     } else onSwitch();
-  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, fromSearch, relatedBack, onSwitch]);
+  }, [dispatching, createBusy, creating, drawerOpen, closeDrawer, runId, issueId, projectId, fromSearch, relatedBack, onSwitch, tab, team]);
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
@@ -361,6 +328,7 @@ function WorkspaceHub({
         changePage(0);
       }
     }
+    if (next === 'devices') setTeam([]);
     if (drawerOpen) closeDrawer();
   }
 
@@ -420,11 +388,33 @@ function WorkspaceHub({
     onInvalidate();
   }
 
+  function openTeam(page: TeamPage) {
+    Keyboard.dismiss();
+    const lastY = teamScroll.current?.getOffset() ?? 0;
+    if (!teamVisit) teamCatalogY.current = lastY;
+    setTeam([
+      ...team.slice(0, -1),
+      ...(teamVisit ? [{ ...teamVisit, y: lastY }] : []),
+      { page, y: 0 },
+    ]);
+  }
+
+  function changeTeamPage(page: TeamPage) {
+    setTeam([...team.slice(0, -1), { page, y: 0 }]);
+    teamScroll.current?.scrollToTop();
+  }
+
+  const teamView = teamPage?.kind === 'runtime' ? 'runtime:' + teamPage.id :
+    teamPage?.kind === 'agent' ? 'agent:' + teamPage.scope.agentId :
+    teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const pageTitle = creating ? '新建议题' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
-    tab === 'devices' ? '运行设备' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
+    tab === 'devices' ? teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
+      teamPage ? '设备详情' : '团队' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
-  const backLabel = runId ? '返回议题' : relatedBack.length ? '返回原议题' :
+  const backLabel = tab === 'devices' && teamPage
+    ? teamPage.kind === 'run' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
+    : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
     tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
   const navigationLinks = <NavigationLinks tab={tab} disabled={dispatching} onNavigate={navigate}
@@ -465,7 +455,8 @@ function WorkspaceHub({
             <View style={styles.addIconVertical} />
           </View>
         </Pressable>}
-        {!creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) || (!issueId && fromSearch)) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
+        {!creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) || (!issueId && fromSearch) ||
+            (tab === 'devices' && !!teamPage)) && <Pressable accessibilityRole="button" accessibilityLabel={backLabel}
           accessibilityState={{ disabled: dispatching }} disabled={dispatching} onPress={back}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed, dispatching && styles.disabled]}>
           <View style={styles.backIcon} pointerEvents="none" importantForAccessibility="no-hide-descendants">
@@ -545,9 +536,14 @@ function WorkspaceHub({
           <Text style={styles.body}>选择议题以查看详情</Text>
         </View>}
         {tab === 'devices' && (
-          <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.devicePane]}>
-            <Devices snapshot={devices} />
-          </ScrollView>
+          <IssueDetailScroll ref={teamScroll} issueId={teamView}
+            runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
+            returnOffset={teamVisit?.y ?? teamCatalogY.current}
+            style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.devicePane]}>
+            <TeamScreen key={teamView + (teamPage?.kind === 'run' ? ':' + teamPage.target.id : '')}
+              workspace={workspace} connection={connection} userId={userId} catalog={devices}
+              invalidation={invalidation} page={teamPage} open={openTeam} changePage={changeTeamPage} />
+          </IssueDetailScroll>
         )}
       </View>
       <Modal testID="workspace-drawer" visible={drawerOpen && !canDock} transparent animationType="none"
