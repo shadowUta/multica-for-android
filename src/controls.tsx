@@ -1,5 +1,6 @@
 import { createContext, useContext, type Ref } from 'react';
 import { Pressable, StyleSheet, Text as NativeText, type TextProps, View } from 'react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import { previewTheme } from './theme';
 
 export const ThemeContext = createContext(previewTheme.light);
@@ -22,23 +23,47 @@ export function Text({ style, allowFontScaling, ref, ...props }: TextProps & { r
   return <NativeText ref={ref} {...props} {...useWorkspaceTextStyle(style, allowFontScaling)} />;
 }
 
-export function Button({ title, onPress, disabled, secondary, testID, accessibilityLabel }: {
-  title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string; accessibilityLabel?: string;
+export function UiIcon({ icon: Icon, color, size = 20 }: { icon: LucideIcon; color: string; size?: number }) {
+  return (
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Icon accessible={false} color={color} size={size} strokeWidth={1.8} />
+    </View>
+  );
+}
+
+export function IconButton({ icon, label, onPress, expanded, disabled, testID, ref }: {
+  icon: LucideIcon; label: string; onPress: () => void; expanded?: boolean; disabled?: boolean;
+  testID?: string; ref?: Ref<View>;
 }) {
-  const { styles } = useContext(ThemeContext);
+  const { colors, styles } = useContext(ThemeContext);
+  return (
+    <Pressable ref={ref} testID={testID} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [styles.iconButton, pressed && styles.navigationPressed, disabled && styles.disabled]}>
+      <UiIcon icon={icon} color={colors.text} />
+    </Pressable>
+  );
+}
+
+export function Button({ title, onPress, disabled, secondary, testID, accessibilityLabel, icon }: {
+  title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string;
+  accessibilityLabel?: string; icon?: LucideIcon;
+}) {
+  const { colors, styles } = useContext(ThemeContext);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={accessibilityLabel ?? (icon ? title : undefined)}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
       testID={testID}
       style={({ pressed }) => [
-        styles.button, secondary && styles.buttonSecondary,
+        styles.button, secondary && styles.buttonSecondary, icon && styles.buttonWithIcon,
         pressed && styles.pressed, disabled && styles.disabled,
       ]}
     >
+      {icon && <UiIcon icon={icon} size={17} color={secondary ? colors.text : colors.onPrimary} />}
       <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{title}</Text>
     </Pressable>
   );

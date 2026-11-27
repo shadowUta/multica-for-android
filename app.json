@@ -2,12 +2,12 @@
   "expo": {
     "name": "Multica Android 预览",
     "slug": "multica-android-preview",
-    "version": "0.4.14",
+    "version": "0.4.16",
     "userInterfaceStyle": "automatic",
     "platforms": ["android"],
     "android": {
       "package": "io.github.shadowuta.multica.preview",
-      "versionCode": 31,
+    "versionCode": 33,
       "allowBackup": false,
       "predictiveBackGestureEnabled": true,
       "softwareKeyboardLayoutMode": "resize",
@@ -21,6 +21,7 @@
     "plugins": [
       "./plugins/withSafeWebSocket.cjs",
       "./plugins/withAndroidFontScale.cjs",
+      "./plugins/withIconNotices.cjs",
       "expo-secure-store",
       [
         "expo-build-properties",

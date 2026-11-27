@@ -54,12 +54,13 @@ test('a denied chat is hidden through a late directory 200, a 503, and a directo
   expect(app.queryByText(/未读 7 条/)).toBeNull();
   expect(app.getByText('Other session')).toBeTruthy();
 
+  await waitFor(() => expect(app.getByRole('button', { name: '刷新会话' })).toBeEnabled());
   mode = 'normal';
-  fireEvent.press(app.getByRole('button', { name: '刷新会话' }));
+  await act(async () => { fireEvent.press(app.getByRole('button', { name: '刷新会话' })); });
   await waitFor(() => expect(app.queryByRole('alert')).toBeNull());
   expect(app.queryByText('Private session')).toBeNull();
   allowed = true;
-  fireEvent.press(app.getByRole('button', { name: '刷新会话' }));
+  await act(async () => { fireEvent.press(app.getByRole('button', { name: '刷新会话' })); });
   await app.findByText('Private session');
   expect(app.getByText(/未读 7 条/)).toBeTruthy();
 });

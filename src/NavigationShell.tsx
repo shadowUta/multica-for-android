@@ -1,0 +1,187 @@
+import {
+  useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
+} from 'react';
+import {
+  AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import type { LucideIcon } from 'lucide-react-native';
+import Folder from 'lucide-react-native/icons/folder';
+import Inbox from 'lucide-react-native/icons/inbox';
+import Layers from 'lucide-react-native/icons/layers';
+import ListTodo from 'lucide-react-native/icons/list-todo';
+import Menu from 'lucide-react-native/icons/menu';
+import MessageSquare from 'lucide-react-native/icons/message-square';
+import PanelLeftClose from 'lucide-react-native/icons/panel-left-close';
+import PanelLeftOpen from 'lucide-react-native/icons/panel-left-open';
+import Search from 'lucide-react-native/icons/search';
+import Settings from 'lucide-react-native/icons/settings';
+import Users from 'lucide-react-native/icons/users';
+import X from 'lucide-react-native/icons/x';
+import { IconButton, Text, ThemeContext, UiIcon } from './controls';
+import { handOffSidebarFocus } from './sidebarFocus';
+
+export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat';
+export const sidebarWidth = 240;
+
+export function useSidebarLayout(usableWidth: number, splitWidth: number) {
+  const [preference, setPreference] = useState<boolean>();
+  const canDock = usableWidth >= 840;
+  const docked = canDock && (preference ?? usableWidth >= splitWidth + sidebarWidth);
+  return { canDock, docked, toggle: () => setPreference(!docked) };
+}
+
+const workLinks = [
+  { tab: 'search', title: '工作区搜索', icon: Search },
+  { tab: 'projects', title: '项目', icon: Folder },
+  { tab: 'issues', title: '议题', icon: ListTodo },
+  { tab: 'inbox', title: '收件箱', icon: Inbox },
+] as const;
+const collaborationLinks = [
+  { tab: 'chat', title: '聊天', icon: MessageSquare },
+  { tab: 'devices', title: '团队', icon: Users },
+] as const;
+
+function NavigationRow({ title, icon, selected, disabled, onPress }: {
+  title: string; icon: LucideIcon; selected?: boolean; disabled?: boolean; onPress: () => void;
+}) {
+  const { colors, styles } = useContext(ThemeContext);
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected, disabled }}
+      onPress={onPress} disabled={disabled}
+      style={({ pressed }) => [styles.navigationRow, selected && styles.navigationSelected,
+        pressed && styles.navigationPressed, disabled && styles.disabled]}>
+      <UiIcon icon={icon} color={selected ? colors.focus : colors.muted} />
+      <Text style={styles.navigationTitle}>{title}</Text>
+    </Pressable>
+  );
+}
+
+export type ShellNavigation = {
+  layout: ReturnType<typeof useSidebarLayout>;
+  onSwitch: () => void;
+  onAccount: () => void;
+  accountOpen: boolean;
+  pickerOpen: boolean;
+};
+
+export function NavigationShell({
+  navigation, title, workspaceName, projectName, tab, onNavigate, onBack, locked = false,
+  leading, actions, children,
+}: {
+  navigation: ShellNavigation; title: string; workspaceName?: string; projectName?: string;
+  tab?: WorkspaceTab; onNavigate?: (tab: WorkspaceTab) => void; onBack: () => boolean;
+  locked?: boolean; leading?: ReactNode; actions?: ReactNode; children: ReactNode;
+}) {
+  const { styles } = useContext(ThemeContext);
+  const { layout: { canDock, docked, toggle }, onSwitch, onAccount, accountOpen, pickerOpen } = navigation;
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [keepSidebar, setKeepSidebar] = useState(docked);
+  const menuButton = useRef<View>(null);
+  const sidebar = useRef<View>(null);
+  const closeButton = useRef<View>(null);
+
+  useLayoutEffect(() => {
+    if (docked) {
+      setKeepSidebar(true);
+      return;
+    }
+    if (!keepSidebar) return;
+    let current = true;
+    const remove = () => { if (current) setKeepSidebar(false); };
+    const handoff = sidebar.current && menuButton.current && handOffSidebarFocus(sidebar.current, menuButton.current);
+    if (handoff) void handoff.then(remove, remove);
+    else remove();
+    return () => { current = false; };
+  }, [docked, keepSidebar]);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    requestAnimationFrame(() => {
+      if (menuButton.current) AccessibilityInfo.sendAccessibilityEvent?.(menuButton.current, 'focus');
+    });
+  }, []);
+
+  useEffect(() => {
+    if (canDock && drawerOpen) closeDrawer();
+  }, [canDock, drawerOpen, closeDrawer]);
+
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!drawerOpen) return onBack();
+      closeDrawer();
+      return true;
+    });
+    return () => listener.remove();
+  }, [drawerOpen, closeDrawer, onBack]);
+
+  function select(action: () => void) {
+    Keyboard.dismiss();
+    action();
+    if (drawerOpen) closeDrawer();
+  }
+
+  const renderLink = ({ tab: next, title, icon }: (typeof workLinks | typeof collaborationLinks)[number]) =>
+    <NavigationRow key={next} title={title} icon={icon} selected={!accountOpen && !pickerOpen && next === tab}
+      disabled={locked || !onNavigate} onPress={() => select(() => onNavigate?.(next))} />;
+  const links = (
+    <ScrollView contentContainerStyle={styles.drawerContent} keyboardShouldPersistTaps="handled">
+      <NavigationRow title="切换工作区" icon={Layers} selected={pickerOpen} disabled={locked}
+        onPress={() => select(onSwitch)} />
+      <View style={styles.drawerGroup}>
+        <Text accessibilityRole="header" style={styles.navigationGroupLabel}>工作</Text>
+        {workLinks.map(renderLink)}
+      </View>
+      <View style={styles.drawerGroup}>{collaborationLinks.map(renderLink)}</View>
+      <View style={styles.drawerGroup}>
+        <NavigationRow title="账号与设置" icon={Settings} selected={accountOpen} disabled={locked}
+          onPress={() => select(onAccount)} />
+      </View>
+    </ScrollView>
+  );
+  const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
+  return (
+    <View style={styles.workspaceFrame} testID="workspace-hub">
+      <View style={styles.workspaceHeader}>
+        {leading ?? <IconButton ref={menuButton} testID="workspace-menu" label={menuLabel}
+          icon={canDock ? docked ? PanelLeftClose : PanelLeftOpen : Menu}
+          expanded={drawerOpen || docked} disabled={locked}
+          onPress={() => {
+            Keyboard.dismiss();
+            if (canDock) toggle();
+            else setDrawerOpen(true);
+          }} />}
+        <View style={styles.headerText}>
+          <Text accessibilityRole="header" style={styles.workspaceTitle}>{title}</Text>
+          {workspaceName && <Text style={styles.headerSubtitle} numberOfLines={1}>{workspaceName}</Text>}
+          {projectName && <Text style={styles.headerSubtitle} numberOfLines={2}>{projectName}</Text>}
+        </View>
+        {actions}
+      </View>
+      <View style={styles.workspaceBody}>
+        {(docked || keepSidebar) && !leading && <View ref={sidebar} collapsable={false} testID="workspace-sidebar"
+          style={[styles.sidebar, { width: sidebarWidth }]}>{links}</View>}
+        {children}
+      </View>
+      <Modal testID="workspace-drawer" visible={drawerOpen && !canDock} transparent animationType="none"
+        statusBarTranslucent navigationBarTranslucent onRequestClose={closeDrawer}
+        onShow={() => {
+          if (closeButton.current) AccessibilityInfo.sendAccessibilityEvent?.(closeButton.current, 'focus');
+        }}>
+        <SafeAreaProvider>
+          <Pressable testID="workspace-scrim" accessible={false} importantForAccessibility="no" tabIndex={-1}
+            style={styles.scrim} onPress={closeDrawer} />
+          <SafeAreaView style={styles.drawer} accessibilityViewIsModal>
+            <View style={styles.workspaceHeader}>
+              <View style={styles.headerText}>
+                <Text accessibilityRole="header" style={styles.workspaceTitle}>{workspaceName ?? 'Multica'}</Text>
+              </View>
+              <IconButton ref={closeButton} label="关闭导航" icon={X} onPress={closeDrawer} />
+            </View>
+            {links}
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
+    </View>
+  );
+}
