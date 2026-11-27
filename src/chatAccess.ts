@@ -31,8 +31,8 @@ export class WorkspaceChatAccess {
       }
       return data;
     } catch (error) {
-      if (error instanceof AuthError && (error.kind === 'forbidden' || error.kind === 'missing') &&
-          !observed?.denial && this.permissions.get(id) === observed) {
+      if (error instanceof AuthError && (error.kind === 'forbidden' || error.kind === 'missing')) {
+        // A denial invalidates every read already in flight, including recovery reads.
         this.deny(id, error.kind);
       }
       throw error;

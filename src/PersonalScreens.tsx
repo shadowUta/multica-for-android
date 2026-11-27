@@ -206,8 +206,8 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   useEffect(() => {
     const before = previous.current;
     previous.current = permissions;
-    if ([...permissions].some(([id, permission]) => permission.denial &&
-        before.get(id)?.version !== permission.version)) void refresh();
+    // Refresh on the transition to denied. Repeated denials only invalidate older reads.
+    if ([...permissions].some(([id, permission]) => permission.denial && !before.get(id)?.denial)) void refresh();
   }, [permissions, refresh]);
   const scroll = useRef<IssueDetailScroll>(null);
   const listOffset = useRef(0);
