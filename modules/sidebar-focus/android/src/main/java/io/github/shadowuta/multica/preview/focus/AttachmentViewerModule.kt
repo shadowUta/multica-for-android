@@ -122,9 +122,9 @@ class AttachmentViewerModule : Module() {
     Function("open") { id: String, rawMime: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val mime = rawMime.substringBefore(';').trim().lowercase()
-        .takeIf { it.matches(Regex("[a-z0-9.+-]+/[a-z0-9.+-]+")) && it != "application/vnd.android.package-archive" }
+        .takeIf { it.matches(Regex("[a-z0-9.+-]{1,127}/[a-z0-9.+-]{1,127}")) && it != "application/vnd.android.package-archive" }
         ?: "application/octet-stream"
-      cache.open(id) { file ->
+      cache.open(id, mime) { file ->
         val uri = attachmentUri(activity, file)
         activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
           setDataAndType(uri, mime)
@@ -140,9 +140,10 @@ class AttachmentViewerModule : Module() {
 
     @Synchronized
     fun viewerCache(context: Context): AttachmentCache =
-      sharedCache ?: AttachmentCache(context.cacheDir, isInUse = { file ->
+      sharedCache ?: AttachmentCache(context.cacheDir, isInUse = { file, mime ->
         val uri = attachmentUri(context, file)
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "*/*")
+        val type = mime ?: context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
         val packages = context.packageManager
         val viewers = packages.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
         val resolver = packages.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
