@@ -3,8 +3,7 @@ package io.github.shadowuta.multica.preview.focus
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Process
+import android.provider.Settings
 import android.system.ErrnoException
 import android.system.OsConstants
 import androidx.core.content.FileProvider
@@ -37,8 +36,22 @@ class AttachmentViewerModule : Module() {
     .callTimeout(5, TimeUnit.MINUTES)
     .build()
 
-  private val cache by lazy {
-    viewerCache(requireNotNull(appContext.reactContext).applicationContext)
+  private val lifecycle = Any()
+  private var destroyed = false
+  private val owner = AttachmentCache.Owner()
+  private val cache = lazy { viewerCache(requireNotNull(appContext.reactContext).applicationContext) }
+
+  private fun activeCache() = synchronized(lifecycle) {
+    check(!destroyed)
+    cache.value
+  }
+
+  private fun destroy() {
+    synchronized(lifecycle) {
+      destroyed = true
+      transfers.keys.forEach(::close)
+      if (cache.isInitialized()) cache.value.close(owner)
+    }
   }
 
   private fun close(id: String) {
@@ -50,7 +63,7 @@ class AttachmentViewerModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MulticaAttachmentViewer")
 
-    OnDestroy { transfers.keys.forEach(::close) }
+    OnDestroy { destroy() }
 
     Function("begin") { url: String, headers: Map<String, String> ->
       val target = url.toHttpUrl()
@@ -58,7 +71,10 @@ class AttachmentViewerModule : Module() {
       val request = Request.Builder().url(target)
       headers.forEach { (name, value) -> request.header(name, value) }
       val id = UUID.randomUUID().toString()
-      transfers[id] = Transfer(client.newCall(request.build()))
+      synchronized(lifecycle) {
+        check(!destroyed)
+        transfers[id] = Transfer(client.newCall(request.build()))
+      }
       id
     }
 
@@ -84,7 +100,7 @@ class AttachmentViewerModule : Module() {
           val body = requireNotNull(reply.body)
           val length = body.contentLength()
           if (transfer.call.isCanceled() || (length >= 0 && length != size.toLong())) return@use false
-          cache.stage(id, size.toLong()) { directory ->
+          activeCache().stage(owner, id, size.toLong()) { directory ->
             File(directory, safeName).outputStream().use fileWrite@{ output ->
               val input = body.byteStream()
               val buffer = ByteArray(64 * 1024)
@@ -116,7 +132,14 @@ class AttachmentViewerModule : Module() {
     Function("close") { id: String -> close(id) }
     Function("discard") { id: String ->
       require(UUID.fromString(id).toString() == id)
-      cache.discard(id)
+      if (cache.isInitialized()) cache.value.discard(owner, id)
+    }
+
+    AsyncFunction("clearViewed") {
+      val context = requireNotNull(appContext.reactContext).applicationContext
+      activeCache().clearViewer { file ->
+        context.revokeUriPermission(attachmentUri(context, file), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
     }
 
     Function("open") { id: String, rawMime: String ->
@@ -124,7 +147,7 @@ class AttachmentViewerModule : Module() {
       val mime = rawMime.substringBefore(';').trim().lowercase()
         .takeIf { it.matches(Regex("[a-z0-9.+-]+/[a-z0-9.+-]+")) && it != "application/vnd.android.package-archive" }
         ?: "application/octet-stream"
-      cache.open(id) { file ->
+      activeCache().open(owner, id) { file ->
         val uri = attachmentUri(activity, file)
         activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
           setDataAndType(uri, mime)
@@ -139,23 +162,15 @@ class AttachmentViewerModule : Module() {
     private var sharedCache: AttachmentCache? = null
 
     @Synchronized
-    fun viewerCache(context: Context): AttachmentCache =
-      sharedCache ?: AttachmentCache(context.cacheDir, isInUse = { file ->
-        val uri = attachmentUri(context, file)
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "*/*")
-        val packages = context.packageManager
-        val viewers = packages.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        val resolver = packages.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        // The temporary read grants live with the receiving Android activity stack.
-        (viewers + listOfNotNull(resolver)).asSequence()
-          .map { it.activityInfo.applicationInfo.uid }
-          .distinct()
-          .any { uid ->
-            uid != Process.myUid() &&
-              context.checkUriPermission(uri, Process.myPid(), uid, Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
-              PackageManager.PERMISSION_GRANTED
-          }
-      }).also { sharedCache = it }
+    fun viewerCache(context: Context): AttachmentCache {
+      sharedCache?.let { return it }
+      val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }
+        .getOrNull()?.takeIf { it >= 0 }
+      val marker = context.getSharedPreferences("attachment-viewer-boot", Context.MODE_PRIVATE)
+      val recorded = marker.getInt("firstBoot", -1).takeIf { it >= 0 }
+      val legacyBoot = recorded ?: boot?.takeIf { marker.edit().putInt("firstBoot", it).commit() }
+      return AttachmentCache(context.cacheDir, boot, legacyBoot).also { sharedCache = it }
+    }
 
     fun attachmentUri(context: Context, file: File) =
       FileProvider.getUriForFile(context, "${context.packageName}.attachment-files", file)

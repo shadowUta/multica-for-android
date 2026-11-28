@@ -8,7 +8,12 @@ type NativeAttachmentViewer = {
   close(id: string): void;
   discard(id: string): void;
   open(id: string, mime: string): void;
+  clearViewed(): Promise<void>;
 };
+
+export function clearViewedAttachmentCache() {
+  return requireNativeModule<NativeAttachmentViewer>('MulticaAttachmentViewer').clearViewed();
+}
 
 export const attachmentFileTransport: AttachmentFileTransport = async (url, { headers, signal }) => {
   const native = requireNativeModule<NativeAttachmentViewer>('MulticaAttachmentViewer');

@@ -8,46 +8,55 @@ internal class AttachmentCacheFull : IOException()
 
 internal class AttachmentCache(
   cacheDir: File,
-  private val isInUse: (File) -> Boolean,
+  private val boot: Int?,
+  private val legacyBoot: Int?,
   private val usableSpace: () -> Long = { cacheDir.usableSpace },
   private val now: () -> Long = System::currentTimeMillis,
   private val maxBytes: Long = 256L * 1024 * 1024,
   private val diskReserve: Long = 1024L * 1024,
 ) {
+  class Owner {
+    internal var closed = false
+  }
+
+  private class Reservation(val owner: Owner, val bytes: Long) {
+    var writing = true
+    var discarded = false
+  }
+
   private val staging = File(cacheDir, "attachment-staging")
   private val viewer = File(cacheDir, "issue-attachments")
-  private val pending = mutableMapOf<String, Long>()
+  private val pending = mutableMapOf<String, Reservation>()
 
-  fun stage(id: String, size: Long, write: (File) -> Boolean): Boolean {
-    val directory = reserve(id, size)
+  fun stage(owner: Owner, id: String, size: Long, write: (File) -> Boolean): Boolean {
+    val directory = reserve(owner, id, size)
     var complete = false
     try {
       complete = write(directory)
-      return complete
     } finally {
-      if (!complete) discard(id)
+      complete = finish(id, complete)
     }
+    return complete
   }
 
   @Synchronized
-  private fun reserve(id: String, size: Long): File {
-    check(id !in pending)
+  private fun reserve(owner: Owner, id: String, size: Long): File {
+    check(!owner.closed && id !in pending)
     val orphaned = staging.listFiles().orEmpty().filter { it.name !in pending }
     orphaned.forEach { it.deleteRecursively() }
     val entries = viewer.listFiles().orEmpty().sortedBy { it.lastModified() }
-    var bytes = pending.values.sum() + orphaned.sumOf(::bytesIn) + entries.sumOf(::bytesIn)
+    var bytes = pending.values.sumOf { it.bytes } + orphaned.sumOf(::bytesIn) + entries.sumOf(::bytesIn)
     var count = pending.size + orphaned.count { it.exists() } + entries.size
-    // Measure free space after unlinking. A deleted file with an open descriptor may still occupy disk.
-    // Add outstanding reservations as a conservative bound on other writes to this volume.
-    val diskNeeded = size + diskReserve + pending.entries.sumOf { (id, size) ->
-      (size - bytesIn(File(staging, id))).coerceAtLeast(0L)
+    // Count outstanding writes and measure actual free space again after unlinking.
+    val diskNeeded = size + diskReserve + pending.entries.sumOf { (key, reservation) ->
+      (reservation.bytes - bytesIn(File(staging, key))).coerceAtLeast(0L)
     }
     val timestamp = now()
     for (entry in entries) {
       val age = timestamp - entry.lastModified()
       if (age < MAX_AGE && bytes + size <= maxBytes &&
         count < MAX_ENTRIES && usableSpace() >= diskNeeded) break
-      if (age < HANDOFF_GRACE || entry.listFiles().orEmpty().any { it.isFile && isInUse(it) }) continue
+      if (!fromEarlierBoot(entry)) continue
       val before = bytesIn(entry)
       entry.deleteRecursively()
       bytes -= before - bytesIn(entry)
@@ -61,22 +70,54 @@ internal class AttachmentCache(
       if (usableSpace() < diskNeeded) throw AttachmentDiskSpace()
       throw IOException("Could not create attachment staging directory")
     }
-    pending[id] = size
+    pending[id] = Reservation(owner, size)
     return directory
   }
 
+  private fun fromEarlierBoot(entry: File): Boolean {
+    // A receiving task can forward its temporary grant to an app without a viewer activity.
+    // The source cannot enumerate those grants. Temporary grants end at reboot.
+    val recordedBoot = if ('_' in entry.name) entry.name.substringBefore('_').toIntOrNull() else legacyBoot
+    return boot != null && recordedBoot != null && recordedBoot < boot
+  }
+
   @Synchronized
-  fun discard(id: String) {
+  private fun finish(id: String, complete: Boolean): Boolean {
+    val reservation = checkNotNull(pending[id])
+    if (!complete || reservation.discarded || reservation.owner.closed) {
+      removeStage(id)
+      return false
+    }
+    reservation.writing = false
+    return true
+  }
+
+  private fun removeStage(id: String) {
     File(staging, id).deleteRecursively()
     pending.remove(id)
   }
 
   @Synchronized
-  fun open(id: String, launch: (File) -> Unit) {
-    check(id in pending)
+  fun discard(owner: Owner, id: String) {
+    val reservation = pending[id] ?: return
+    if (reservation.owner !== owner) return
+    if (reservation.writing) reservation.discarded = true else removeStage(id)
+  }
+
+  @Synchronized
+  fun close(owner: Owner) {
+    owner.closed = true
+    pending.keys.toList().forEach { discard(owner, it) }
+  }
+
+  @Synchronized
+  fun open(owner: Owner, id: String, launch: (File) -> Unit) {
+    val reservation = checkNotNull(pending[id])
+    check(reservation.owner === owner && !owner.closed && !reservation.writing)
     val source = File(staging, id)
     val name = requireNotNull(source.listFiles()?.singleOrNull()).name
-    val destination = File(viewer, id)
+    val stamp = boot?.toString() ?: "unknown"
+    val destination = File(viewer, "${stamp}_$id")
     check(source.renameTo(destination))
     pending.remove(id)
     try {
@@ -88,12 +129,19 @@ internal class AttachmentCache(
     }
   }
 
+  @Synchronized
+  fun clearViewer(revoke: (File) -> Unit) {
+    for (entry in viewer.listFiles().orEmpty()) {
+      entry.listFiles().orEmpty().filter(File::isFile).forEach(revoke)
+      if (!entry.deleteRecursively()) throw IOException("Could not clear viewed attachments")
+    }
+  }
+
   private fun bytesIn(entry: File): Long =
     entry.walkTopDown().filter(File::isFile).sumOf(File::length)
 
   private companion object {
     const val MAX_ENTRIES = 16
     const val MAX_AGE = 60 * 60 * 1000L
-    const val HANDOFF_GRACE = 60 * 1000L
   }
 }

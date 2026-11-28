@@ -1,3 +1,4 @@
+import { Alert } from 'react-native';
 import { expect, jest, test } from '@jest/globals';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { requireNativeModule } from 'expo';
@@ -7,10 +8,11 @@ import { IssueResources } from '../src/IssueResources';
 import type { WorkspaceConnection } from '../src/workspaces';
 
 jest.mock('expo', () => ({ requireNativeModule: jest.fn() }));
+jest.mock('../src/attachmentFileTransport', () => jest.requireActual('../src/attachmentFileTransport.android'));
 
 test.each([
   ['ERR_ATTACHMENT_DISK_SPACE', '手机存储空间不足，请释放空间后重试。'],
-  ['ERR_ATTACHMENT_CACHE_FULL', '附件缓存已满，请关闭正在查看的附件后稍等片刻再试。'],
+  ['ERR_ATTACHMENT_CACHE_FULL', '附件缓存已满。可清理已打开的附件后重试。'],
 ])('shows the native attachment error %s and opens the file after retry', async (code, message) => {
   const native = {
     begin: jest.fn<() => string>().mockReturnValueOnce('first').mockReturnValueOnce('retry'),
@@ -21,6 +23,7 @@ test.each([
     close: jest.fn(),
     discard: jest.fn(),
     open: jest.fn(),
+    clearViewed: jest.fn(async () => {}),
   };
   jest.mocked(requireNativeModule).mockReturnValue(native);
   const api = makeApi(async () => { throw new Error('Unexpected network request'); }, 'test', attachmentFileTransport);
@@ -50,6 +53,19 @@ test.each([
   expect(native.open).not.toHaveBeenCalled();
   expect(native.discard).toHaveBeenCalledWith('first');
   expect(native.close).toHaveBeenCalledWith('first');
+
+  if (code === 'ERR_ATTACHMENT_CACHE_FULL') {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      fireEvent.press(app.getByRole('button', { name: '清理已打开的附件' }));
+      expect(native.clearViewed).not.toHaveBeenCalled();
+      alert.mock.calls[0][2]?.find((entry) => entry.style === 'destructive')?.onPress?.();
+      await app.findByText('已清理已打开的附件，请重试。');
+      expect(native.clearViewed).toHaveBeenCalledTimes(1);
+    } finally {
+      alert.mockRestore();
+    }
+  }
 
   fireEvent.press(app.getByRole('button', button));
   await waitFor(() => expect(native.open).toHaveBeenCalledWith('retry', file.content_type));
