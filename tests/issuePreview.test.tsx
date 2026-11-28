@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { ComponentProps } from 'react';
 import { AppState, Keyboard, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -35,9 +35,9 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly', legacy?: { 
     handoff: true, handler_type: 'agent', handler_id: 'reviewer', from_status: 'todo', to_status: 'review',
     previous_runs: [],
   };
-  const service = { role, offline: false, parentDeleted: false, parentOutsidePage: false };
+  const service = { role, offline: false, parentDeleted: false, parentOutsidePage: false, parentText: 'Selected discussion' };
   const parentRow = () => ({
-    id: 'parent', issue_id: issue.id, content: 'Selected discussion',
+    id: 'parent', issue_id: issue.id, content: service.parentText,
     author_id: 'author', author_type: 'member', deleted_at: service.parentDeleted ? '2026-11-26T11:00:00Z' : null,
   });
   const olderReply = { ...parentRow(), id: olderReplyId, parent_id: 'parent',
@@ -120,6 +120,38 @@ async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = t
   await ui.press('查看预览');
   await ui.app.findByText('可能唤起的智能体');
 }
+
+test('long discussion actions wrap together and issue actions retain their own scope', async () => {
+  const { app, press, rerender, service } = setup();
+  service.parentText = Array.from({ length: 20 }, (_, i) => `Discussion paragraph ${i}`).join('\n\n');
+  const resources = { open: false, disabled: false, toggle: jest.fn(), onIssue: jest.fn() };
+  await act(async () => rerender({ resources }));
+  const replyLabel = '预览回复 · ' + service.parentText.slice(0, 80);
+  const reply = await app.findByLabelText(replyLabel);
+  const footer = app.getAllByTestId('reading-actions').find(row => within(row).queryByLabelText(replyLabel));
+  expect(footer).toBeDefined();
+  expect(footer!).toHaveStyle({ flexDirection: 'row', flexWrap: 'wrap' });
+  expect(within(footer!).getAllByRole('button')).toEqual([within(footer!).getByLabelText('展开全文 · 评论'), reply]);
+  fireEvent.press(within(footer!).getByLabelText('展开全文 · 评论'));
+  expect(within(footer!).getByRole('button', { name: '收起 · 评论', expanded: true })).toBeVisible();
+  expect(app.getByText('Discussion paragraph 19')).toBeVisible();
+  fireEvent.press(within(footer!).getByLabelText('收起 · 评论'));
+  expect(app.queryByText('Discussion paragraph 19')).toBeNull();
+  const group = app.getByTestId('issue-actions');
+  expect(group).toHaveStyle({ flexDirection: 'row', flexWrap: 'wrap' });
+  expect(within(group).getAllByRole('button').map(button => button.props.accessibilityLabel))
+    .toEqual(['预览状态流转', '附件与关联']);
+  await press('附件与关联');
+  expect(resources.toggle).toHaveBeenCalledTimes(1);
+  await act(async () => rerender({ resources: { ...resources, disabled: true } }));
+  expect(within(group).getByLabelText('附件与关联')).toBeDisabled();
+  expect(within(group).getByLabelText('预览状态流转')).toBeEnabled();
+  await act(async () => rerender({ resources: undefined }));
+  expect(within(group).getAllByRole('button')).toHaveLength(1);
+  await act(async () => rerender({ projectError: 'forbidden' }));
+  expect(app.queryByTestId('issue-actions')).toBeNull();
+  expect(app.queryByLabelText(replyLabel)).toBeNull();
+});
 
 test.each(['', 'A later draft'])('background acknowledgement reconciles the submitted draft and preserves %j', async (later) => {
   AppState.currentState = 'active';
