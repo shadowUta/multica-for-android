@@ -49,3 +49,14 @@ test('log previews end on a complete line and the expanded text retains literal 
   expect(app.getByText(value, { normalizer: (s) => s }).props.selectable).toBe(true);
 });
 
+test.each([
+  ['| A | B |\n| --- | --- |\n| first | second | EXTRA_CELL |', 'EXTRA_CELL'],
+  ['> '.repeat(24) + 'DEEP_QUOTE', 'DEEP_QUOTE'],
+])('expands a lossy Markdown block as selectable source', (block, marker) => {
+  const intro = Array.from({ length: 7 }, (_, i) => '段落 ' + i).join('\n\n');
+  const view = render(<ReadingBody item="a" label="评论" source={intro + '\n\n' + block + '\n\n正文末段'} />);
+  expect(view.queryByText(marker, { exact: false })).toBeNull();
+  fireEvent.press(view.getByRole('button', { name: '展开全文 · 评论', expanded: false }));
+  expect(view.getByText(block, { normalizer: (s) => s }).props.selectable).toBe(true);
+  expect(view.getByText('正文末段')).toBeTruthy();
+});

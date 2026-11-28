@@ -1,8 +1,18 @@
-import { Component, createContext, createRef, type ReactNode } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, type HostInstance, type ScrollViewProps } from 'react-native';
+import { Component, createContext, createRef, useCallback, useContext, type ReactNode } from 'react';
+import { AccessibilityInfo, Platform, ScrollView, View, type ViewProps, type HostInstance, type ScrollViewProps } from 'react-native';
 
 export const RunOutputParagraphContext = createContext<(seq: number, node: HostInstance | null) => void>(() => {});
 export const FocusIssueContentContext = createContext<(node: HostInstance) => boolean>(() => false);
+
+type RowAnchor = { id: string; fraction: number; viewportFraction: number };
+export type ReadingPlace = { y: number; row?: RowAnchor };
+const ReadingRowContext = createContext<(id: string, node: HostInstance | null) => void>(() => {});
+
+export function ReadingRow({ id, ...props }: ViewProps & { id: string }) {
+  const register = useContext(ReadingRowContext);
+  const ref = useCallback((node: View | null) => register(id, node), [register, id]);
+  return <View {...props} ref={ref} collapsable={false} />;
+}
 
 type DetailProps = Pick<ScrollViewProps, 'style' | 'contentContainerStyle'> & {
   children: ReactNode;
@@ -10,6 +20,9 @@ type DetailProps = Pick<ScrollViewProps, 'style' | 'contentContainerStyle'> & {
   runId: string;
   fontScale: number;
   returnOffset?: number;
+  returnPlace?: ReadingPlace;
+  onLeave?: (place: ReadingPlace) => void;
+  onOffsetChange?: (y: number) => void;
 };
 
 type ParagraphAnchor = {
@@ -27,7 +40,42 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   private clamped: { anchor: ParagraphAnchor; y: number } | null = null;
   private frame: number | null = null;
   private dragging = false;
-  private issueOffset = this.props.returnOffset ?? 0;
+  private issueOffset = this.props.returnPlace?.y ?? this.props.returnOffset ?? 0;
+  private returnRow = this.props.returnPlace?.row;
+  private readonly rows = new Map<string, HostInstance>();
+  private rowFrame: number | null = null;
+  private setRow = (id: string, node: HostInstance | null) => {
+    if (node) this.rows.set(id, node);
+    else this.rows.delete(id);
+    if (node && this.returnRow?.id === id) {
+      if (this.rowFrame !== null) cancelAnimationFrame(this.rowFrame);
+      this.rowFrame = requestAnimationFrame(() => {
+        this.rowFrame = null;
+        if (this.returnRow?.id === id) this.scrollToIssueOffset();
+      });
+    }
+  };
+
+  getPlace = (preferred?: string): ReadingPlace => {
+    const scroll = this.scroll.current?.getNativeScrollRef();
+    const y = scroll?.scrollTop ?? 0;
+    const viewport = scroll?.getBoundingClientRect?.();
+    if (!y || !viewport?.height) return { y };
+    const middle = viewport.top + viewport.height / 2;
+    let closest = Infinity;
+    let row: RowAnchor | undefined;
+    for (const [id, node] of this.rows) {
+      if (preferred && preferred !== id) continue;
+      const rect = node.getBoundingClientRect?.();
+      if (!rect?.height || rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+      const point = Math.max(rect.top, Math.min(middle, rect.bottom));
+      const distance = Math.abs(point - middle);
+      if (distance >= closest) continue;
+      closest = distance;
+      row = { id, fraction: (point - rect.top) / rect.height, viewportFraction: (point - viewport.top) / viewport.height };
+    }
+    return { y, row };
+  };
 
   private setParagraph = (seq: number, node: HostInstance | null) => {
     if (node) this.paragraphs.set(seq, node);
@@ -73,8 +121,9 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   }
 
   componentDidUpdate(previous: DetailProps, _previousState: unknown, snapshot: ReadingAnchor | null) {
-    if (previous.issueId !== this.props.issueId) {
-      this.issueOffset = this.props.returnOffset ?? 0;
+    if (previous.issueId !== this.props.issueId || (previous.runId && !this.props.runId)) {
+      this.issueOffset = this.props.returnPlace?.y ?? this.props.returnOffset ?? 0;
+      this.returnRow = this.props.returnPlace?.row;
       this.scrollToIssueOffset();
     }
     if (!this.sameRun(previous)) {
@@ -93,6 +142,8 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   }
 
   componentWillUnmount() {
+    if (this.props.onLeave && this.scroll.current?.getNativeScrollRef()) this.props.onLeave(this.getPlace());
+    if (this.rowFrame !== null) cancelAnimationFrame(this.rowFrame);
     this.cancelRestore();
   }
 
@@ -103,6 +154,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   };
 
   scrollToTop = () => {
+    this.returnRow = undefined;
     this.clamped = null;
     this.issueOffset = 0;
     this.cancelRestore();
@@ -110,7 +162,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   };
 
   private onContentSizeChange = () => {
-    if (this.issueOffset) this.scrollToIssueOffset();
+    if (this.issueOffset || this.returnRow) this.scrollToIssueOffset();
     if (!this.pending) return;
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(this.restore);
@@ -125,6 +177,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
     const viewport = scroll.getBoundingClientRect();
     if (!viewport.height) return false;
     const target = scroll.scrollTop + rect.top - viewport.top;
+    this.returnRow = undefined;
     this.issueOffset = 0;
     this.scroll.current?.scrollTo({ y: Math.max(0, target - 16), animated: false });
     AccessibilityInfo.sendAccessibilityEvent?.(node, 'focus');
@@ -134,7 +187,19 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   private scrollToIssueOffset = () => {
     const scroll = this.scroll.current?.getNativeScrollRef();
     if (!scroll) return;
-    const max = scroll.scrollHeight - scroll.getBoundingClientRect().height;
+    const viewport = scroll.getBoundingClientRect();
+    const max = Math.max(0, scroll.scrollHeight - viewport.height);
+    const anchor = this.returnRow;
+    const rect = anchor && this.rows.get(anchor.id)?.getBoundingClientRect?.();
+    if (anchor && rect?.height && viewport.height) {
+      const target = scroll.scrollTop + rect.top + rect.height * anchor.fraction
+        - viewport.top - viewport.height * anchor.viewportFraction;
+      this.scroll.current?.scrollTo({ y: Math.max(0, Math.min(target, max)), animated: false });
+      this.returnRow = undefined;
+      this.issueOffset = 0;
+      return;
+    }
+    if (anchor && !this.issueOffset) return;
     const y = this.issueOffset;
     this.scroll.current?.scrollTo({ y, animated: false });
     if (max >= y) this.issueOffset = 0;
@@ -165,6 +230,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   };
 
   private startDragging = () => {
+    this.returnRow = undefined;
     this.dragging = true;
     this.issueOffset = 0;
     this.clamped = null;
@@ -176,10 +242,15 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
       <ScrollView ref={this.scroll} testID="issue-detail-pane" style={this.props.style}
         contentContainerStyle={this.props.contentContainerStyle} keyboardShouldPersistTaps="handled"
         onContentSizeChange={this.onContentSizeChange}
+        scrollEventThrottle={16} onScroll={this.props.onOffsetChange && (({ nativeEvent }) => {
+          if (!this.issueOffset) this.props.onOffsetChange?.(nativeEvent.contentOffset.y);
+        })}
         onScrollBeginDrag={this.startDragging}
         onScrollEndDrag={() => { this.dragging = false; }}>
         <RunOutputParagraphContext.Provider value={this.setParagraph}>
-          <FocusIssueContentContext.Provider value={this.focusContent}>{this.props.children}</FocusIssueContentContext.Provider>
+          <ReadingRowContext.Provider value={this.setRow}>
+            <FocusIssueContentContext.Provider value={this.focusContent}>{this.props.children}</FocusIssueContentContext.Provider>
+          </ReadingRowContext.Provider>
         </RunOutputParagraphContext.Provider>
       </ScrollView>
     );

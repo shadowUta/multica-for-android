@@ -37,6 +37,7 @@ function Code({ value }: { value: string }) {
 function Block({ node }: { node: ReadingNode }) {
   const { styles } = useContext(ThemeContext);
   const { token, children } = node;
+  if (node.literal !== undefined) return <Text selectable style={styles.prose}>{node.literal}</Text>;
   const contents = () => children.map((child, i) => <Block key={i} node={child} />);
   const formatted = () => children.map((child) => inline(child.children, styles));
   switch (token.type) {
@@ -103,4 +104,3 @@ export function ReadingBody({ source, item, label, log, target, anchorRef, onLay
       }} /></View>}
   </View>;
 }
-

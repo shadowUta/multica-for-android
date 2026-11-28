@@ -1,3 +1,4 @@
+import { ReadingRow } from './IssueDetailScroll';
 import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
@@ -523,7 +524,7 @@ function IssueRuns({
           {detail && <View style={styles.detailSection}>
             {detail.runs.length === 0 && <Text style={styles.body}>暂无运行记录。</Text>}
             {detail.runs.map((item) => (
-              <Pressable key={item.id} accessibilityRole="button"
+              <ReadingRow key={item.id} id={item.id}><Pressable accessibilityRole="button"
                 accessibilityLabel={`${runStatusName(item.status)} · ${item.id}`}
                 accessibilityState={{ disabled: busy || !!snapshot.error || scopeUnavailable }}
                 disabled={busy || !!snapshot.error || scopeUnavailable}
@@ -533,7 +534,7 @@ function IssueRuns({
                 <Text style={[styles.rowTitle, item.status === 'failed' && styles.errorStatus,
                   item.status === 'completed' && styles.positiveStatus]}>{runStatusName(item.status)}</Text>
                 <Text style={styles.rowCaption}>{item.id}</Text>
-              </Pressable>
+              </Pressable></ReadingRow>
             ))}
           </View>}
         </>

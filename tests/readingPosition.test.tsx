@@ -118,3 +118,18 @@ test('cancels a scheduled restore when the reader drags or changes run', () => {
   expect(mockScrollTo).not.toHaveBeenCalled();
   expect(mockScrollToEnd).not.toHaveBeenCalled();
 });
+
+test('returning from a run retries the issue position as the history layout grows', () => {
+  const issue = <IssueDetailScroll issueId="issue-1" runId="" fontScale={1} returnPlace={{ y: 850 }}>
+    <RunOutput />
+  </IssueDetailScroll>;
+  const app = render(detail(1));
+  mockScroll.scrollHeight = 650;
+  app.rerender(issue);
+  mockScroll.scrollHeight = 2200;
+  relayout(app);
+  expect(mockScrollTo).toHaveBeenLastCalledWith({ y: 850, animated: false });
+  mockScrollTo.mockClear();
+  relayout(app);
+  expect(mockScrollTo).not.toHaveBeenCalled();
+});
