@@ -1,7 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { attachmentPreviewLimit, attachmentSizeLimit, AuthError, type StagedAttachment } from './auth';
+import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type StagedAttachment } from './auth';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { readIssueAttachments, readRelatedIssues, type IssueAttachment, type Relation } from './related';
 import { getIssue, type Issue } from './issues';
@@ -78,7 +78,9 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
     } catch (error) {
       if (!scope.current.mounted) return;
       const kind = error instanceof AuthError ? error.kind : undefined;
-      setResult(kind === 'forbidden' || kind === 'missing' ? '当前账号无权打开，或资源已移除。' :
+      setResult(error instanceof AttachmentSpaceError ?
+        (error.reason === 'disk' ? '手机存储空间不足，请释放空间后重试。' : '附件缓存已满，请关闭正在查看的附件后稍等片刻再试。') :
+        kind === 'forbidden' || kind === 'missing' ? '当前账号无权打开，或资源已移除。' :
         kind === 'network' ? '连接中断，请重试。' : kind === 'redirect' ? '服务返回的附件下载地址无法使用。' :
         kind ? '无法读取该资源，请重试。' : '手机无法用其他应用打开此文件。');
       if (kind === 'missing' || kind === 'forbidden') void refresh();

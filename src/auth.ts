@@ -37,6 +37,15 @@ export class AuthError extends Error {
   }
 }
 
+export class AttachmentSpaceError extends AuthError {
+  readonly reason: 'disk' | 'cache';
+
+  constructor(reason: AttachmentSpaceError['reason']) {
+    super('storage');
+    this.reason = reason;
+  }
+}
+
 export function httpsOrigin(input: string): string {
   const address = input.trim();
   // Accept an origin with an optional final slash. Disallow credentials, paths,
