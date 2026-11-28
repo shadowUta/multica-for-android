@@ -18,6 +18,14 @@ module.exports = function withIconNotices(config) {
     }
     // boolbase publishes its license identifier and author in its package metadata.
     copyFileSync(join(projectRoot, 'node_modules', 'boolbase', 'package.json'), join(destination, 'boolbase.json'));
+    const markdownNotices = join(platformProjectRoot, 'app', 'src', 'main', 'assets', 'markdown-notices');
+    mkdirSync(markdownNotices, { recursive: true });
+    for (const [name, file] of Object.entries({
+      'markdown-it': 'LICENSE', mdurl: 'LICENSE', 'linkify-it': 'LICENSE',
+      'uc.micro': 'LICENSE.txt', 'punycode.js': 'LICENSE-MIT.txt', entities: 'LICENSE',
+    })) {
+      copyFileSync(join(projectRoot, 'node_modules', name, file), join(markdownNotices, name + '.txt'));
+    }
     return mod;
   }]);
 };

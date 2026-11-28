@@ -1,3 +1,4 @@
+import { ReadingChoices } from './ReadingBody';
 import {
   useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type Ref,
@@ -98,6 +99,7 @@ function WorkspaceHub({
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
   const teamPage = teamVisit?.page;
+  const [readingChoices] = useState(() => new Set<string>());
   const teamScroll = useRef<IssueDetailScroll>(null);
   const teamCatalogY = useRef(restored?.teamCatalogY ?? 0);
   const split = tab === 'issues' && contentWidth >= splitWidth;
@@ -396,7 +398,7 @@ function WorkspaceHub({
   }, [onHeader, scope, tab, pageTitle, projectName, showBack, backLabel, dispatching, creating, createBusy, canCreate]);
 
   return (
-    <>
+    <ReadingChoices.Provider value={readingChoices}>
       {creating && <CreateIssueScreen scope={creationScope} onCreated={showCreated} onBusy={setCreateBusy} />}
       <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating}
@@ -487,7 +489,7 @@ function WorkspaceHub({
           </IssueDetailScroll>
         )}
       </View>
-    </>
+    </ReadingChoices.Provider>
   );
 }
 

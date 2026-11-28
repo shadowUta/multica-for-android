@@ -1,3 +1,4 @@
+import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
@@ -260,7 +261,7 @@ export function IssueScreen({
         {!!issue.assigneeId && <Text selectable style={styles.body}>
           当前指派 {devices?.agents.find((agent) => agent.id === issue.assigneeId)?.name || issue.assigneeId}
         </Text>}
-        {!runId && !!issue.description && <Text selectable style={styles.body}>{issue.description}</Text>}
+        {!runId && !!issue.description && <ReadingBody source={issue.description} />}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {discussionAnchor && discussion}

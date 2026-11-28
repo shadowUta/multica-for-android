@@ -1,5 +1,6 @@
+import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssueDetailScroll } from './IssueDetailScroll';
@@ -236,7 +237,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
 
   if (!visible) return null;
   if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspaceScope}
-    userId={userId} invalidation={invalidation} onDenied={onDenied} />;
+    userId={userId} fontScale={fontScale} invalidation={invalidation} onDenied={onDenied} />;
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
@@ -263,11 +264,11 @@ function displayTime(value: string) {
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
 }
 
-function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied }: Omit<Scope, 'fontScale'> & {
+function ChatHistory({ connection, workspace, userId, invalidation, sessionId, onDenied, fontScale }: Scope & {
   sessionId: string; onDenied: (id: string) => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<IssueDetailScroll>(null);
   const [pages, setPages] = useState<ChatCursor[]>([]);
   const cursor = pages.at(-1);
   const read = useCallback(() => readChatPage(connection, workspace, userId, sessionId, cursor),
@@ -285,10 +286,10 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
   const next = data?.next;
   const canGoOlder = next && !pages.some((page) => page.id === next.id);
   function changePage(value: ChatCursor[]) {
-    scroll.current?.scrollTo({ y: 0, animated: false });
+    scroll.current?.scrollToTop();
     setPages(value);
   }
-  return <ScrollView ref={scroll} style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
+  return <IssueDetailScroll ref={scroll} issueId={sessionId} runId="" fontScale={fontScale} style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     {data && <Text accessibilityRole="header" style={styles.detailTitle}>{data.session.title}</Text>}
     <ReadStatus {...snapshot} label="消息" onRefresh={() => void snapshot.refresh()} />
     {data && <Text style={styles.rowCaption}>聊天发送暂不可用。</Text>}
@@ -301,8 +302,8 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, o
     {data?.messages.map((message) => <View key={message.id} style={styles.listRow}>
       <Text style={styles.rowCaption}>{message.role === 'user' ? '用户' : message.role === 'assistant' ? '智能体' : message.role}
         {' · '}{displayTime(message.createdAt)}</Text>
-      <Text selectable style={styles.body}>{message.kind === 'wakeup' ? '定时唤起' :
-        message.kind === 'no_response' ? message.content || '未收到回复' : message.content}</Text>
+      <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息"
+        source={message.kind === 'wakeup' ? '定时唤起' : message.kind === 'no_response' ? message.content || '未收到回复' : message.content} />
     </View>)}
-  </ScrollView>;
+  </IssueDetailScroll>;
 }
