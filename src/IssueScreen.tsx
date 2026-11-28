@@ -1,4 +1,4 @@
-import { ReadingRow } from './IssueDetailScroll';
+import { ReadingRow, type ReadingPlace } from './IssueDetailScroll';
 import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
@@ -202,7 +202,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
-  openCommentStorage,
+  openCommentStorage, getRunPlace,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -279,7 +279,7 @@ export function IssueScreen({
       {issue && (!verifyProject || !snapshot.error) && (
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
           workspace={workspace} connection={connection} userId={userId} issueId={issueId}
-          runId={runId} onRun={onRun} invalidation={invalidation} dispatchStorage={dispatchStorage}
+          runId={runId} onRun={onRun} getRunPlace={getRunPlace} invalidation={invalidation} dispatchStorage={dispatchStorage}
           storageKey={storageKey} devices={devices} devicesFresh={devicesFresh}
           setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={!projectError}
           verifyProject={verifyProject} verifyIssue={verifyIssueProject} />
@@ -291,7 +291,8 @@ export function IssueScreen({
 
 type IssueScreenProps = {
   workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;
-  runId: string; onRun: (id: string) => void; invalidation: number; dispatchStorage: SessionStorage;
+  runId: string; onRun: (id: string, place?: ReadingPlace) => void; getRunPlace?: (id: string) => ReadingPlace | undefined;
+  invalidation: number; dispatchStorage: SessionStorage;
   storageKey: string; devices?: Devices; devicesFresh: boolean;
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
   projectId?: string | null; projectError?: AuthError['kind'];
@@ -304,7 +305,7 @@ type IssueScreenProps = {
 };
 
 function IssueRuns({
-  workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
+  workspace, connection, userId, issueId, runId, onRun, getRunPlace, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject, verifyIssue,
 }: IssueScreenProps & {
   issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>;
@@ -370,12 +371,13 @@ function IssueRuns({
   async function openRun(id: string) {
     if (busy || scopeUnavailable || snapshot.error) return;
     const opening = ++runOpening.current;
+    const place = getRunPlace?.(id);
     const epoch = getCurrent().epoch;
     try {
       if (verifyProject) await verifyProject();
       if (opening !== runOpening.current) return;
       await verifyRun(id, epoch);
-      if (opening === runOpening.current && !submitting.current && allowsRun(id, epoch)) onRun(id);
+      if (opening === runOpening.current && !submitting.current && allowsRun(id, epoch)) onRun(id, place);
     } catch {
       // The verification reads report errors through their respective sections.
     }

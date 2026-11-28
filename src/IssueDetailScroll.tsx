@@ -195,7 +195,9 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
       const target = scroll.scrollTop + rect.top + rect.height * anchor.fraction
         - viewport.top - viewport.height * anchor.viewportFraction;
       this.scroll.current?.scrollTo({ y: Math.max(0, Math.min(target, max)), animated: false });
-      this.returnRow = undefined;
+      // Comments below the history may still be loading. A short first
+      // layout clamps this scroll, so keep the row through later layouts
+      // until the reader interacts with the pane.
       this.issueOffset = 0;
       return;
     }
@@ -241,6 +243,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
     return (
       <ScrollView ref={this.scroll} testID="issue-detail-pane" style={this.props.style}
         contentContainerStyle={this.props.contentContainerStyle} keyboardShouldPersistTaps="handled"
+        onTouchStart={() => { this.returnRow = undefined; }}
         onContentSizeChange={this.onContentSizeChange}
         scrollEventThrottle={16} onScroll={this.props.onOffsetChange && (({ nativeEvent }) => {
           if (!this.issueOffset) this.props.onOffsetChange?.(nativeEvent.contentOffset.y);

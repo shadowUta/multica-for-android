@@ -326,9 +326,9 @@ function WorkspaceHub({
     setRunId('');
   }
 
-  function openRun(id: string) {
+  function openRun(id: string, place?: ReadingPlace) {
     if (id && (dispatching || project.error)) return;
-    if (id && !runId) issueBeforeRun.current = detailScroll.current?.getPlace(id);
+    if (id && !runId) issueBeforeRun.current = place;
     if (!id) setReturnOffset(issueBeforeRun.current?.y ?? 0);
     setRunId(id);
     if (id) detailScroll.current?.scrollToTop();
@@ -463,7 +463,8 @@ function WorkspaceHub({
             style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
-              runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
+              runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
+              invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               openCommentStorage={allowsCommentReceipts(origin, workspace.id) ? openCommentStorage : undefined}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
