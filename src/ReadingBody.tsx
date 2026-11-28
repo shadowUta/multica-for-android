@@ -69,9 +69,9 @@ function Block({ node }: { node: ReadingNode }) {
   }
 }
 
-export function ReadingBody({ source, item, label, log, target, anchorRef, onLayout }: {
+export function ReadingBody({ source, item, label, log, target, anchorRef, onLayout, footerAction }: {
   source: string; item?: string; label?: string; log?: boolean; target?: boolean;
-  anchorRef?: Ref<HostInstance>; onLayout?: () => void;
+  anchorRef?: Ref<HostInstance>; onLayout?: () => void; footerAction?: ReactNode;
 }) {
   const { styles } = useContext(ThemeContext);
   const choices = useContext(ReadingChoices);
@@ -94,13 +94,16 @@ export function ReadingBody({ source, item, label, log, target, anchorRef, onLay
     {long && !expanded && (log ? !preview : !count) && <Text style={styles.rowCaption}>
       {log ? '长日志' : '长内容'} · {source.length} 字符
     </Text>}
-    {item && long && <View style={styles.actions}><Button secondary title={title}
-      accessibilityLabel={title + ' · ' + label} expanded={expanded} onPress={() => {
-        if (expanded) {
-          choices?.delete(item);
-          if (anchor.current) focus(anchor.current);
-        } else choices?.add(item);
-        setExpanded(!expanded);
-      }} /></View>}
+    {((item && long) || footerAction) && <View style={styles.actions} testID="reading-actions">
+      {item && long && <Button secondary title={title}
+        accessibilityLabel={title + ' · ' + label} expanded={expanded} onPress={() => {
+          if (expanded) {
+            choices?.delete(item);
+            if (anchor.current) focus(anchor.current);
+          } else choices?.add(item);
+          setExpanded(!expanded);
+        }} />}
+      {footerAction}
+    </View>}
   </View>;
 }
