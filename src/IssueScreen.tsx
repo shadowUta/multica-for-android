@@ -1,6 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
+import type { CommentDelivery } from './commentDelivery';
 import { IssueResources } from './IssueResources';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
@@ -199,6 +200,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
+  openCommentStorage,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -230,6 +232,11 @@ export function IssueScreen({
     workspace, connection, userId, issue, agents: devices?.agents, invalidation,
     refreshIssue: readCurrentIssue, statusLabel: workflowLabel, onRetry: onInvalidate,
   } : undefined;
+  const hasIssue = !!issue;
+  const issueProjectId = issue?.projectId ?? null;
+  const commentDelivery = useMemo<CommentDelivery | undefined>(() => hasIssue && openCommentStorage ? {
+    ...openCommentStorage(issueProjectId), connection, workspace, userId, issueId, issueProjectId,
+  } : undefined, [openCommentStorage, hasIssue, issueProjectId, connection, workspace, userId, issueId]);
   useLayoutEffect(() => {
     if (statusPreview && (statusPreview !== previewView || !canOpenPreview)) setStatusPreview(undefined);
   }, [statusPreview, previewView, canOpenPreview]);
@@ -237,6 +244,7 @@ export function IssueScreen({
     <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}:${discussionAnchor ?? ''}`}
       connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation}
       verifyProject={verifyProject} previewScope={previewScope} previewView={previewView}
+      delivery={commentDelivery}
       scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error}
       discussionAnchor={discussionAnchor} />
   );
@@ -286,6 +294,7 @@ type IssueScreenProps = {
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
   projectId?: string | null; projectError?: AuthError['kind'];
   discussionAnchor?: string;
+  openCommentStorage?: (projectId: string | null) => Pick<CommentDelivery, 'origin' | 'key' | 'storage' | 'submit'>;
   resources?: {
     open: boolean; disabled: boolean; toggle: () => void;
     onIssue: (id: string, projectId: string | null) => void;

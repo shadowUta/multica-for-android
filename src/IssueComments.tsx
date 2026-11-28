@@ -1,6 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { View, type HostInstance } from 'react-native';
+import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
+import { readCommentAttempts, recoverComment, verifyCommentMember, type CommentDelivery } from './commentDelivery';
 import { listComments, locateDiscussionComment, readReplyParent, type CommentCursor, type DiscussionComment, type DiscussionPage } from './comments';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
@@ -9,10 +10,11 @@ import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion, discussionAnchor }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor, delivery }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
   scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
+  delivery?: CommentDelivery;
 }) {
   const { styles } = useContext(ThemeContext);
   const focusContent = useContext(FocusIssueContentContext);
@@ -88,6 +90,71 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   }, [compose, anchor, parentOutsidePage, connection, workspace, issueId, refreshDiscussion, refreshIssue, expectedProject]);
   const canPreview = !!previewScope && !!comments && !snapshot.error && !scopeUnavailable;
   const discussionDenied = isAccessError(snapshot.error) || snapshot.error === 'signedOut' || snapshot.error === 'sessionChange';
+  const receiptEnabled = !!delivery && canPreview && !hideDiscussion;
+  const loadPending = useCallback(async () => {
+    if (!delivery) return [];
+    const attempts = await readCommentAttempts(delivery);
+    if (attempts.length) await verifyCommentMember(delivery);
+    return attempts;
+  }, [delivery]);
+  const pending = useRead(loadPending, 30_000, invalidation, undefined, receiptEnabled);
+  const pendingAttempts = receiptEnabled && !pending.error ? pending.data : undefined;
+  const [notice, setNotice] = useState<{ view: object; text: string }>();
+  const [checking, setChecking] = useState(false);
+  const recovery = useRef<object | null>(null);
+  const deliveryView = useRef<object | undefined>(undefined);
+  useLayoutEffect(() => {
+    deliveryView.current = receiptEnabled ? previewView : undefined;
+    setChecking(false);
+    return () => { deliveryView.current = undefined; recovery.current = null; };
+  }, [delivery, previewView, receiptEnabled]);
+
+  function sent() {
+    setNotice({ view: previewView, text: '已核对服务端评论。' });
+    setAllDiscussions(true);
+    setPages([]);
+    setVisible(20);
+    void refreshDiscussion();
+    previewScope?.onRetry();
+  }
+
+  async function checkReceipt(key: string) {
+    if (!delivery || !refreshIssue || recovery.current || activeCompose.current ||
+        !pendingAttempts?.some((attempt) => attempt.key === key)) return;
+    const ticket = {};
+    recovery.current = ticket;
+    const current = () => deliveryView.current === previewView && recovery.current === ticket &&
+      AppState.currentState === 'active';
+    setChecking(true);
+    setNotice(undefined);
+    try {
+      const outcome = await recoverComment(delivery, key, async () => {
+        const currentIssue = await refreshIssue();
+        if (currentIssue.id !== issueId || (currentIssue.projectId ?? null) !== delivery.issueProjectId) {
+          throw new AuthError('sessionChange');
+        }
+      }, current);
+      if (outcome && current()) {
+        sent();
+        await outcome.acknowledge();
+      }
+    } catch (error) {
+      if (current()) {
+        const kind = error instanceof AuthError ? error.kind : 'protocol';
+        const text = kind === 'missing' ? '服务没有可读回执，可能已过期。发送结果仍无法确认。' :
+          kind === 'forbidden' ? '当前权限无法读取回执。发送结果仍无法确认。' :
+          '暂时无法核对回执。发送结果仍无法确认。';
+        setNotice({ view: previewView, text });
+      }
+    } finally {
+      if (recovery.current === ticket) {
+        recovery.current = null;
+        setChecking(false);
+      }
+      void pending.refresh();
+    }
+  }
+
   const showPreview = !!previewScope && !discussionDenied && compose?.view === previewView && !listedParent?.deleted;
   useLayoutEffect(() => {
     activeCompose.current = showPreview ? compose : undefined;
@@ -98,11 +165,35 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     {showPreview && previewScope && (
       <IssuePreview key={anchor?.id ?? ''} action={{ kind: 'comment', parentId: anchor?.id }} scope={previewScope}
         onClose={() => setCompose(undefined)}
-        scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion} />
+        scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion}
+        delivery={delivery} attempts={pendingAttempts}
+        onDelivery={(result) => {
+          if (result === 'sent') sent();
+          void pending.refresh();
+        }} />
     )}
     {!hideDiscussion && <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>{thread ? '通知关联的讨论' : '讨论'}</Text>
       <ReadStatus {...snapshot} label="讨论" onRefresh={() => void snapshot.refresh()} />
+      {receiptEnabled && notice?.view === previewView && <Text accessibilityLiveRegion="polite" style={styles.notice}>
+        {notice.text}
+      </Text>}
+      {!!pendingAttempts?.length && <View style={styles.actions}>
+        <Text accessibilityLiveRegion="polite" style={styles.notice}>
+          {pendingAttempts.length === 1 ? '有一条评论发送结果待核对。核对仅查询回执。' : '有多条评论发送结果待核对。核对仅查询回执。'}
+        </Text>
+        {pendingAttempts.map((attempt, index) => <View key={attempt.key} style={styles.rowDetails}>
+          {pendingAttempts.length > 1 && <Text style={styles.body}>
+            {attempt.parentId ? '回复' : '评论'} · {attempt.content.trim().slice(0, 80)}
+          </Text>}
+          <Button title={checking ? '正在核对回执…' :
+            pendingAttempts.length === 1 ? '核对评论回执' : `核对评论回执 ${index + 1}`}
+            secondary disabled={checking} onPress={() => void checkReceipt(attempt.key)} />
+        </View>)}
+      </View>}
+      {receiptEnabled && pending.error && <Text accessibilityLiveRegion="polite" style={styles.notice}>
+        当前无法读取评论发送记录或核对权限。
+      </Text>}
       {thread && (isAccessError(snapshot.error) || (target && target.deleted)) && <Text accessibilityRole="alert" style={styles.notice}>
         通知指向的评论已删除，或当前账号无权查看。
       </Text>}
@@ -116,7 +207,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         setAllDiscussions(true);
       }} />}
       {canPreview && <View style={styles.actions}>
-        <Button title="预览评论" secondary onPress={() => setCompose({ view: previewView })} />
+        <Button title="预览评论" secondary disabled={checking}
+          onPress={() => { if (!recovery.current) setCompose({ view: previewView }); }} />
       </View>}
       {comments?.length === 0 && <Text style={styles.body}>
         {cursor ? '没有更早的讨论。' : '暂无评论。'}
@@ -135,7 +227,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
             onLayout={comment.id === thread ? focusTarget : undefined}>{comment.content}</Text>}
           {!comment.deleted && canPreview && <View style={styles.actions}>
             <Button title="预览回复" accessibilityLabel={`预览回复 · ${comment.content.trim().slice(0, 80) || comment.id}`}
-              secondary onPress={() => setCompose({ view: previewView, parent: comment })} />
+              secondary disabled={checking} onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} />
           </View>}
         </View>
       ))}

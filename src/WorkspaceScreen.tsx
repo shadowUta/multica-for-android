@@ -10,6 +10,7 @@ import X from 'lucide-react-native/icons/x';
 import { Button, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
 import { CreateIssueScreen } from './CreateIssueScreen';
+import { allowsCommentReceipts } from './commentDeployment';
 import { dispatchKey } from './dispatch';
 import { IssueDetailScroll } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
@@ -130,6 +131,10 @@ function WorkspaceHub({
   const searchVisible = tab === 'search' && !issueId;
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
+  const openCommentStorage = useCallback((projectId: string | null) => {
+    const key = 'comment.' + dispatchKey(origin, userId, workspace.id, JSON.stringify([issueId, projectId]));
+    return { origin, key, storage: storageFor(key) };
+  }, [origin, userId, workspace.id, issueId, storageFor]);
   const creationKey = 'create.' + dispatchKey(origin, userId, workspace.id, '');
   const creationScope = useMemo(() => ({
     connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),
@@ -452,6 +457,7 @@ function WorkspaceHub({
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
               runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
+              openCommentStorage={allowsCommentReceipts(origin, workspace.id) ? openCommentStorage : undefined}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
               discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}
               resources={{ open: resourcesOpen, disabled: dispatching, onIssue: openRelated,
