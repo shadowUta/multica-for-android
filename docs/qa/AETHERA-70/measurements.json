@@ -1,0 +1,392 @@
+{
+  "source": "41ab9e3460d95048182950a99aeb4e4976dfdf77",
+  "base": "e00ebf9b89677c257fd334d9870e5a720f87cc30",
+  "nativeApkSource": "fcd1e8417c810fb8231bc13031a6c7dc9767fd02",
+  "densityDpi": 480,
+  "fixture": "TEAM-101 / notification reply 602",
+  "baseApkSha256": "2fb465664c13cdca611ba0669ae51bfe0b01f8125ed137ba2e5582e4c280db7a",
+  "installedQaApkSha256": "65672fcf469a012ab0b799cc4f45adea67c0cd0e8ffbbdb83f38868951aa59c0",
+  "testCertificateSha256": "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c",
+  "layout": {
+    "portrait-100": {
+      "before": {
+        "讨论文末": {
+          "frame": "before-portrait-100",
+          "boundsPx": {
+            "收起 · 回复": [
+              84,
+              983,
+              258,
+              1127
+            ],
+            "预览回复 · 通知目标": [
+              84,
+              1139,
+              342,
+              1283
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 48.0
+        },
+        "议题入口": {
+          "frame": "before-portrait-100",
+          "boundsPx": {
+            "预览状态流转": [
+              48,
+              1349,
+              390,
+              1493
+            ],
+            "附件与关联": [
+              48,
+              1535,
+              1032,
+              1679
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 48.0
+        }
+      },
+      "after": {
+        "讨论文末": {
+          "frame": "after-portrait-100",
+          "boundsPx": {
+            "收起 · 回复": [
+              84,
+              1325,
+              258,
+              1469
+            ],
+            "预览回复 · 通知目标": [
+              282,
+              1325,
+              615,
+              1469
+            ]
+          },
+          "sameRow": true,
+          "minimumHeightDp": 48.0
+        },
+        "议题入口": {
+          "frame": "after-portrait-100",
+          "boundsPx": {
+            "预览状态流转": [
+              48,
+              1535,
+              465,
+              1679
+            ],
+            "附件与关联": [
+              489,
+              1535,
+              864,
+              1679
+            ]
+          },
+          "sameRow": true,
+          "minimumHeightDp": 48.0
+        }
+      }
+    },
+    "portrait-200": {
+      "before": {
+        "讨论文末": {
+          "frame": "before-portrait-200",
+          "boundsPx": {
+            "收起 · 回复": [
+              84,
+              975,
+              330,
+              1155
+            ],
+            "预览回复 · 通知目标": [
+              84,
+              1167,
+              486,
+              1347
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 60.0
+        },
+        "议题入口": {
+          "frame": "before-portrait-200",
+          "boundsPx": {
+            "预览状态流转": [
+              48,
+              1413,
+              606,
+              1593
+            ],
+            "附件与关联": [
+              48,
+              1635,
+              1032,
+              1815
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 60.0
+        }
+      },
+      "after": {
+        "讨论文末": {
+          "frame": "after-portrait-200",
+          "boundsPx": {
+            "收起 · 回复": [
+              84,
+              1269,
+              330,
+              1449
+            ],
+            "预览回复 · 通知目标": [
+              354,
+              1269,
+              831,
+              1449
+            ]
+          },
+          "sameRow": true,
+          "minimumHeightDp": 60.0
+        },
+        "议题入口": {
+          "frame": "after-portrait-200",
+          "boundsPx": {
+            "预览状态流转": [
+              48,
+              1515,
+              681,
+              1695
+            ],
+            "附件与关联": [
+              48,
+              1719,
+              603,
+              1899
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 60.0
+        }
+      }
+    },
+    "landscape-100": {
+      "before": {
+        "讨论文末": {
+          "frame": "before-landscape-100-0",
+          "boundsPx": {
+            "收起 · 回复": [
+              220,
+              608,
+              394,
+              752
+            ],
+            "预览回复 · 通知目标": [
+              220,
+              764,
+              478,
+              908
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 48.0
+        },
+        "议题入口": {
+          "frame": "before-landscape-100",
+          "boundsPx": {
+            "预览状态流转": [
+              184,
+              593,
+              526,
+              737
+            ],
+            "附件与关联": [
+              184,
+              779,
+              2352,
+              923
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 48.0
+        }
+      },
+      "after": {
+        "讨论文末": {
+          "frame": "after-landscape-100",
+          "boundsPx": {
+            "收起 · 回复": [
+              220,
+              394,
+              394,
+              538
+            ],
+            "预览回复 · 通知目标": [
+              418,
+              394,
+              751,
+              538
+            ]
+          },
+          "sameRow": true,
+          "minimumHeightDp": 48.0
+        },
+        "议题入口": {
+          "frame": "after-landscape-100",
+          "boundsPx": {
+            "预览状态流转": [
+              184,
+              604,
+              601,
+              748
+            ],
+            "附件与关联": [
+              625,
+              604,
+              1000,
+              748
+            ]
+          },
+          "sameRow": true,
+          "minimumHeightDp": 48.0
+        }
+      }
+    },
+    "landscape-200": {
+      "before": {
+        "讨论文末": {
+          "frame": "before-landscape-200-0",
+          "boundsPx": {
+            "收起 · 回复": [
+              220,
+              611,
+              466,
+              791
+            ],
+            "预览回复 · 通知目标": [
+              220,
+              803,
+              622,
+              983
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 60.0
+        },
+        "议题入口": {
+          "frame": "before-landscape-200-3",
+          "boundsPx": {
+            "预览状态流转": [
+              184,
+              442,
+              742,
+              622
+            ],
+            "附件与关联": [
+              184,
+              664,
+              2352,
+              844
+            ]
+          },
+          "sameRow": false,
+          "minimumHeightDp": 60.0
+        }
+      },
+      "after": {
+        "讨论文末": {
+          "frame": "after-landscape-200",
+          "boundsPx": {
+            "收起 · 回复": [
+              220,
+              412,
+              466,
+              592
+            ],
+            "预览回复 · 通知目标": [
+              490,
+              412,
+              967,
+              592
+            ]
+          },
+          "sameRow": true,
+          "minimumHeightDp": 60.0
+        },
+        "议题入口": {
+          "frame": "after-landscape-200",
+          "boundsPx": {
+            "预览状态流转": [
+              184,
+              658,
+              817,
+              838
+            ],
+            "附件与关联": [
+              841,
+              658,
+              1396,
+              838
+            ]
+          },
+          "sameRow": true,
+          "minimumHeightDp": 60.0
+        }
+      }
+    }
+  },
+  "runReturnPx": {
+    "source": [
+      48,
+      2076,
+      1032,
+      2256
+    ],
+    "restored": [
+      48,
+      2077,
+      1032,
+      2257
+    ]
+  },
+  "keyboardFocus": [
+    "keyboard-0",
+    "keyboard-1",
+    "keyboard-2",
+    "keyboard-3"
+  ],
+  "touchAndEnter": [
+    "action-attachment-list",
+    "action-collapsed",
+    "action-enter",
+    "action-expanded",
+    "action-reply-result",
+    "action-reply",
+    "action-resources-closed",
+    "action-resources",
+    "action-return",
+    "action-run",
+    "action-status-result",
+    "action-status"
+  ],
+  "previewRequests": [
+    {
+      "method": "GET",
+      "path": "/api/issues/10000000-0000-4000-8000-000000000101/workflow-handoff",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/issues/10000000-0000-4000-8000-000000000101/comments/trigger-preview",
+      "status": 200,
+      "parentId": "10000000-0000-4000-8000-000000000602"
+    }
+  ],
+  "tests": {
+    "typecheck": "pass",
+    "logicPassed": 48,
+    "uiPassed": 91
+  }
+}
