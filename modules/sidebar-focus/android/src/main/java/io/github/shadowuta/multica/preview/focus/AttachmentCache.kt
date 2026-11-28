@@ -8,7 +8,7 @@ internal class AttachmentCacheFull : IOException()
 
 internal class AttachmentCache(
   cacheDir: File,
-  private val isInUse: (File, String?) -> Boolean,
+  private val isInUse: (File) -> Boolean,
   private val usableSpace: () -> Long = { cacheDir.usableSpace },
   private val now: () -> Long = System::currentTimeMillis,
   private val maxBytes: Long = 256L * 1024 * 1024,
@@ -47,7 +47,7 @@ internal class AttachmentCache(
       val age = timestamp - entry.lastModified()
       if (age < MAX_AGE && bytes + size <= maxBytes &&
         count < MAX_ENTRIES && usableSpace() >= diskNeeded) break
-      if (age < HANDOFF_GRACE || hasActiveGrant(entry)) continue
+      if (age < HANDOFF_GRACE || entry.listFiles().orEmpty().any { it.isFile && isInUse(it) }) continue
       val before = bytesIn(entry)
       entry.deleteRecursively()
       bytes -= before - bytesIn(entry)
@@ -72,30 +72,21 @@ internal class AttachmentCache(
   }
 
   @Synchronized
-  fun open(id: String, mime: String, launch: (File) -> Unit) {
+  fun open(id: String, launch: (File) -> Unit) {
     check(id in pending)
     val source = File(staging, id)
     val name = requireNotNull(source.listFiles()?.singleOrNull()).name
     val destination = File(viewer, id)
-    check(destination.mkdir())
+    check(source.renameTo(destination))
+    pending.remove(id)
     try {
-      // Store the launch type alongside the path so a later process still queries the right viewers.
-      val content = File(destination, mime.replace('/', '!'))
-      check(source.renameTo(content))
-      pending.remove(id)
       check(destination.setLastModified(now()))
-      launch(File(content, name))
+      launch(File(destination, name))
     } catch (error: Exception) {
       destination.deleteRecursively()
       throw error
     }
   }
-
-  private fun hasActiveGrant(entry: File): Boolean =
-    entry.walkTopDown().filter(File::isFile).any { file ->
-      val typeDirectory = file.parentFile?.takeUnless { it == entry }
-      isInUse(file, typeDirectory?.name?.replace('!', '/'))
-    }
 
   private fun bytesIn(entry: File): Long =
     entry.walkTopDown().filter(File::isFile).sumOf(File::length)

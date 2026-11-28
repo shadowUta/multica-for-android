@@ -20,7 +20,7 @@ class AttachmentCacheTest {
   private val granted = mutableSetOf<File>()
 
   private fun cache(maxBytes: Long = 128, free: () -> Long = { 1_024L }) =
-    AttachmentCache(temporary.root, { file, _ -> file in granted }, free, { time }, maxBytes, diskReserve = 4)
+    AttachmentCache(temporary.root, granted::contains, free, { time }, maxBytes, diskReserve = 4)
 
   private fun viewerFile(id: String, size: Int, age: Long): File {
     val directory = File(viewer, id).apply { check(mkdirs()) }
@@ -48,7 +48,7 @@ class AttachmentCacheTest {
       File(directory, "file.bin").writeBytes(ByteArray(30) { 7 })
       true
     })
-    cache.open("new", "application/octet-stream") { assertArrayEquals(ByteArray(30) { 7 }, it.readBytes()) }
+    cache.open("new") { assertArrayEquals(ByteArray(30) { 7 }, it.readBytes()) }
     assertArrayEquals(ByteArray(40) { 5 }, active.readBytes())
     assertEquals(115L, viewer.walkTopDown().filter(File::isFile).sumOf(File::length))
   }
@@ -93,7 +93,7 @@ class AttachmentCacheTest {
       true
     })
     lateinit var viewing: File
-    cache.open("first", "application/octet-stream") { viewing = it }
+    cache.open("first") { viewing = it }
     assertThrows(AttachmentCacheFull::class.java) { save(cache, "second", 5) }
     granted.add(viewing)
     time += 60_000
@@ -101,23 +101,7 @@ class AttachmentCacheTest {
     assertArrayEquals(ByteArray(8), viewing.readBytes())
     granted.remove(viewing)
     assertTrue(save(cache, "second", 5))
-    assertFalse(viewing.exists())
-  }
-
-  @Test fun protectsGrantWithTheOriginalLaunchTypeAfterCacheRestart() {
-    val original = cache(maxBytes = 12)
-    assertTrue(save(original, "first", 8))
-    lateinit var viewing: File
-    original.open("first", "image/png") { viewing = it }
-    assertEquals("file.bin", viewing.name)
-    time += 60_000
-
-    val restored = AttachmentCache(temporary.root, { file, mime ->
-      file == viewing && mime == "image/png"
-    }, { 1_024L }, { time }, maxBytes = 12, diskReserve = 4)
-
-    assertThrows(AttachmentCacheFull::class.java) { save(restored, "second", 5) }
-    assertArrayEquals(ByteArray(8) { 7 }, viewing.readBytes())
+    assertFalse(File(viewer, "first").exists())
   }
 
   @Test fun reservesDiskSpaceForBytesThatOtherTransfersHaveNotWrittenYet() {
@@ -135,7 +119,7 @@ class AttachmentCacheTest {
     repeat(16) { viewerFile("empty-$it", 0, 120_000L + it) }
     val cache = cache()
     assertTrue(save(cache, "new", 0))
-    cache.open("new", "application/octet-stream") { assertTrue(it.exists()) }
+    cache.open("new") { assertTrue(it.exists()) }
     assertEquals(16, viewer.listFiles()!!.size)
     assertFalse(File(viewer, "empty-15").exists())
   }
@@ -155,9 +139,7 @@ class AttachmentCacheTest {
     assertEquals(0, staging.listFiles()!!.size)
 
     assertTrue(save(cache, "retry", 8))
-    assertThrows(IllegalStateException::class.java) {
-      cache.open("retry", "application/octet-stream") { error("no viewer") }
-    }
+    assertThrows(IllegalStateException::class.java) { cache.open("retry") { error("no viewer") } }
     assertEquals(0, viewer.listFiles()!!.size)
     assertTrue(save(cache, "retry", 8))
     cache.discard("retry")
