@@ -27,7 +27,7 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [result, setResult] = useState('');
-  const [cacheFull, setCacheFull] = useState(false);
+  const [canClearViewed, setCanClearViewed] = useState(false);
   const [preview, setPreview] = useState<{ attachment: IssueAttachment; content: string }>();
   useLayoutEffect(() => {
     scope.current = { mounted: true, disabled };
@@ -75,13 +75,13 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
     action.current = true;
     setBusy(true);
     setResult('');
-    setCacheFull(false);
+    setCanClearViewed(false);
     try {
       await work(() => scope.current === view);
     } catch (error) {
       if (!scope.current.mounted) return;
       const kind = error instanceof AuthError ? error.kind : undefined;
-      setCacheFull(error instanceof AttachmentSpaceError && error.reason === 'cache');
+      setCanClearViewed(error instanceof AttachmentSpaceError && error.canClearViewed);
       setResult(error instanceof AttachmentSpaceError ?
         (error.reason === 'disk' ? '手机存储空间不足，请释放空间后重试。' : '附件缓存已满。可清理已打开的附件后重试。') :
         kind === 'forbidden' || kind === 'missing' ? '当前账号无权打开，或资源已移除。' :
@@ -106,7 +106,7 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
             if (isCurrent()) setResult('已清理已打开的附件，请重试。');
           } catch {
             if (!isCurrent()) return;
-            setCacheFull(true);
+            setCanClearViewed(true);
             setResult('暂时无法清理附件缓存，请重试。');
           }
         }, attachments.refresh);
@@ -185,7 +185,7 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
   const closePreview = () => setPreview(undefined);
   return <View style={styles.form}>
     {result && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>{result}</Text>}
-    {cacheFull && <Button title="清理已打开的附件" secondary disabled={disabled || busy} onPress={confirmClearViewed} />}
+    {canClearViewed && <Button title="清理已打开的附件" secondary disabled={disabled || busy} onPress={confirmClearViewed} />}
     {busy && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对并打开资源…</Text>}
     {downloading && <Button title="取消下载" secondary onPress={() => {
       pendingFile.current?.controller.abort();

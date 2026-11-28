@@ -6,7 +6,6 @@ import android.content.Intent
 import android.provider.Settings
 import android.system.ErrnoException
 import android.system.OsConstants
-import androidx.core.content.FileProvider
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -20,8 +19,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-
-class AttachmentFileProvider : FileProvider()
 
 class AttachmentViewerModule : Module() {
   private class Transfer(val call: Call) {
@@ -123,7 +120,10 @@ class AttachmentViewerModule : Module() {
         if (error is AttachmentDiskSpace || generateSequence<Throwable>(error) { it.cause }.any {
           it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT)
         }) {
-          throw CodedException("ERR_ATTACHMENT_DISK_SPACE", "Insufficient space for attachment", error)
+          val canClear = if (error is AttachmentDiskSpace) error.canClearViewed
+          else cache.isInitialized() && cache.value.hasViewedBytes()
+          val code = if (canClear) "ERR_ATTACHMENT_DISK_SPACE_CAN_CLEAR" else "ERR_ATTACHMENT_DISK_SPACE"
+          throw CodedException(code, "Insufficient space for attachment", error)
         }
         throw error
       }
@@ -138,7 +138,7 @@ class AttachmentViewerModule : Module() {
     AsyncFunction("clearViewed") {
       val context = requireNotNull(appContext.reactContext).applicationContext
       activeCache().clearViewer { file ->
-        context.revokeUriPermission(attachmentUri(context, file), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        revokeAttachmentRead(context, file)
       }
     }
 
@@ -169,10 +169,8 @@ class AttachmentViewerModule : Module() {
       val marker = context.getSharedPreferences("attachment-viewer-boot", Context.MODE_PRIVATE)
       val recorded = marker.getInt("firstBoot", -1).takeIf { it >= 0 }
       val legacyBoot = recorded ?: boot?.takeIf { marker.edit().putInt("firstBoot", it).commit() }
-      return AttachmentCache(context.cacheDir, boot, legacyBoot).also { sharedCache = it }
+      return AttachmentCache(context.cacheDir, context.filesDir, boot, legacyBoot).also { sharedCache = it }
     }
 
-    fun attachmentUri(context: Context, file: File) =
-      FileProvider.getUriForFile(context, "${context.packageName}.attachment-files", file)
   }
 }

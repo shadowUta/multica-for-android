@@ -1,6 +1,6 @@
 import { Alert } from 'react-native';
 import { expect, jest, test } from '@jest/globals';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { requireNativeModule } from 'expo';
 import { makeApi } from '../src/auth';
 import { attachmentFileTransport } from '../src/attachmentFileTransport.android';
@@ -11,9 +11,10 @@ jest.mock('expo', () => ({ requireNativeModule: jest.fn() }));
 jest.mock('../src/attachmentFileTransport', () => jest.requireActual('../src/attachmentFileTransport.android'));
 
 test.each([
-  ['ERR_ATTACHMENT_DISK_SPACE', '手机存储空间不足，请释放空间后重试。'],
-  ['ERR_ATTACHMENT_CACHE_FULL', '附件缓存已满。可清理已打开的附件后重试。'],
-])('shows the native attachment error %s and opens the file after retry', async (code, message) => {
+  ['ERR_ATTACHMENT_DISK_SPACE', '手机存储空间不足，请释放空间后重试。', false],
+  ['ERR_ATTACHMENT_DISK_SPACE_CAN_CLEAR', '手机存储空间不足，请释放空间后重试。', true],
+  ['ERR_ATTACHMENT_CACHE_FULL', '附件缓存已满。可清理已打开的附件后重试。', true],
+])('shows the native attachment error %s and opens the file after retry', async (code, message, canClear) => {
   const native = {
     begin: jest.fn<() => string>().mockReturnValueOnce('first').mockReturnValueOnce('retry'),
     response: jest.fn(async () => ({ status: 200 })),
@@ -54,12 +55,16 @@ test.each([
   expect(native.discard).toHaveBeenCalledWith('first');
   expect(native.close).toHaveBeenCalledWith('first');
 
-  if (code === 'ERR_ATTACHMENT_CACHE_FULL') {
+  const clearButton = { name: '清理已打开的附件' };
+  if (!canClear) expect(app.queryByRole('button', clearButton)).toBeNull();
+  if (canClear) {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     try {
-      fireEvent.press(app.getByRole('button', { name: '清理已打开的附件' }));
+      fireEvent.press(app.getByRole('button', clearButton));
       expect(native.clearViewed).not.toHaveBeenCalled();
-      alert.mock.calls[0][2]?.find((entry) => entry.style === 'destructive')?.onPress?.();
+      await act(async () => {
+        alert.mock.calls[0][2]?.find((entry) => entry.style === 'destructive')?.onPress?.();
+      });
       await app.findByText('已清理已打开的附件，请重试。');
       expect(native.clearViewed).toHaveBeenCalledTimes(1);
     } finally {

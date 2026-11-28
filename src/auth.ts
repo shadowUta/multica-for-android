@@ -40,9 +40,12 @@ export class AuthError extends Error {
 export class AttachmentSpaceError extends AuthError {
   readonly reason: 'disk' | 'cache';
 
-  constructor(reason: AttachmentSpaceError['reason']) {
+  readonly canClearViewed: boolean;
+
+  constructor(reason: AttachmentSpaceError['reason'], canClearViewed = reason === 'cache') {
     super('storage');
     this.reason = reason;
+    this.canClearViewed = canClearViewed;
   }
 }
 

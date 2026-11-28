@@ -3,11 +3,12 @@ package io.github.shadowuta.multica.preview.focus
 import java.io.File
 import java.io.IOException
 
-internal class AttachmentDiskSpace : IOException()
+internal class AttachmentDiskSpace(val canClearViewed: Boolean) : IOException()
 internal class AttachmentCacheFull : IOException()
 
 internal class AttachmentCache(
   cacheDir: File,
+  filesDir: File,
   private val boot: Int?,
   private val legacyBoot: Int?,
   private val usableSpace: () -> Long = { cacheDir.usableSpace },
@@ -25,7 +26,8 @@ internal class AttachmentCache(
   }
 
   private val staging = File(cacheDir, "attachment-staging")
-  private val viewer = File(cacheDir, "issue-attachments")
+  private val viewer = File(filesDir, "issue-attachments")
+  private val legacyViewer = File(cacheDir, "issue-attachments")
   private val pending = mutableMapOf<String, Reservation>()
 
   fun stage(owner: Owner, id: String, size: Long, write: (File) -> Boolean): Boolean {
@@ -44,7 +46,7 @@ internal class AttachmentCache(
     check(!owner.closed && id !in pending)
     val orphaned = staging.listFiles().orEmpty().filter { it.name !in pending }
     orphaned.forEach { it.deleteRecursively() }
-    val entries = viewer.listFiles().orEmpty().sortedBy { it.lastModified() }
+    val entries = viewerEntries().sortedBy { it.lastModified() }
     var bytes = pending.values.sumOf { it.bytes } + orphaned.sumOf(::bytesIn) + entries.sumOf(::bytesIn)
     var count = pending.size + orphaned.count { it.exists() } + entries.size
     // Count outstanding writes and measure actual free space again after unlinking.
@@ -62,12 +64,12 @@ internal class AttachmentCache(
       bytes -= before - bytesIn(entry)
       if (!entry.exists()) count--
     }
-    if (usableSpace() < diskNeeded) throw AttachmentDiskSpace()
+    if (usableSpace() < diskNeeded) throw AttachmentDiskSpace(hasViewedBytes())
     if (bytes + size > maxBytes || count >= MAX_ENTRIES) throw AttachmentCacheFull()
     val directory = File(staging, id)
     check(!directory.exists())
     if (!(viewer.isDirectory || viewer.mkdirs()) || !directory.mkdirs()) {
-      if (usableSpace() < diskNeeded) throw AttachmentDiskSpace()
+      if (usableSpace() < diskNeeded) throw AttachmentDiskSpace(hasViewedBytes())
       throw IOException("Could not create attachment staging directory")
     }
     pending[id] = Reservation(owner, size)
@@ -131,11 +133,16 @@ internal class AttachmentCache(
 
   @Synchronized
   fun clearViewer(revoke: (File) -> Unit) {
-    for (entry in viewer.listFiles().orEmpty()) {
+    for (entry in viewerEntries()) {
       entry.listFiles().orEmpty().filter(File::isFile).forEach(revoke)
       if (!entry.deleteRecursively()) throw IOException("Could not clear viewed attachments")
     }
   }
+
+  private fun viewerEntries(): List<File> = viewer.listFiles().orEmpty().asList() + legacyViewer.listFiles().orEmpty().asList()
+
+  @Synchronized
+  fun hasViewedBytes(): Boolean = viewerEntries().any { bytesIn(it) > 0 }
 
   private fun bytesIn(entry: File): Long =
     entry.walkTopDown().filter(File::isFile).sumOf(File::length)

@@ -14,13 +14,15 @@ import org.junit.rules.TemporaryFolder
 class AttachmentCacheTest {
   @get:Rule val temporary = TemporaryFolder()
 
-  private val viewer get() = File(temporary.root, "issue-attachments")
+  private val filesDir get() = File(temporary.root, "files")
+  private val viewer get() = File(filesDir, "issue-attachments")
+  private val legacyViewer get() = File(temporary.root, "issue-attachments")
   private val staging get() = File(temporary.root, "attachment-staging")
   private var time = 10_000_000L
   private val owner = AttachmentCache.Owner()
 
   private fun cache(maxBytes: Long = 128, free: () -> Long = { 1_024L }) =
-    AttachmentCache(temporary.root, 2, 1, free, { time }, maxBytes, diskReserve = 4)
+    AttachmentCache(temporary.root, filesDir, 2, 1, free, { time }, maxBytes, diskReserve = 4)
 
   private fun viewerFile(id: String, size: Int, age: Long): File {
     val directory = File(viewer, id).apply { check(mkdirs()) }
@@ -74,9 +76,10 @@ class AttachmentCacheTest {
     val active = viewerFile("2_active", 50, 180_000)
     var free = 8L
     val cache = cache { free + if (old.exists()) 0L else 40L }
-    assertThrows(AttachmentDiskSpace::class.java) {
+    val error = assertThrows(AttachmentDiskSpace::class.java) {
       cache.stage(owner, "retry", 45) { error("must not write") }
     }
+    assertTrue(error.canClearViewed)
     assertFalse(old.exists())
     assertFalse(File(staging, "retry").exists())
     assertArrayEquals(ByteArray(50) { 5 }, active.readBytes())
@@ -169,13 +172,41 @@ class AttachmentCacheTest {
     cache.open(owner, "old") { viewed = it }
     time += 3_600_000
 
-    val sameBoot = AttachmentCache(temporary.root, 2, 1, { 1_024L }, { time }, 12, 4)
+    val sameBoot = AttachmentCache(temporary.root, filesDir, 2, 1, { 1_024L }, { time }, 12, 4)
     assertThrows(AttachmentCacheFull::class.java) { save(sameBoot, "next", 8) }
     assertTrue(viewed.exists())
 
-    val nextBoot = AttachmentCache(temporary.root, 3, 1, { 1_024L }, { time }, 12, 4)
+    val nextBoot = AttachmentCache(temporary.root, filesDir, 3, 1, { 1_024L }, { time }, 12, 4)
     assertTrue(save(nextBoot, "next", 8))
     assertFalse(viewed.exists())
+  }
+
+  @Test fun usesOneBudgetForPrivateAndUnmigratedViewerFiles() {
+    val cache = cache(maxBytes = 16)
+    val legacy = File(legacyViewer, "2_old/file.bin").apply {
+      check(parentFile!!.mkdirs())
+      writeBytes(ByteArray(6))
+    }
+    assertTrue(save(cache, "first", 8))
+    lateinit var viewed: File
+    cache.open(owner, "first") { viewed = it }
+    assertEquals(viewer, viewed.parentFile?.parentFile)
+    assertThrows(AttachmentCacheFull::class.java) { save(cache, "next", 4) }
+
+    val revoked = mutableSetOf<File>()
+    cache.clearViewer { revoked.add(it) }
+    assertEquals(setOf(viewed, legacy), revoked)
+    assertTrue(save(cache, "next", 4))
+  }
+
+  @Test fun lowSpaceOffersCleanupOnlyWhenViewedBytesExist() {
+    var free = 8L
+    val cache = cache(free = { free })
+    assertFalse(assertThrows(AttachmentDiskSpace::class.java) { save(cache, "first", 8) }.canClearViewed)
+    viewerFile("2_recent", 8, 600)
+    assertTrue(assertThrows(AttachmentDiskSpace::class.java) { save(cache, "retry", 8) }.canClearViewed)
+    cache.clearViewer { free += it.length() }
+    assertTrue(save(cache, "retry", 8))
   }
 
   @Test fun releasesPartialWritesAndFailedHandoffsSoTheSameBudgetCanBeRetried() {

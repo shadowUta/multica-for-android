@@ -39,6 +39,7 @@ export const attachmentFileTransport: AttachmentFileTransport = async (url, { he
           native.discard(id);
           if (error instanceof AuthError) throw error;
           const code = (error as { code?: string } | undefined)?.code;
+          if (code === 'ERR_ATTACHMENT_DISK_SPACE_CAN_CLEAR') throw new AttachmentSpaceError('disk', true);
           if (code === 'ERR_ATTACHMENT_DISK_SPACE') throw new AttachmentSpaceError('disk');
           if (code === 'ERR_ATTACHMENT_CACHE_FULL') throw new AttachmentSpaceError('cache');
           throw new AuthError('network');
