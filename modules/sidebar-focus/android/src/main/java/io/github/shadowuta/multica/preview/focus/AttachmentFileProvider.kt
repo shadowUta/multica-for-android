@@ -13,15 +13,7 @@ private val entryName = Regex("[a-zA-Z0-9_-]+")
 class AttachmentFileProvider : FileProvider() {
   override fun onCreate(): Boolean {
     val app = requireNotNull(context)
-    val previous = File(app.cacheDir, "issue-attachments")
-    val current = File(app.filesDir, "issue-attachments")
-    val entries = previous.listFiles().orEmpty()
-    if (entries.isNotEmpty() && (current.isDirectory || current.mkdirs())) {
-      for (entry in entries) {
-        val target = File(current, entry.name)
-        if (!target.exists()) entry.renameTo(target)
-      }
-    }
+    AttachmentCache.migrateLegacyViewer(app.cacheDir, app.filesDir)
     return super.onCreate()
   }
 
@@ -29,7 +21,7 @@ class AttachmentFileProvider : FileProvider() {
   private fun backingUri(uri: Uri): Uri {
     val segments = uri.pathSegments
     if (segments.size != 3 || segments[0] != LEGACY_ALIAS || !entryName.matches(segments[1])) return uri
-    val entry = File(requireNotNull(context).filesDir, "issue-attachments/${segments[1]}")
+    val entry = File(requireNotNull(context).filesDir, "${AttachmentCache.VIEWER_DIRECTORY}/${segments[1]}")
     return if (entry.isDirectory) uri.withAlias(LEGACY_ALIAS, RETAINED_ALIAS) else uri
   }
 

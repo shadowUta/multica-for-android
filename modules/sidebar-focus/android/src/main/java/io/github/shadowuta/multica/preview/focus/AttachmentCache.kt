@@ -13,7 +13,7 @@ internal class AttachmentCache(
   private val legacyBoot: Int?,
   private val usableSpace: () -> Long = { cacheDir.usableSpace },
   private val now: () -> Long = System::currentTimeMillis,
-  private val maxBytes: Long = 256L * 1024 * 1024,
+  private val maxBytes: Long = MAX_BYTES,
   private val diskReserve: Long = 1024L * 1024,
 ) {
   class Owner {
@@ -26,8 +26,8 @@ internal class AttachmentCache(
   }
 
   private val staging = File(cacheDir, "attachment-staging")
-  private val viewer = File(filesDir, "issue-attachments")
-  private val legacyViewer = File(cacheDir, "issue-attachments")
+  private val viewer = File(filesDir, VIEWER_DIRECTORY)
+  private val legacyViewer = File(cacheDir, VIEWER_DIRECTORY)
   private val pending = mutableMapOf<String, Reservation>()
 
   fun stage(owner: Owner, id: String, size: Long, write: (File) -> Boolean): Boolean {
@@ -144,11 +144,34 @@ internal class AttachmentCache(
   @Synchronized
   fun hasViewedBytes(): Boolean = viewerEntries().any { bytesIn(it) > 0 }
 
-  private fun bytesIn(entry: File): Long =
-    entry.walkTopDown().filter(File::isFile).sumOf(File::length)
+  companion object {
+    const val VIEWER_DIRECTORY = "issue-attachments"
+    private const val MAX_BYTES = 256L * 1024 * 1024
+    private const val MAX_ENTRIES = 16
+    private const val MAX_AGE = 60 * 60 * 1000L
 
-  private companion object {
-    const val MAX_ENTRIES = 16
-    const val MAX_AGE = 60 * 60 * 1000L
+    // Runs at provider startup, before this process accepts new cache reservations.
+    fun migrateLegacyViewer(cacheDir: File, filesDir: File, maxBytes: Long = MAX_BYTES) {
+      val previous = File(cacheDir, VIEWER_DIRECTORY)
+      val current = File(filesDir, VIEWER_DIRECTORY)
+      val entries = previous.listFiles().orEmpty().filter(File::isDirectory)
+      if (entries.isEmpty() || !(current.isDirectory || current.mkdirs())) return
+
+      val retained = current.listFiles() ?: return
+      var bytesLeft = maxBytes - retained.sumOf(::bytesIn)
+      var entriesLeft = MAX_ENTRIES - retained.size
+      for (entry in entries.sortedByDescending(File::lastModified)) {
+        if (entriesLeft <= 0 || bytesLeft < 0) break
+        val bytes = bytesIn(entry)
+        val target = File(current, entry.name)
+        if (bytes <= bytesLeft && !target.exists() && entry.renameTo(target)) {
+          bytesLeft -= bytes
+          entriesLeft--
+        }
+      }
+    }
+
+    private fun bytesIn(entry: File): Long =
+      entry.walkTopDown().filter(File::isFile).sumOf(File::length)
   }
 }

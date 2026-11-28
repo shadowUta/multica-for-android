@@ -199,6 +199,47 @@ class AttachmentCacheTest {
     assertTrue(save(cache, "next", 4))
   }
 
+  @Test fun migrationKeepsOversizedLegacyEntriesReadableAndAvailableToConfirmedClear() {
+    viewerFile("2_existing", 10, 100_000)
+    val legacy = List(3) { index ->
+      File(legacyViewer, "old-$index/file.bin").apply {
+        check(parentFile!!.mkdirs())
+        writeBytes(ByteArray(90) { index.toByte() })
+        check(parentFile!!.setLastModified(time - index * 10_000))
+      }
+    }
+
+    repeat(2) { AttachmentCache.migrateLegacyViewer(temporary.root, filesDir, maxBytes = 256) }
+
+    assertEquals(setOf("2_existing", "old-0", "old-1"), viewer.list()!!.toSet())
+    assertArrayEquals(ByteArray(90) { 2 }, legacy[2].readBytes())
+    val cache = AttachmentCache(temporary.root, filesDir, 2, 2, { 1_024L }, { time }, 256, 4)
+    assertThrows(AttachmentCacheFull::class.java) { save(cache, "retry", 8) }
+    val revoked = mutableListOf<File>()
+    cache.clearViewer { revoked.add(it) }
+    assertEquals(4, revoked.size)
+    assertTrue(legacy[2] in revoked)
+    assertFalse(legacy[2].exists())
+    assertTrue(save(cache, "retry", 8))
+  }
+
+  @Test fun migrationSharesTheEntryLimitWithPreviouslyRetainedFiles() {
+    repeat(15) { viewerFile("2_retained-$it", 0, 100_000) }
+    repeat(3) { index ->
+      File(legacyViewer, "old-$index").apply {
+        check(mkdirs())
+        File(this, "empty").createNewFile()
+        check(setLastModified(time - index * 10_000))
+      }
+    }
+
+    AttachmentCache.migrateLegacyViewer(temporary.root, filesDir)
+
+    assertEquals(16, viewer.list()!!.size)
+    assertTrue(File(viewer, "old-0/empty").exists())
+    assertEquals(setOf("old-1", "old-2"), legacyViewer.list()!!.toSet())
+  }
+
   @Test fun lowSpaceOffersCleanupOnlyWhenViewedBytesExist() {
     var free = 8L
     val cache = cache(free = { free })
