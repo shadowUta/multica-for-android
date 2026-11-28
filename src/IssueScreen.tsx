@@ -1,5 +1,7 @@
 import { ReadingRow, type ReadingPlace } from './IssueDetailScroll';
 import { ReadingBody } from './ReadingBody';
+import GitBranch from 'lucide-react-native/icons/git-branch';
+import Paperclip from 'lucide-react-native/icons/paperclip';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
@@ -273,13 +275,13 @@ export function IssueScreen({
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {discussionAnchor && discussion}
-      {canOpenPreview && previewScope && <View style={styles.actions}>
-        <Button title="预览状态流转" secondary onPress={() => setStatusPreview(previewView)} />
-        {statusPreview === previewView && <IssuePreview action={{ kind: 'status' }} scope={previewScope}
-          onClose={() => setStatusPreview(undefined)} />}
+      {canOpenPreview && <View style={styles.actions} testID="issue-actions">
+        {previewScope && <Button title="预览状态流转" secondary icon={GitBranch} onPress={() => setStatusPreview(previewView)} />}
+        {resources && <Button title={resources.open ? '收起附件与关联' : '附件与关联'} secondary icon={Paperclip}
+          expanded={resources.open} disabled={resources.disabled} onPress={resources.toggle} />}
       </View>}
-      {canOpenPreview && resources && <Button title={resources.open ? '收起附件与关联' : '附件与关联'}
-        secondary disabled={resources.disabled} onPress={resources.toggle} />}
+      {canOpenPreview && previewScope && statusPreview === previewView && <IssuePreview action={{ kind: 'status' }}
+        scope={previewScope} onClose={() => setStatusPreview(undefined)} />}
       {canOpenPreview && issue && resources?.open && <IssueResources key={`${issue.id}:${issue.projectId ?? ''}`}
         workspace={workspace} connection={connection} invalidation={invalidation} issue={issue}
         disabled={resources.disabled} refreshIssue={readCurrentIssue} onIssue={resources.onIssue} />}
