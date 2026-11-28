@@ -629,7 +629,9 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const shell = {
     layout, accountOpen, pickerOpen, onSwitch: openWorkspacePicker,
     onAccount: () => {
-      if (!accountOpen) openAccount(showingWorkspace || (pickerReturn === 'workspace' && !!activeWorkspace));
+      if (!accountOpen) {
+        openAccount(showingWorkspace || accountReturnsToWorkspace || (pickerReturn === 'workspace' && !!activeWorkspace));
+      }
     },
   };
   const pageContent = accountOpen ? account?.content(resumeWorkspace) : pickerOpen && (
