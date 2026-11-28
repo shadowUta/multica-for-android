@@ -236,6 +236,13 @@ export function IssueScreen({
   } : undefined;
   const hasIssue = !!issue;
   const issueProjectId = issue?.projectId ?? null;
+  // Discussion remounts when returning from a run. Only a new notification
+  // visit may automatically move focus to its reply.
+  const notificationFocus = useMemo(() => ({ pending: !!discussionAnchor }),
+    [connection, workspace.id, issueId, issueProjectId, discussionAnchor]);
+  useLayoutEffect(() => {
+    if (runId) notificationFocus.pending = false;
+  }, [runId, notificationFocus]);
   const commentDelivery = useMemo<CommentDelivery | undefined>(() => hasIssue && openCommentStorage ? {
     ...openCommentStorage(issueProjectId), connection, workspace, userId, issueId, issueProjectId,
   } : undefined, [openCommentStorage, hasIssue, issueProjectId, connection, workspace, userId, issueId]);
@@ -248,7 +255,7 @@ export function IssueScreen({
       verifyProject={verifyProject} previewScope={previewScope} previewView={previewView}
       delivery={commentDelivery}
       scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error}
-      discussionAnchor={discussionAnchor} />
+      discussionAnchor={discussionAnchor} notificationFocus={notificationFocus} />
   );
 
   return (

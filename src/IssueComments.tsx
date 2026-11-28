@@ -11,10 +11,11 @@ import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion, discussionAnchor, delivery }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor, notificationFocus, delivery }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
   scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
+  notificationFocus: { pending: boolean };
   delivery?: CommentDelivery;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -45,16 +46,15 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   const target = thread && comments?.find((comment) => comment.id === thread);
   const targetNode = useRef<HostInstance>(null);
   const setTargetNode = useCallback((node: HostInstance | null) => { targetNode.current = node; }, []);
-  const focusedTarget = useRef('');
   const focusTarget = useCallback(() => {
     const node = targetNode.current;
-    if (!thread || !node || focusedTarget.current === thread) return;
+    if (!thread || !node || !notificationFocus.pending) return;
     requestAnimationFrame(() => {
-      if (targetNode.current === node && focusedTarget.current !== thread && focusContent(node)) {
-        focusedTarget.current = thread;
+      if (targetNode.current === node && notificationFocus.pending && focusContent(node)) {
+        notificationFocus.pending = false;
       }
     });
-  }, [thread, focusContent]);
+  }, [thread, notificationFocus, focusContent]);
   useLayoutEffect(() => {
     const path = snapshot.data?.lookupPath;
     if (path && !snapshot.data?.lookupLimit) lookup.path = path;
