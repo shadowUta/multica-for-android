@@ -1,3 +1,4 @@
+import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { type HostInstance, View } from 'react-native';
 import { AuthError } from './auth';
@@ -50,11 +51,10 @@ export function useRunAccess(
   return { verifyRun, allowsRun, revokeRunAccess };
 }
 
-function RunOutputParagraph({ seq, content }: { seq: number; content: string }) {
-  const { styles } = useContext(ThemeContext);
+function RunOutputParagraph({ runId, seq, content }: { runId: string; seq: number; content: string }) {
   const setParagraph = useContext(RunOutputParagraphContext);
   const ref = useCallback((node: HostInstance | null) => { setParagraph(seq, node); }, [seq, setParagraph]);
-  return <Text ref={ref} selectable style={styles.label}>{content}</Text>;
+  return <ReadingBody log anchorRef={ref} item={`log:${runId}:${seq}`} label={`运行输出 ${seq}`} source={content} />;
 }
 
 type RunAccess = {
@@ -127,7 +127,7 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation, veri
       {visible && visible.length > visibleCount && <Button title="更早的消息" secondary
         onPress={() => setVisibleCount((count) => count + messagePageSize)} />}
       {visible?.slice(-visibleCount).map(([seq, content]) => (
-        <RunOutputParagraph key={seq} seq={seq} content={content} />
+        <RunOutputParagraph key={seq} runId={runId} seq={seq} content={content} />
       ))}
     </View>
   </>;
@@ -166,8 +166,8 @@ export function RunDetails({ run, selectedRuntimeId, devices, connection, worksp
           {!!run.completedAt && <Text style={styles.body}>结束 {run.completedAt}</Text>}
           {!!run.retryOf && <Text selectable style={styles.body}>服务端重试自 {run.retryOf}</Text>}
           {!!run.reason && <Text selectable style={styles.label}>失败原因 {run.reason}</Text>}
-          {!!run.error && <Text selectable style={styles.notice}>{run.error}</Text>}
-          {!!run.result && <Text selectable style={styles.label}>{run.result}</Text>}
+          {!!run.error && <View style={styles.notice}><ReadingBody log source={run.error} label="运行错误" item={`error:${run.id}`} /></View>}
+          {!!run.result && <ReadingBody source={run.result} label="运行结果" item={`result:${run.id}`} />}
         </View>}
       </RunMessages>
     </View>

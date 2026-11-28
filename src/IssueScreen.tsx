@@ -1,3 +1,5 @@
+import { ReadingRow, type ReadingPlace } from './IssueDetailScroll';
+import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
@@ -200,7 +202,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
-  openCommentStorage,
+  openCommentStorage, getRunPlace,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -234,6 +236,13 @@ export function IssueScreen({
   } : undefined;
   const hasIssue = !!issue;
   const issueProjectId = issue?.projectId ?? null;
+  // Discussion remounts when returning from a run. Only a new notification
+  // visit may automatically move focus to its reply.
+  const notificationFocus = useMemo(() => ({ pending: !!discussionAnchor }),
+    [connection, workspace.id, issueId, issueProjectId, discussionAnchor]);
+  useLayoutEffect(() => {
+    if (runId) notificationFocus.pending = false;
+  }, [runId, notificationFocus]);
   const commentDelivery = useMemo<CommentDelivery | undefined>(() => hasIssue && openCommentStorage ? {
     ...openCommentStorage(issueProjectId), connection, workspace, userId, issueId, issueProjectId,
   } : undefined, [openCommentStorage, hasIssue, issueProjectId, connection, workspace, userId, issueId]);
@@ -246,7 +255,7 @@ export function IssueScreen({
       verifyProject={verifyProject} previewScope={previewScope} previewView={previewView}
       delivery={commentDelivery}
       scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error}
-      discussionAnchor={discussionAnchor} />
+      discussionAnchor={discussionAnchor} notificationFocus={notificationFocus} />
   );
 
   return (
@@ -260,7 +269,7 @@ export function IssueScreen({
         {!!issue.assigneeId && <Text selectable style={styles.body}>
           当前指派 {devices?.agents.find((agent) => agent.id === issue.assigneeId)?.name || issue.assigneeId}
         </Text>}
-        {!runId && !!issue.description && <Text selectable style={styles.body}>{issue.description}</Text>}
+        {!runId && !!issue.description && <ReadingBody source={issue.description} />}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {discussionAnchor && discussion}
@@ -277,7 +286,7 @@ export function IssueScreen({
       {issue && (!verifyProject || !snapshot.error) && (
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
           workspace={workspace} connection={connection} userId={userId} issueId={issueId}
-          runId={runId} onRun={onRun} invalidation={invalidation} dispatchStorage={dispatchStorage}
+          runId={runId} onRun={onRun} getRunPlace={getRunPlace} invalidation={invalidation} dispatchStorage={dispatchStorage}
           storageKey={storageKey} devices={devices} devicesFresh={devicesFresh}
           setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={!projectError}
           verifyProject={verifyProject} verifyIssue={verifyIssueProject} />
@@ -289,7 +298,8 @@ export function IssueScreen({
 
 type IssueScreenProps = {
   workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;
-  runId: string; onRun: (id: string) => void; invalidation: number; dispatchStorage: SessionStorage;
+  runId: string; onRun: (id: string, place?: ReadingPlace) => void; getRunPlace?: (id: string) => ReadingPlace | undefined;
+  invalidation: number; dispatchStorage: SessionStorage;
   storageKey: string; devices?: Devices; devicesFresh: boolean;
   setDispatching: (value: boolean) => void; onInvalidate: () => void;
   projectId?: string | null; projectError?: AuthError['kind'];
@@ -302,7 +312,7 @@ type IssueScreenProps = {
 };
 
 function IssueRuns({
-  workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
+  workspace, connection, userId, issueId, runId, onRun, getRunPlace, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject, verifyIssue,
 }: IssueScreenProps & {
   issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>;
@@ -368,12 +378,13 @@ function IssueRuns({
   async function openRun(id: string) {
     if (busy || scopeUnavailable || snapshot.error) return;
     const opening = ++runOpening.current;
+    const place = getRunPlace?.(id);
     const epoch = getCurrent().epoch;
     try {
       if (verifyProject) await verifyProject();
       if (opening !== runOpening.current) return;
       await verifyRun(id, epoch);
-      if (opening === runOpening.current && !submitting.current && allowsRun(id, epoch)) onRun(id);
+      if (opening === runOpening.current && !submitting.current && allowsRun(id, epoch)) onRun(id, place);
     } catch {
       // The verification reads report errors through their respective sections.
     }
@@ -522,7 +533,7 @@ function IssueRuns({
           {detail && <View style={styles.detailSection}>
             {detail.runs.length === 0 && <Text style={styles.body}>暂无运行记录。</Text>}
             {detail.runs.map((item) => (
-              <Pressable key={item.id} accessibilityRole="button"
+              <ReadingRow key={item.id} id={item.id}><Pressable accessibilityRole="button"
                 accessibilityLabel={`${runStatusName(item.status)} · ${item.id}`}
                 accessibilityState={{ disabled: busy || !!snapshot.error || scopeUnavailable }}
                 disabled={busy || !!snapshot.error || scopeUnavailable}
@@ -532,7 +543,7 @@ function IssueRuns({
                 <Text style={[styles.rowTitle, item.status === 'failed' && styles.errorStatus,
                   item.status === 'completed' && styles.positiveStatus]}>{runStatusName(item.status)}</Text>
                 <Text style={styles.rowCaption}>{item.id}</Text>
-              </Pressable>
+              </Pressable></ReadingRow>
             ))}
           </View>}
         </>

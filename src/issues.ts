@@ -98,13 +98,13 @@ export async function getIssue(connection: WorkspaceConnection, workspace: Works
 
 function readableResult(value: unknown): string {
   if (value == null) return '';
-  if (typeof value === 'string') return value.slice(0, 16_000);
+  if (typeof value === 'string') return value;
   if (typeof value === 'object' && !Array.isArray(value)) {
     const row = object(value);
     const summary = textField(row.summary) || textField(row.text) || textField(row.output);
-    if (summary) return summary.slice(0, 16_000);
+    if (summary) return summary;
   }
-  return JSON.stringify(value).slice(0, 16_000);
+  return JSON.stringify(value);
 }
 
 function readRun(row: Record<string, unknown>, workspace: Workspace, issueId: string): Run {
@@ -122,7 +122,7 @@ function readRun(row: Record<string, unknown>, workspace: Workspace, issueId: st
     startedAt: textField(row.started_at),
     completedAt: textField(row.completed_at),
     result: readableResult(row.result),
-    error: textField(row.error).slice(0, 4_000),
+    error: textField(row.error),
     reason: textField(row.failure_reason),
     originatorId: textField(originator.id),
     retryOf: textField(attribution.retry_of_task_id),
@@ -162,7 +162,7 @@ export async function loadRunMessages(
     if (row.issue_id !== issueId || row.task_id !== runId ||
         (row.workspace_id !== undefined && row.workspace_id !== workspace.id) ||
         typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq) || row.seq < 0) throw new AuthError('protocol');
-    const text = textField(row.content).slice(0, 8_000);
+    const text = textField(row.content);
     const tool = textField(row.tool).slice(0, 200);
     const content = row.type === 'text' ? text : row.type === 'error' && text.trim() ? '执行错误 · ' + text :
       row.type === 'tool_use' && tool.trim() ? '调用工具 · ' + tool : '';

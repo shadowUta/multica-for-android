@@ -45,16 +45,16 @@ export function IconButton({ icon, label, onPress, expanded, disabled, testID, r
   );
 }
 
-export function Button({ title, onPress, disabled, secondary, testID, accessibilityLabel, icon }: {
+export function Button({ title, onPress, disabled, secondary, testID, accessibilityLabel, icon, expanded }: {
   title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string;
-  accessibilityLabel?: string; icon?: LucideIcon;
+  accessibilityLabel?: string; icon?: LucideIcon; expanded?: boolean;
 }) {
   const { colors, styles } = useContext(ThemeContext);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? (icon ? title : undefined)}
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={{ disabled: !!disabled, expanded }}
       disabled={disabled}
       onPress={onPress}
       testID={testID}

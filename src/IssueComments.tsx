@@ -1,3 +1,4 @@
+import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
@@ -10,10 +11,11 @@ import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion, discussionAnchor, delivery }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor, notificationFocus, delivery }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
   scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
+  notificationFocus: { pending: boolean };
   delivery?: CommentDelivery;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -44,16 +46,15 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   const target = thread && comments?.find((comment) => comment.id === thread);
   const targetNode = useRef<HostInstance>(null);
   const setTargetNode = useCallback((node: HostInstance | null) => { targetNode.current = node; }, []);
-  const focusedTarget = useRef('');
   const focusTarget = useCallback(() => {
     const node = targetNode.current;
-    if (!thread || !node || focusedTarget.current === thread) return;
+    if (!thread || !node || !notificationFocus.pending) return;
     requestAnimationFrame(() => {
-      if (targetNode.current === node && focusedTarget.current !== thread && focusContent(node)) {
-        focusedTarget.current = thread;
+      if (targetNode.current === node && notificationFocus.pending && focusContent(node)) {
+        notificationFocus.pending = false;
       }
     });
-  }, [thread, focusContent]);
+  }, [thread, notificationFocus, focusContent]);
   useLayoutEffect(() => {
     const path = snapshot.data?.lookupPath;
     if (path && !snapshot.data?.lookupLimit) lookup.path = path;
@@ -222,9 +223,10 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
               [comment.authorType === 'agent' ? '智能体' : '作者', comment.authorId, comment.createdAt]
                 .filter(Boolean).join(' · ')}
           </Text>
-          {!comment.deleted && <Text selectable style={styles.body}
-            ref={comment.id === thread ? setTargetNode : undefined}
-            onLayout={comment.id === thread ? focusTarget : undefined}>{comment.content}</Text>}
+          {!comment.deleted && <ReadingBody source={comment.content} item={`comment:${issueId}:${comment.id}`}
+            label={comment.parentId ? '回复' : '评论'} target={comment.id === thread}
+            anchorRef={comment.id === thread ? setTargetNode : undefined}
+            onLayout={comment.id === thread ? focusTarget : undefined} />}
           {!comment.deleted && canPreview && <View style={styles.actions}>
             <Button title="预览回复" accessibilityLabel={`预览回复 · ${comment.content.trim().slice(0, 80) || comment.id}`}
               secondary disabled={checking} onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} />

@@ -1,3 +1,4 @@
+import { ReadingChoices } from './ReadingBody';
 import {
   useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type Ref,
@@ -12,7 +13,7 @@ import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } fr
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { allowsCommentReceipts } from './commentDeployment';
 import { dispatchKey } from './dispatch';
-import { IssueDetailScroll } from './IssueDetailScroll';
+import { IssueDetailScroll, type ReadingPlace } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
 import { ChatScreen, InboxScreen } from './PersonalScreens';
@@ -98,6 +99,7 @@ function WorkspaceHub({
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
   const teamPage = teamVisit?.page;
+  const [readingChoices] = useState(() => new Set<string>());
   const teamScroll = useRef<IssueDetailScroll>(null);
   const teamCatalogY = useRef(restored?.teamCatalogY ?? 0);
   const split = tab === 'issues' && contentWidth >= splitWidth;
@@ -127,6 +129,7 @@ function WorkspaceHub({
   const searchScroll = useRef<ScrollView>(null);
   const searchOffset = useRef(restored?.searchY ?? 0);
   const detailScroll = useRef<IssueDetailScroll>(null);
+  const issueBeforeRun = useRef<ReadingPlace>(undefined);
   const listVisible = tab === 'issues' && (split || !issueId);
   const searchVisible = tab === 'search' && !issueId;
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
@@ -212,8 +215,8 @@ function WorkspaceHub({
       setChatSession('');
     }
     else if (runId) {
+      setReturnOffset(issueBeforeRun.current?.y ?? 0);
       setRunId('');
-      detailScroll.current?.scrollToTop();
     }
     else if (relatedBack.length) {
       const previous = relatedBack[relatedBack.length - 1];
@@ -294,6 +297,7 @@ function WorkspaceHub({
   function openIssue(id: string, expectedProjectId?: string | null) {
     if (dispatching || project.error || id === issueId) return;
     Keyboard.dismiss();
+    issueBeforeRun.current = undefined;
     setIssueScope(expectedProjectId === undefined ? undefined : { projectId: expectedProjectId });
     setRelatedBack([]);
     setResourcesOpen(false);
@@ -306,6 +310,7 @@ function WorkspaceHub({
   function openRelated(id: string, expectedProjectId: string | null) {
     if (dispatching || project.error || !issueId || id === issueId) return;
     Keyboard.dismiss();
+    issueBeforeRun.current = undefined;
     const ancestor = relatedBack.findIndex((entry) => entry.id === id && entry.scope?.projectId === expectedProjectId);
     if (ancestor >= 0) {
       setRelatedBack(relatedBack.slice(0, ancestor));
@@ -321,10 +326,12 @@ function WorkspaceHub({
     setRunId('');
   }
 
-  function openRun(id: string) {
+  function openRun(id: string, place?: ReadingPlace) {
     if (id && (dispatching || project.error)) return;
+    if (id && !runId) issueBeforeRun.current = place;
+    if (!id) setReturnOffset(issueBeforeRun.current?.y ?? 0);
     setRunId(id);
-    detailScroll.current?.scrollToTop();
+    if (id) detailScroll.current?.scrollToTop();
   }
 
   function resetListScroll() {
@@ -396,7 +403,7 @@ function WorkspaceHub({
   }, [onHeader, scope, tab, pageTitle, projectName, showBack, backLabel, dispatching, creating, createBusy, canCreate]);
 
   return (
-    <>
+    <ReadingChoices.Provider value={readingChoices}>
       {creating && <CreateIssueScreen scope={creationScope} onCreated={showCreated} onBusy={setCreateBusy} />}
       <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating}
@@ -452,10 +459,12 @@ function WorkspaceHub({
         )}
         {issueId && projectAvailable && (
           <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale} returnOffset={returnOffset}
+            returnPlace={!runId && returnOffset ? issueBeforeRun.current : undefined}
             style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
-              runId={runId} onRun={openRun} invalidation={invalidation} storageKey={storageKey}
+              runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
+              invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               openCommentStorage={allowsCommentReceipts(origin, workspace.id) ? openCommentStorage : undefined}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
@@ -487,7 +496,7 @@ function WorkspaceHub({
           </IssueDetailScroll>
         )}
       </View>
-    </>
+    </ReadingChoices.Provider>
   );
 }
 
