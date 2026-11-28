@@ -1,5 +1,5 @@
 import { requireNativeModule } from 'expo';
-import { AuthError, type AttachmentFileTransport } from './auth';
+import { AttachmentSpaceError, AuthError, type AttachmentFileTransport } from './auth';
 
 type NativeAttachmentViewer = {
   begin(url: string, headers: Record<string, string>): string;
@@ -8,7 +8,12 @@ type NativeAttachmentViewer = {
   close(id: string): void;
   discard(id: string): void;
   open(id: string, mime: string): void;
+  clearViewed(): Promise<void>;
 };
+
+export function clearViewedAttachmentCache() {
+  return requireNativeModule<NativeAttachmentViewer>('MulticaAttachmentViewer').clearViewed();
+}
 
 export const attachmentFileTransport: AttachmentFileTransport = async (url, { headers, signal }) => {
   const native = requireNativeModule<NativeAttachmentViewer>('MulticaAttachmentViewer');
@@ -32,7 +37,12 @@ export const attachmentFileTransport: AttachmentFileTransport = async (url, { he
           return { open: (mime) => native.open(id, mime), discard: () => native.discard(id) };
         } catch (error) {
           native.discard(id);
-          throw error instanceof AuthError ? error : new AuthError('network');
+          if (error instanceof AuthError) throw error;
+          const code = (error as { code?: string } | undefined)?.code;
+          if (code === 'ERR_ATTACHMENT_DISK_SPACE_CAN_CLEAR') throw new AttachmentSpaceError('disk', true);
+          if (code === 'ERR_ATTACHMENT_DISK_SPACE') throw new AttachmentSpaceError('disk');
+          if (code === 'ERR_ATTACHMENT_CACHE_FULL') throw new AttachmentSpaceError('cache');
+          throw new AuthError('network');
         }
       },
     };

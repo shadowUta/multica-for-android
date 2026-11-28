@@ -1,11 +1,16 @@
 package io.github.shadowuta.multica.preview.focus
 
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
-import androidx.core.content.FileProvider
+import android.provider.Settings
+import android.system.ErrnoException
+import android.system.OsConstants
+import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -14,8 +19,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-
-class AttachmentFileProvider : FileProvider()
 
 class AttachmentViewerModule : Module() {
   private class Transfer(val call: Call) {
@@ -30,10 +33,22 @@ class AttachmentViewerModule : Module() {
     .callTimeout(5, TimeUnit.MINUTES)
     .build()
 
-  private fun cache(name: String) = File(requireNotNull(appContext.reactContext).cacheDir, name)
-  private fun staging(id: String): File {
-    require(UUID.fromString(id).toString() == id)
-    return File(cache("attachment-staging"), id)
+  private val lifecycle = Any()
+  private var destroyed = false
+  private val owner = AttachmentCache.Owner()
+  private val cache = lazy { viewerCache(requireNotNull(appContext.reactContext).applicationContext) }
+
+  private fun activeCache() = synchronized(lifecycle) {
+    check(!destroyed)
+    cache.value
+  }
+
+  private fun destroy() {
+    synchronized(lifecycle) {
+      destroyed = true
+      transfers.keys.forEach(::close)
+      if (cache.isInitialized()) cache.value.close(owner)
+    }
   }
 
   private fun close(id: String) {
@@ -45,8 +60,7 @@ class AttachmentViewerModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MulticaAttachmentViewer")
 
-    OnCreate { cache("attachment-staging").deleteRecursively() }
-    OnDestroy { transfers.keys.forEach(::close) }
+    OnDestroy { destroy() }
 
     Function("begin") { url: String, headers: Map<String, String> ->
       val target = url.toHttpUrl()
@@ -54,7 +68,10 @@ class AttachmentViewerModule : Module() {
       val request = Request.Builder().url(target)
       headers.forEach { (name, value) -> request.header(name, value) }
       val id = UUID.randomUUID().toString()
-      transfers[id] = Transfer(client.newCall(request.build()))
+      synchronized(lifecycle) {
+        check(!destroyed)
+        transfers[id] = Transfer(client.newCall(request.build()))
+      }
       id
     }
 
@@ -73,71 +90,87 @@ class AttachmentViewerModule : Module() {
       require(size in 0..(100 * 1024 * 1024))
       val transfer = requireNotNull(transfers[id])
       val response = requireNotNull(transfer.response)
-      val directory = staging(id)
       val safeName = name.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").trim().take(100)
         .takeUnless { it.isBlank() || it == "." || it == ".." } ?: "attachment"
-      var complete = false
       try {
-        response.use {
-          val body = requireNotNull(it.body)
+        response.use { reply ->
+          val body = requireNotNull(reply.body)
           val length = body.contentLength()
-          if (length >= 0 && length != size.toLong()) return@use
-          check(directory.mkdirs())
-          val buffer = ByteArray(64 * 1024)
-          var received = 0
-          File(directory, safeName).outputStream().use { output ->
-            val input = body.byteStream()
-            while (!transfer.call.isCanceled()) {
-              val count = input.read(buffer)
-              if (count < 0) {
-                complete = received == size
-                break
+          if (transfer.call.isCanceled() || (length >= 0 && length != size.toLong())) return@use false
+          activeCache().stage(owner, id, size.toLong()) { directory ->
+            File(directory, safeName).outputStream().use fileWrite@{ output ->
+              val input = body.byteStream()
+              val buffer = ByteArray(64 * 1024)
+              var received = 0
+              while (!transfer.call.isCanceled()) {
+                val count = input.read(buffer)
+                if (count < 0 || count > size - received) {
+                  return@fileWrite count < 0 && received == size && !transfer.call.isCanceled()
+                }
+                output.write(buffer, 0, count)
+                received += count
               }
-              if (count > size - received) break
-              output.write(buffer, 0, count)
-              received += count
+              false
             }
           }
         }
-        complete
-      } catch (error: Exception) {
-        complete = false
+      } catch (error: AttachmentCacheFull) {
+        throw CodedException("ERR_ATTACHMENT_CACHE_FULL", "Attachments in use fill the cache", error)
+      } catch (error: IOException) {
+        if (error is AttachmentDiskSpace || generateSequence<Throwable>(error) { it.cause }.any {
+          it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT)
+        }) {
+          val canClear = if (error is AttachmentDiskSpace) error.canClearViewed
+          else cache.isInitialized() && cache.value.hasViewedBytes()
+          val code = if (canClear) "ERR_ATTACHMENT_DISK_SPACE_CAN_CLEAR" else "ERR_ATTACHMENT_DISK_SPACE"
+          throw CodedException(code, "Insufficient space for attachment", error)
+        }
         throw error
-      } finally {
-        if (!complete) directory.deleteRecursively()
       }
     }
 
     Function("close") { id: String -> close(id) }
-    Function("discard") { id: String -> staging(id).deleteRecursively() }
+    Function("discard") { id: String ->
+      require(UUID.fromString(id).toString() == id)
+      if (cache.isInitialized()) cache.value.discard(owner, id)
+    }
+
+    AsyncFunction("clearViewed") {
+      val context = requireNotNull(appContext.reactContext).applicationContext
+      activeCache().clearViewer { file ->
+        revokeAttachmentRead(context, file)
+      }
+    }
 
     Function("open") { id: String, rawMime: String ->
       val activity = requireNotNull(appContext.currentActivity)
-      val pending = staging(id)
-      val name = requireNotNull(pending.listFiles()?.singleOrNull()).name
-      val root = File(activity.cacheDir, "issue-attachments")
-      val cutoff = System.currentTimeMillis() - 60 * 60 * 1000
-      root.listFiles()?.sortedByDescending { it.lastModified() }?.forEachIndexed { index, directory ->
-        if (index >= 15 || directory.lastModified() < cutoff) directory.deleteRecursively()
-      }
-      check(root.isDirectory || root.mkdirs())
-      val directory = File(root, id)
-      check(pending.renameTo(directory))
       val mime = rawMime.substringBefore(';').trim().lowercase()
         .takeIf { it.matches(Regex("[a-z0-9.+-]+/[a-z0-9.+-]+")) && it != "application/vnd.android.package-archive" }
         ?: "application/octet-stream"
-      try {
-        val file = File(directory, name)
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.attachment-files", file)
+      activeCache().open(owner, id) { file ->
+        val uri = attachmentUri(activity, file)
         activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
           setDataAndType(uri, mime)
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          clipData = ClipData.newRawUri(name, uri)
+          clipData = ClipData.newRawUri(file.name, uri)
         })
-      } catch (error: Exception) {
-        directory.deleteRecursively()
-        throw error
       }
     }
+  }
+
+  private companion object {
+    private var sharedCache: AttachmentCache? = null
+
+    @Synchronized
+    fun viewerCache(context: Context): AttachmentCache {
+      sharedCache?.let { return it }
+      val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }
+        .getOrNull()?.takeIf { it >= 0 }
+      val marker = context.getSharedPreferences("attachment-viewer-boot", Context.MODE_PRIVATE)
+      val recorded = marker.getInt("firstBoot", -1).takeIf { it >= 0 }
+      val legacyBoot = recorded ?: boot?.takeIf { marker.edit().putInt("firstBoot", it).commit() }
+      return AttachmentCache(context.cacheDir, context.filesDir, boot, legacyBoot).also { sharedCache = it }
+    }
+
   }
 }

@@ -37,6 +37,18 @@ export class AuthError extends Error {
   }
 }
 
+export class AttachmentSpaceError extends AuthError {
+  readonly reason: 'disk' | 'cache';
+
+  readonly canClearViewed: boolean;
+
+  constructor(reason: AttachmentSpaceError['reason'], canClearViewed = reason === 'cache') {
+    super('storage');
+    this.reason = reason;
+    this.canClearViewed = canClearViewed;
+  }
+}
+
 export function httpsOrigin(input: string): string {
   const address = input.trim();
   // Accept an origin with an optional final slash. Disallow credentials, paths,

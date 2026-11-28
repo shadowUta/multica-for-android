@@ -1,7 +1,8 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { attachmentPreviewLimit, attachmentSizeLimit, AuthError, type StagedAttachment } from './auth';
+import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type StagedAttachment } from './auth';
+import { clearViewedAttachmentCache } from './attachmentFileTransport';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { readIssueAttachments, readRelatedIssues, type IssueAttachment, type Relation } from './related';
 import { getIssue, type Issue } from './issues';
@@ -26,6 +27,7 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [result, setResult] = useState('');
+  const [canClearViewed, setCanClearViewed] = useState(false);
   const [preview, setPreview] = useState<{ attachment: IssueAttachment; content: string }>();
   useLayoutEffect(() => {
     scope.current = { mounted: true, disabled };
@@ -73,12 +75,16 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
     action.current = true;
     setBusy(true);
     setResult('');
+    setCanClearViewed(false);
     try {
       await work(() => scope.current === view);
     } catch (error) {
       if (!scope.current.mounted) return;
       const kind = error instanceof AuthError ? error.kind : undefined;
-      setResult(kind === 'forbidden' || kind === 'missing' ? '当前账号无权打开，或资源已移除。' :
+      setCanClearViewed(error instanceof AttachmentSpaceError && error.canClearViewed);
+      setResult(error instanceof AttachmentSpaceError ?
+        (error.reason === 'disk' ? '手机存储空间不足，请释放空间后重试。' : '附件缓存已满。可清理已打开的附件后重试。') :
+        kind === 'forbidden' || kind === 'missing' ? '当前账号无权打开，或资源已移除。' :
         kind === 'network' ? '连接中断，请重试。' : kind === 'redirect' ? '服务返回的附件下载地址无法使用。' :
         kind ? '无法读取该资源，请重试。' : '手机无法用其他应用打开此文件。');
       if (kind === 'missing' || kind === 'forbidden') void refresh();
@@ -86,6 +92,26 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
       action.current = false;
       if (scope.current.mounted) setBusy(false);
     }
+  }
+
+  function confirmClearViewed() {
+    const view = scope.current;
+    Alert.alert('清理已打开的附件？', '清理会使其他应用无法再次读取这些缓存文件。你仍可从议题重新下载。', [
+      { text: '取消', style: 'cancel' },
+      { text: '清理', style: 'destructive', onPress: () => {
+        if (scope.current !== view) return;
+        void withAction(async (isCurrent) => {
+          try {
+            await clearViewedAttachmentCache();
+            if (isCurrent()) setResult('已清理已打开的附件，请重试。');
+          } catch {
+            if (!isCurrent()) return;
+            setCanClearViewed(true);
+            setResult('暂时无法清理附件缓存，请重试。');
+          }
+        }, attachments.refresh);
+      } },
+    ]);
   }
 
   function openIssue(relation: Relation, target: Issue) {
@@ -159,6 +185,7 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
   const closePreview = () => setPreview(undefined);
   return <View style={styles.form}>
     {result && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>{result}</Text>}
+    {canClearViewed && <Button title="清理已打开的附件" secondary disabled={disabled || busy} onPress={confirmClearViewed} />}
     {busy && <Text accessibilityLiveRegion="polite" style={styles.body}>正在核对并打开资源…</Text>}
     {downloading && <Button title="取消下载" secondary onPress={() => {
       pendingFile.current?.controller.abort();

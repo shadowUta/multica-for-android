@@ -221,12 +221,22 @@ test('backs out from a workspace root while preserving the explicit picker and a
   expect(screen.getByRole('header', { name: '选择工作区' })).toBeOnTheScreen();
   pressBack(true);
   expect(screen.getByRole('header', { name: '团队' })).toBeOnTheScreen();
-  navigate('账号与设置');
-  navigate('切换工作区');
-  pressBack(true);
-  expect(screen.getByRole('header', { name: '你的账号' })).toBeOnTheScreen();
-  pressBack(true);
-  expect(screen.getByRole('header', { name: '团队' })).toBeOnTheScreen();
+  const teamPane = screen.getByTestId('issue-detail-pane');
+  for (const returnToAccount of [
+    () => pressBack(true),
+    () => fireEvent.press(screen.getByRole('button', { name: '返回账号' })),
+    () => navigate('账号与设置'),
+  ]) {
+    navigate('账号与设置');
+    navigate('切换工作区');
+    expect(screen.getByRole('header', { name: '选择工作区' })).toBeOnTheScreen();
+    returnToAccount();
+    expect(screen.getByRole('header', { name: '你的账号' })).toBeOnTheScreen();
+    pressBack(true);
+    expect(screen.getByRole('header', { name: '团队' })).toBeOnTheScreen();
+    expect(screen.getByText(workspace.name)).toBeVisible();
+    expect(screen.getByTestId('issue-detail-pane')).toBe(teamPane);
+  }
 
   pressBack(true);
   expect(screen.getByRole('header', { name: '你的账号' })).toBeOnTheScreen();
