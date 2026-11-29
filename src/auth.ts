@@ -2,6 +2,7 @@ import { isLocalCommentOrigin } from './commentDeployment.ts';
 
 export type User = { id: string; name: string; email: string };
 type Method = 'GET' | 'POST' | 'PUT';
+const chatMessagesPath = /^\/api\/chat\/sessions\/[a-f0-9-]+\/messages$/;
 type Options = {
   method: Method;
   headers: Record<string, string>;
@@ -234,6 +235,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         method, headers, signal: controller.signal, body: options.body && JSON.stringify(options.body),
       });
 
+      const chatSubmission = method === 'POST' && chatMessagesPath.test(path);
       if (response.status >= 300 && response.status < 400) throw new AuthError('redirect');
       if ((response.status === 400 || response.status === 401) && path === '/auth/verify-code') {
         throw new AuthError('invalidCode');
@@ -243,7 +245,8 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         const kind = httpFailure(status);
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
-        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || threadNotFound || commentReceipt) &&
+        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') ||
+             threadNotFound || commentReceipt || chatSubmission) &&
             status >= 400 && status < 500) {
           let body: unknown;
           try {
@@ -256,6 +259,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         }
         throw new AuthError(kind);
       }
+      if (chatSubmission && response.status !== 201) throw new AuthError('protocol');
       let body: string;
       try {
         body = await response.text();
