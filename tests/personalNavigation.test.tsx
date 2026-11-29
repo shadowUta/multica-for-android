@@ -235,3 +235,128 @@ test('rename preserves an in-flight mark and a later server unread clears its se
   expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(2);
   await act(async () => dropReceipt?.(new AuthError('network')));
 });
+
+test.each([
+  ['a receipt that reports an update', 1],
+  ['a receipt that reports the item was already read', 0],
+  ['a lost receipt', undefined],
+])('reconciles %s against an unread notification', async (_description, changed) => {
+  const notice = {
+    id: 'n1', workspace_id: workspace.id, recipient_type: 'member', recipient_id: userId,
+    title: 'Unique notice', created_at: when, read: false, archived: false,
+  };
+  let serverRead = false;
+  let listReads = 0;
+  let posts = 0;
+  const firstReceipt = Promise.withResolvers<unknown>();
+  const oldList = Promise.withResolvers<unknown>();
+  const firstCheck = Promise.withResolvers<unknown>();
+  const request = jest.fn<WorkspaceConnection['request']>(async (path, method) => {
+    if (path === '/api/inbox') {
+      listReads++;
+      if (listReads === 2) return oldList.promise;
+      if (listReads === 3) return firstCheck.promise;
+      return [{ ...notice, read: serverRead }];
+    }
+    if (path === '/api/inbox/unread-count') return { count: serverRead ? 0 : 1 };
+    if (method === 'POST' && path === '/api/inbox/n1/read') {
+      if (++posts === 1) return firstReceipt.promise;
+      serverRead = true;
+      return { ...notice, read: true, count: 1 };
+    }
+    throw new Error(path);
+  });
+  const app = render(<InboxScreen connection={connection(request)} workspace={workspace} userId={userId}
+    fontScale={1} onIssue={jest.fn()} visible invalidation={0} />);
+  const mark = '标记此通知为已读';
+  const pending = /正在核对已读状态/;
+  async function press(name: string) {
+    const button = await app.findByRole('button', { name });
+    await act(async () => fireEvent.press(button));
+  }
+
+  await app.findByText('服务端未读 1 条');
+  await act(async () => fireEvent.press(app.getByText(notice.title)));
+  await press(mark);
+  await press('确认标记已读');
+  await press('刷新收件箱');
+  expect(listReads).toBe(2);
+  await act(async () => {
+    if (changed === undefined) {
+      firstReceipt.reject(new AuthError('network'));
+    } else {
+      serverRead = true;
+      firstReceipt.resolve({ ...notice, read: serverRead, count: changed });
+    }
+  });
+
+  // The desktop can restore unread before the app starts its first check.
+  serverRead = false;
+  await act(async () => oldList.resolve([notice]));
+  expect(listReads).toBe(3);
+  expect(app.getByText(pending)).toBeTruthy();
+  expect(app.queryByRole('button', { name: mark })).toBeNull();
+  await act(async () => firstCheck.resolve([notice]));
+  if (changed !== undefined) expect(app.getByRole('button', { name: mark })).toBeEnabled();
+  await press('刷新收件箱');
+  expect(app.getByText('服务端未读 1 条')).toBeTruthy();
+  expect(app.getByText('未读')).toBeTruthy();
+  expect(posts).toBe(1);
+
+  if (changed === undefined) {
+    expect(app.getByText(pending)).toBeTruthy();
+    expect(app.queryByRole('button', { name: mark })).toBeNull();
+    serverRead = true;
+    await press('刷新收件箱');
+    await app.findByText('重新读取后已确认这条通知为已读。');
+    expect(posts).toBe(1);
+  } else {
+    expect(app.queryByText(pending)).toBeNull();
+    expect(app.getByRole('button', { name: mark })).toBeEnabled();
+    await press(mark);
+    expect(posts).toBe(1);
+    await press('确认标记已读');
+    await app.findByText('服务端已确认，更新了 1 条通知。');
+    expect(posts).toBe(2);
+  }
+  expect(app.getByText('服务端未读 0 条')).toBeTruthy();
+  expect(app.getByText('已读')).toBeTruthy();
+});
+
+test('a late inbox receipt cannot reconcile a notification in the next account', async () => {
+  const notice = {
+    id: 'n1', workspace_id: workspace.id, recipient_type: 'member', recipient_id: userId,
+    title: 'First account notice', created_at: when, read: false, archived: false,
+  };
+  const otherNotice = { ...notice, recipient_id: 'other-member', title: 'Second account notice' };
+  const lateReceipt = Promise.withResolvers<unknown>();
+  const oldRequest = jest.fn<WorkspaceConnection['request']>(async (path, method) => {
+    if (path === '/api/inbox') return [notice];
+    if (path === '/api/inbox/unread-count') return { count: 1 };
+    if (method === 'POST' && path === '/api/inbox/n1/read') return lateReceipt.promise;
+    throw new Error(path);
+  });
+  const newRequest = jest.fn<WorkspaceConnection['request']>(async (path) => {
+    if (path === '/api/inbox') return [otherNotice];
+    if (path === '/api/inbox/unread-count') return { count: 1 };
+    throw new Error(path);
+  });
+  const props = { workspace, fontScale: 1, onIssue: jest.fn(), visible: true, invalidation: 0 };
+  const app = render(<InboxScreen {...props} connection={connection(oldRequest)} userId={userId} />);
+  const noticeTitle = await app.findByText(notice.title);
+  await act(async () => fireEvent.press(noticeTitle));
+  const mark = '标记此通知为已读';
+  await act(async () => fireEvent.press(app.getByRole('button', { name: mark })));
+  await act(async () => fireEvent.press(app.getByRole('button', { name: '确认标记已读' })));
+  await app.findByText('正在提交已读请求…');
+
+  app.rerender(<InboxScreen {...props} connection={connection(newRequest)} userId={otherNotice.recipient_id} />);
+  await app.findByText(otherNotice.title);
+  await act(async () => lateReceipt.resolve({ ...notice, read: true, count: 1 }));
+
+  expect(app.queryByText(notice.title)).toBeNull();
+  expect(app.queryByText(/已读请求|正在核对已读状态|服务端已确认/)).toBeNull();
+  expect(app.getByText('服务端未读 1 条')).toBeTruthy();
+  expect(oldRequest.mock.calls.map(([, method]) => method)).toEqual(['GET', 'GET', 'POST']);
+  expect(newRequest.mock.calls.map(([, method]) => method)).toEqual(['GET', 'GET']);
+});
