@@ -1,5 +1,5 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { AccessibilityInfo, AppState, Keyboard, Modal, ScrollView, TextInput, View, type HostInstance } from 'react-native';
+import { AccessibilityInfo, AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthError } from './auth';
@@ -10,6 +10,7 @@ import { previewComment, previewStatus, readPreviewMember } from './workflowPrev
 import { listIssueStatuses, type Issue } from './issues';
 import { isAccessError, isRetryableReadError, useRead } from './useRead';
 import { markdownSummary, readMarkdown } from './reading';
+import { restoreScreenReaderFocus } from './sidebarFocus';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
@@ -50,7 +51,7 @@ function sameCommentPreview(a: Awaited<ReturnType<typeof previewComment>>, b: ty
 export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion,
   delivery, attempts, onDelivery, openerRef }: {
   action: PreviewAction; scope: IssuePreviewScope; onClose: () => void; scopeUnavailable?: boolean;
-  openerRef: RefObject<HostInstance | null>;
+  openerRef: RefObject<View | null>;
   verifyDiscussion?: () => Promise<DiscussionComment | undefined>;
   delivery?: CommentDelivery; attempts?: CommentAttempt[]; onDelivery?: (result: 'sent' | 'pending') => void;
 }) {
@@ -229,9 +230,7 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
     Keyboard.dismiss();
     const opener = openerRef.current;
     onClose();
-    if (opener) requestAnimationFrame(() => {
-      if (opener.isConnected) AccessibilityInfo.sendAccessibilityEvent(opener, 'focus');
-    });
+    if (opener?.isConnected) restoreScreenReaderFocus(opener);
   }
 
   return <Modal visible animationType="none" onShow={() => {

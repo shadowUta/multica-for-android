@@ -1,12 +1,18 @@
 import { requireNativeModule } from 'expo';
-import { findNodeHandle, type View } from 'react-native';
+import { findNodeHandle, type Text, type View } from 'react-native';
 
 const nativeFocus = requireNativeModule<{
   handOff(sidebarTag: number, menuTag: number): Promise<void>;
+  restoreAccessibilityFocus(tag: number): Promise<void>;
 }>('MulticaSidebarFocus');
 
 export function handOffSidebarFocus(sidebar: View, menu: View): Promise<void> | undefined {
   const sidebarTag = findNodeHandle(sidebar);
   const menuTag = findNodeHandle(menu);
   if (sidebarTag != null && menuTag != null) return nativeFocus.handOff(sidebarTag, menuTag);
+}
+
+export function restoreScreenReaderFocus(node: View | Text) {
+  const tag = findNodeHandle(node);
+  if (tag != null) void nativeFocus.restoreAccessibilityFocus(tag).catch(() => {});
 }

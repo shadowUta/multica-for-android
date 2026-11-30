@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ContextType, type ReactNode, type Ref } from 'react';
-import { ScrollView, Text as Span, View, type HostInstance } from 'react-native';
+import { AccessibilityInfo, ScrollView, Text as Span, View, type HostInstance } from 'react-native';
 import { Button, Text, ThemeContext } from './controls';
 import { FocusIssueContentContext } from './IssueDetailScroll';
+import { restoreScreenReaderFocus } from './sidebarFocus';
 import { logPreview, markdownSummary, previewBlocks, readMarkdown, type ReadingNode } from './reading';
 
 // Owned by the mounted account/workspace. Only expansion choices are retained.
@@ -27,39 +28,39 @@ function inline(nodes: ReadingNode[], styles: ContextType<typeof ThemeContext>['
   });
 }
 
-function Code({ value }: { value: string }) {
+function Code({ value, focusRef }: { value: string; focusRef?: Ref<Span> }) {
   const { styles } = useContext(ThemeContext);
   return <ScrollView horizontal nestedScrollEnabled style={styles.codeFrame} contentContainerStyle={styles.codePadding}>
-    <Text selectable style={styles.codeText}>{value}</Text>
+    <Text ref={focusRef} selectable style={styles.codeText}>{value}</Text>
   </ScrollView>;
 }
 
-function Block({ node }: { node: ReadingNode }) {
+function Block({ node, focusRef }: { node: ReadingNode; focusRef?: Ref<Span> }) {
   const { styles } = useContext(ThemeContext);
   const { token, children } = node;
-  if (node.literal !== undefined) return <Text selectable style={styles.prose}>{node.literal}</Text>;
-  const contents = () => children.map((child, i) => <Block key={i} node={child} />);
+  if (node.literal !== undefined) return <Text ref={focusRef} selectable style={styles.prose}>{node.literal}</Text>;
+  const contents = () => children.map((child, i) => <Block key={i} node={child} focusRef={i === 0 ? focusRef : undefined} />);
   const formatted = () => children.map((child) => inline(child.children, styles));
   switch (token.type) {
     case 'heading_open': {
       const heading = token.tag === 'h1' ? styles.readingH1 : token.tag === 'h2' ? styles.readingH2 : styles.readingH3;
-      return <Text accessibilityRole="header" selectable style={heading}>{formatted()}</Text>;
+      return <Text ref={focusRef} accessibilityRole="header" selectable style={heading}>{formatted()}</Text>;
     }
-    case 'paragraph_open': return <Text selectable style={styles.prose}>{formatted()}</Text>;
+    case 'paragraph_open': return <Text ref={focusRef} selectable style={styles.prose}>{formatted()}</Text>;
     case 'blockquote_open': return <View style={styles.quote}>{contents()}</View>;
     case 'ordered_list_open': case 'bullet_list_open': {
       const start = Number(token.attrGet('start') ?? 1);
       return <View style={styles.listItems}>{children.map((item, i) => <View key={i} style={styles.listLine}>
         <Text style={styles.prose}>{token.type === 'bullet_list_open' ? '•' : (start + i) + '.'}</Text>
-        <View style={styles.listContent}><Block node={item} /></View>
+        <View style={styles.listContent}><Block node={item} focusRef={i === 0 ? focusRef : undefined} /></View>
       </View>)}</View>;
     }
-    case 'fence': case 'code_block': return <Code value={token.content.replace(/\n$/, '')} />;
+    case 'fence': case 'code_block': return <Code value={token.content.replace(/\n$/, '')} focusRef={focusRef} />;
     case 'hr': return <View style={styles.readingRule} />;
     case 'table_open': return <ScrollView horizontal nestedScrollEnabled style={styles.tableFrame}>
       <View>{children.flatMap((section) => section.children).map((row, i) => <View key={i} style={styles.tableRow}>
         {row.children.map((cell, col) => <View key={col} style={[styles.tableCell, cell.token.tag === 'th' && styles.tableHead]}>
-          <Text selectable style={[styles.prose, cell.token.tag === 'th' && { fontWeight: 'bold' }]}>
+          <Text ref={i === 0 && col === 0 ? focusRef : undefined} selectable style={[styles.prose, cell.token.tag === 'th' && { fontWeight: 'bold' }]}>
             {cell.children.map((entry) => inline(entry.children, styles))}
           </Text>
         </View>)}
@@ -77,6 +78,7 @@ export function ReadingBody({ source, item, label, log, target, anchorRef, onLay
   const choices = useContext(ReadingChoices);
   const focus = useContext(FocusIssueContentContext);
   const anchor = useRef<View>(null);
+  const firstText = useRef<Span>(null);
   const setAnchor = useCallback((node: View | null) => {
     anchor.current = node;
     if (typeof anchorRef === 'function') anchorRef(node);
@@ -92,9 +94,9 @@ export function ReadingBody({ source, item, label, log, target, anchorRef, onLay
   const summary = useMemo(() => hasFooter ? markdownSummary(blocks, 80) : '', [blocks, hasFooter]);
   const footerAction = renderFooterAction?.(summary);
   return <View ref={setAnchor} onLayout={onLayout} collapsable={false} style={styles.readingStack}>
-    {log ? (expanded || preview ? <Code value={expanded ? source : preview} /> : null) :
-      (expanded ? blocks : blocks.slice(0, count)).map((node, i) => <Block key={i} node={node} />)}
-    {long && !expanded && (log ? !preview : !count) && <Text style={styles.rowCaption}>
+    {log ? (expanded || preview ? <Code value={expanded ? source : preview} focusRef={firstText} /> : null) :
+      (expanded ? blocks : blocks.slice(0, count)).map((node, i) => <Block key={i} node={node} focusRef={i === 0 ? firstText : undefined} />)}
+    {long && !expanded && (log ? !preview : !count) && <Text ref={firstText} style={styles.rowCaption}>
       {log ? '长日志' : '长内容'} · {source.length} 字符
     </Text>}
     {((item && long) || footerAction) && <View style={styles.actions} testID="reading-actions">
@@ -105,6 +107,13 @@ export function ReadingBody({ source, item, label, log, target, anchorRef, onLay
             if (anchor.current) focus(anchor.current);
           } else choices?.add(item);
           setExpanded(!expanded);
+          void AccessibilityInfo.isScreenReaderEnabled().then((enabled) => {
+            if (!enabled) return;
+            requestAnimationFrame(() => {
+              const node = firstText.current;
+              if (node && focus(node)) restoreScreenReaderFocus(node);
+            });
+          });
         }} />}
       {footerAction}
     </View>}
