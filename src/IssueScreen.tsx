@@ -3,11 +3,11 @@ import { ReadingBody } from './ReadingBody';
 import GitBranch from 'lucide-react-native/icons/git-branch';
 import Paperclip from 'lucide-react-native/icons/paperclip';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Keyboard, Pressable, TextInput, View } from 'react-native';
+import { AppState, Keyboard, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import type { CommentDelivery } from './commentDelivery';
 import { IssueResources } from './IssueResources';
-import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
   closeDispatchAttempt, dispatchAttempts, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
   type DispatchTarget, type Intent,
@@ -92,17 +92,17 @@ function IssueListPage({
         <Button title="搜索" secondary disabled={navigationLocked} onPress={search} />
       </View>
       <View style={styles.actions}>
-        <Button title={`状态 · ${filterLabel}`} secondary disabled={navigationLocked}
+        <Button title={`状态 · ${filterLabel}`} secondary disabled={navigationLocked} expanded={filterOpen}
           onPress={() => setFilterOpen(!filterOpen)} />
       </View>
       {filterOpen && <View style={styles.rowGroup}>
         {[['', '全部状态'], ...statuses].map(([key, name]) => (
-          <Pressable key={key} accessibilityRole="button" accessibilityLabel={name}
+          <ActionPressable key={key} accessibilityRole="button" accessibilityLabel={name}
             accessibilityState={{ selected: key === status, disabled: navigationLocked }} disabled={navigationLocked}
             onPress={() => { setFilterOpen(false); onStatus(key); }}
-            style={({ pressed }) => [styles.listRow, key === status && styles.selectedRow, pressed && styles.pressed]}>
+            style={({ pressed }) => [styles.listRow, key === status && styles.selectedRow, pressed && styles.navigationPressed]}>
             <Text style={styles.rowTitle}>{name}</Text>
-          </Pressable>
+          </ActionPressable>
         ))}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => { void snapshot.refresh(); void refreshCatalog(); }} />
@@ -115,21 +115,21 @@ function IssueListPage({
             (key === 'in_progress' || key === 'in_review') && styles.activeStatus,
           ]}>{label}</Text>
           {issues.map((issue) => (
-            <Pressable key={issue.id} accessibilityRole="button"
+            <ActionPressable key={issue.id} accessibilityRole="button"
               accessibilityLabel={`${issue.identifier} · ${issue.title} · ${label}`}
               accessibilityState={{ disabled, selected: issue.id === selectedId }}
               disabled={disabled} onPress={() => onOpen(issue.id)}
               style={({ pressed }) => [
-                styles.listRow, issue.id === selectedId && styles.selectedRow, pressed && styles.pressed,
+                styles.listRow, issue.id === selectedId && styles.selectedRow, pressed && styles.navigationPressed,
                 !!snapshot.error && styles.disabled,
               ]}>
               <Text style={styles.rowTitle}>{issue.title}</Text>
               <Text style={styles.rowCaption}>{issue.identifier}</Text>
-            </Pressable>
+            </ActionPressable>
           ))}
         </View>;
       })}
-      {snapshot.data?.issues.length === 0 && <Text style={styles.body}>这一页没有匹配的议题。</Text>}
+      {snapshot.data?.issues.length === 0 && <EmptyState>这一页没有匹配的议题。</EmptyState>}
       {!!snapshot.data && (page > 0 || snapshot.data.total > issuePageSize) && (
         <View style={styles.actions}>
           <Button title="上一页" secondary
@@ -188,16 +188,16 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 }) {
   const { styles } = useContext(ThemeContext);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={status ? `${label} · ${status}` : label}
+    <ActionPressable accessibilityRole="button" accessibilityLabel={status ? `${label} · ${status}` : label}
       accessibilityState={{ selected, disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [
-        styles.listRow, selected && styles.selectedRow, pressed && styles.pressed, disabled && styles.disabled,
+        styles.listRow, selected && styles.selectedRow, pressed && styles.navigationPressed, disabled && styles.disabled,
       ]}>
       <View style={styles.rowMeta}>
         <Text style={styles.rowTitle}>{label}</Text>
         {!!status && <Text style={styles.rowCaption}>{status}</Text>}
       </View>
-    </Pressable>
+    </ActionPressable>
   );
 }
 
@@ -263,15 +263,17 @@ export function IssueScreen({
   return (
     <View style={styles.form}>
       {issue && <View style={styles.detailSummary}>
+        <Text accessibilityRole="header" style={styles.detailTitle}>{issue.title}</Text>
         <View style={styles.rowMeta}>
           <Text style={styles.rowCaption}>{issue.identifier}</Text>
           <Text style={styles.rowCaption}>议题状态 {workflowLabel(issue.status, issue.statusName)}</Text>
         </View>
-        <Text accessibilityRole="header" style={styles.detailTitle}>{issue.title}</Text>
         {!!issue.assigneeId && <Text selectable style={styles.body}>
           当前指派 {devices?.agents.find((agent) => agent.id === issue.assigneeId)?.name || issue.assigneeId}
         </Text>}
-        {!runId && !!issue.description && <ReadingBody source={issue.description} />}
+        {!runId && !!issue.description && <View style={styles.detailBody}>
+          <ReadingBody source={issue.description} />
+        </View>}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {discussionAnchor && discussion}
@@ -441,7 +443,7 @@ function IssueRuns({
   }
 
   return (
-    <View style={styles.form}>
+    <View style={runId ? styles.field : styles.detailSection}>
       {!runId && <Text accessibilityRole="header" style={styles.name}>运行历史</Text>}
       <ReadStatus {...snapshot} label="运行历史" onRefresh={() => void snapshot.refresh()} />
       {runId ? run ? (
@@ -450,7 +452,7 @@ function IssueRuns({
         }
           devices={devices} connection={connection} workspace={workspace} issueId={issueId}
           invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} onOutputDenied={revokeRunAccess} />
-      ) : !snapshot.error && detail && <Text style={styles.body}>当前记录中找不到这次运行。</Text> : (
+      ) : !snapshot.error && detail && <EmptyState>当前记录中找不到这次运行。</EmptyState> : (
         <>
           {notice !== '' && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
           {!target && detail?.storageFailed && <Text accessibilityRole="alert" style={styles.notice}>
@@ -532,20 +534,20 @@ function IssueRuns({
               <Button title="返回选择" secondary disabled={busy} onPress={() => setTarget(undefined)} />
             </View>
           </View>}
-          {detail && <View style={styles.detailSection}>
-            {detail.runs.length === 0 && <Text style={styles.body}>暂无运行记录。</Text>}
+          {detail && <View style={detail.runs.length ? styles.rowGroup : undefined}>
+            {detail.runs.length === 0 && <EmptyState>暂无运行记录。</EmptyState>}
             {detail.runs.map((item) => (
-              <ReadingRow key={item.id} id={item.id}><Pressable accessibilityRole="button"
+              <ReadingRow key={item.id} id={item.id}><ActionPressable accessibilityRole="button"
                 accessibilityLabel={`${runStatusName(item.status)} · ${item.id}`}
                 accessibilityState={{ disabled: busy || !!snapshot.error || scopeUnavailable }}
                 disabled={busy || !!snapshot.error || scopeUnavailable}
                 onPress={() => void openRun(item.id)} style={({ pressed }) => [
-                  styles.listRow, pressed && styles.pressed, (busy || !!snapshot.error) && styles.disabled,
+                  styles.listRow, pressed && styles.navigationPressed, (busy || !!snapshot.error) && styles.disabled,
                 ]}>
                 <Text style={[styles.rowTitle, item.status === 'failed' && styles.errorStatus,
                   item.status === 'completed' && styles.positiveStatus]}>{runStatusName(item.status)}</Text>
                 <Text style={styles.rowCaption}>{item.id}</Text>
-              </Pressable></ReadingRow>
+              </ActionPressable></ReadingRow>
             ))}
           </View>}
         </>

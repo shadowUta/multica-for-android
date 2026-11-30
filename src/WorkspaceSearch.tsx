@@ -1,6 +1,6 @@
 import { useCallback, useContext, useState } from 'react';
-import { Keyboard, Pressable, TextInput, View } from 'react-native';
-import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { Keyboard, TextInput, View } from 'react-native';
+import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { searchWorkspace, searchPageSize } from './search';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
@@ -27,7 +27,7 @@ export function WorkspaceSearch({ workspace, connection, position, onSearch, inv
     else onSearch({ query: next, offset: 0 });
   };
   return <View style={styles.form}>
-    <View style={styles.actions}>
+    <View style={styles.searchRow}>
       <TextInput accessibilityLabel="搜索当前工作区" placeholder="搜索项目和议题" placeholderTextColor={colors.muted}
         value={draft} onChangeText={setDraft} onSubmitEditing={submit} returnKeyType="search"
         editable={!disabled} maxLength={240} {...inputStyle} />
@@ -36,15 +36,19 @@ export function WorkspaceSearch({ workspace, connection, position, onSearch, inv
     {!!query && <ReadStatus error={snapshot.error} loading={snapshot.loading} updated={results ? snapshot.updated : 0}
       label="搜索结果" onRefresh={() => void snapshot.refresh()} />}
     {results && <>
-      {!results.projects.length && !results.issues.length && <Text style={styles.body} accessibilityLiveRegion="polite">
+      {!results.projects.length && !results.issues.length && <EmptyState>
         {offset ? '这一页没有结果。' : '当前工作区没有匹配的项目或议题。'}
-      </Text>}
-      {!!results.projects.length && <Text accessibilityRole="header" style={styles.label}>项目</Text>}
-      {results.projects.map((project) => <SearchRow key={project.id} title={project.title} caption="项目"
-        disabled={disabled} onPress={() => onProject(project.id)} />)}
-      {!!results.issues.length && <Text accessibilityRole="header" style={styles.label}>议题</Text>}
-      {results.issues.map((issue) => <SearchRow key={issue.id} title={issue.title} caption={`议题 ${issue.identifier}`}
-        disabled={disabled} onPress={() => onIssue(issue.id, issue.projectId ?? null)} />)}
+      </EmptyState>}
+      {!!results.projects.length && <View style={styles.rowGroup}>
+        <Text accessibilityRole="header" style={styles.issueGroupTitle}>项目</Text>
+        {results.projects.map((project) => <SearchRow key={project.id} title={project.title} caption="项目"
+          disabled={disabled} onPress={() => onProject(project.id)} />)}
+      </View>}
+      {!!results.issues.length && <View style={styles.rowGroup}>
+        <Text accessibilityRole="header" style={styles.issueGroupTitle}>议题</Text>
+        {results.issues.map((issue) => <SearchRow key={issue.id} title={issue.title} caption={`议题 ${issue.identifier}`}
+          disabled={disabled} onPress={() => onIssue(issue.id, issue.projectId ?? null)} />)}
+      </View>}
     </>}
     {(offset > 0 || results?.hasMore) && <View style={styles.actions}>
       {offset > 0 && <Button title="上一页搜索结果" secondary disabled={disabled}
@@ -59,10 +63,10 @@ function SearchRow({ title, caption, disabled, onPress }: {
   title: string; caption: string; disabled: boolean; onPress: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${caption} ${title}`}
+  return <ActionPressable accessibilityRole="button" accessibilityLabel={`${caption} ${title}`}
     accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.listRow, pressed && styles.pressed, disabled && styles.disabled]}>
+    style={({ pressed }) => [styles.listRow, pressed && styles.navigationPressed, disabled && styles.disabled]}>
     <Text style={styles.rowCaption}>{caption}</Text>
     <Text style={styles.rowTitle}>{title}</Text>
-  </Pressable>;
+  </ActionPressable>;
 }

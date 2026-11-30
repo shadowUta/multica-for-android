@@ -6,7 +6,7 @@ import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
 import { ChatComposer } from './ChatComposer';
 import { allowsChatDelivery, makeChatDelivery } from './chatDelivery';
 import type { SessionStorage } from './session';
-import { Button, ReadStatus, Text, ThemeContext } from './controls';
+import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { IssueDetailScroll, ReadingRow, type ReadingPlace } from './IssueDetailScroll';
 import {
   inboxLimit, listChatSessions, markNotificationRead, readChatPage, readInbox, type ChatCursor, type InboxNotification,
@@ -129,11 +129,11 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
 
   if (!visible) return null;
   return <IssueDetailScroll ref={scroll} issueId="inbox" runId="" fontScale={fontScale}
-    returnOffset={listOffset.current} style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
-    <ReadStatus {...snapshot} label="收件箱" onRefresh={() => void refresh()} />
-    {snapshot.data && <Text accessibilityLiveRegion="polite" style={styles.body}>服务端未读 {snapshot.data.unread} 条</Text>}
-    {all?.length === 0 && <Text style={styles.body}>收件箱暂无通知。</Text>}
-    {items?.map((item) => {
+    returnOffset={listOffset.current} style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
+    <ReadStatus {...snapshot} label="收件箱" onRefresh={() => void refresh()}
+      summary={data && `服务端未读 ${data.unread} 条`} />
+    {all?.length === 0 && <EmptyState>收件箱暂无通知。</EmptyState>}
+    {!!items?.length && <View style={styles.rowGroup}>{items.map((item) => {
       const active = expanded === item.id;
       const markState = readMarks.get(item.id);
       const canMark = !item.issueId && !item.read && (!markState || markState.phase === 'denied');
@@ -142,10 +142,11 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
         markState?.phase === 'denied' ? '服务端拒绝了标记已读。' :
         markState?.phase === 'confirmed' ? markState.changed === undefined ? '重新读取后已确认这条通知为已读。' :
           `服务端已确认，更新了 ${markState.changed} 条通知。` : undefined;
-      return <View key={item.id} style={styles.form}>
-        <Pressable accessibilityRole="button" accessibilityState={item.issueId ? { disabled: !!snapshot.error } :
+      return <View key={item.id} style={styles.inboxEntry}>
+        <ActionPressable accessibilityRole="button" accessibilityState={item.issueId ? { disabled: !!snapshot.error } :
           { expanded: active }} disabled={!!item.issueId && !!snapshot.error}
-          style={({ pressed }) => [styles.listRow, pressed && styles.pressed]} onPress={() => {
+          style={({ pressed }) => [styles.listRow, styles.inboxRow, pressed && styles.navigationPressed,
+            !!item.issueId && !!snapshot.error && styles.disabled]} onPress={() => {
             if (item.issueId) {
               listOffset.current = scroll.current?.getOffset() ?? 0;
               onIssue(item);
@@ -155,19 +156,26 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
             }
           }}>
           <Text style={styles.rowTitle}>{item.title}</Text>
-          <Text style={styles.rowCaption}>{item.read ? '已读' : '未读'}{item.identifier ? ' · ' + item.identifier : ''}</Text>
-          <Text style={styles.rowCaption}>{displayTime(item.createdAt)}</Text>
-        </Pressable>
-        {active && !!item.body && <Text selectable style={styles.body}>{item.body}</Text>}
-        {active && canMark && confirm !== item.id && <Button title="标记此通知为已读" secondary
-          disabled={snapshot.loading || !!snapshot.error} onPress={() => setConfirm(item.id)} />}
-        {active && canMark && confirm === item.id && <View style={styles.actions}>
-          <Button title="确认标记已读" disabled={snapshot.loading || !!snapshot.error} onPress={() => void mark()} />
-          <Button title="取消" secondary onPress={() => setConfirm('')} />
+          <View style={styles.rowMeta}>
+            <Text style={[styles.rowCaption, !item.read && styles.activeStatus]}>
+              {item.read ? '已读' : '未读'}{item.identifier ? ' · ' + item.identifier : ''}
+            </Text>
+            <Text style={styles.rowCaption}>{displayTime(item.createdAt)}</Text>
+          </View>
+        </ActionPressable>
+        {active && (!!item.body || canMark || !!receipt) && <View style={styles.inboxContent}>
+          {!!item.body && <Text selectable style={styles.body}>{item.body}</Text>}
+          {canMark && <View style={styles.actions}>
+            {confirm === item.id ? <>
+              <Button title="确认标记已读" disabled={snapshot.loading || !!snapshot.error} onPress={() => void mark()} />
+              <Button title="取消" secondary onPress={() => setConfirm('')} />
+            </> : <Button title="标记此通知为已读" secondary
+              disabled={snapshot.loading || !!snapshot.error} onPress={() => setConfirm(item.id)} />}
+          </View>}
+          {receipt && <Text accessibilityLiveRegion="polite" style={styles.body}>{receipt}</Text>}
         </View>}
-        {active && receipt && <Text accessibilityLiveRegion="polite" style={styles.body}>{receipt}</Text>}
       </View>;
-    })}
+    })}</View>}
     <PageButtons page={index} next={!!all && (index + 1) * listPageSize < all.length}
       loading={snapshot.loading || !!snapshot.error} onPage={(value) => {
         setPage(value);
