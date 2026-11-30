@@ -3,7 +3,7 @@ import Reply from 'lucide-react-native/icons/reply';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
-import { readCommentAttempts, recoverComment, usesLocalContract, verifyCommentMember, type CommentDelivery } from './commentDelivery';
+import { ExpiredCommentPreview, readCommentAttempts, recoverComment, usesLocalContract, verifyCommentMember, type CommentDelivery } from './commentDelivery';
 import { listComments, locateDiscussionComment, readReplyParent, type CommentCursor, type DiscussionComment, type DiscussionPage } from './comments';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
@@ -97,7 +97,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   const loadPending = useCallback(async () => {
     if (!delivery) return [];
     const attempts = await readCommentAttempts(delivery);
-    if (attempts.length) await verifyCommentMember(delivery);
+    // The local entries are this account's own drafts. Recovery checks live membership before requesting a receipt.
+    if (attempts.length && !usesLocalContract(delivery)) await verifyCommentMember(delivery);
     return attempts;
   }, [delivery]);
   const pending = useRead(loadPending, 30_000, invalidation, undefined, receiptEnabled);
@@ -144,7 +145,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     } catch (error) {
       if (current()) {
         const kind = error instanceof AuthError ? error.kind : 'protocol';
-        const text = action === 'confirm' ? '再次确认未取得可核对的结果。原草稿和发送记录已保留。' : kind === 'missing' ? '服务没有可读回执，可能已过期。发送结果仍无法确认。' :
+        const text = error instanceof ExpiredCommentPreview ? '原操作已过期。可打开草稿重新预览，再确认发送。' :
+          action === 'confirm' ? '再次确认未取得可核对的结果。原草稿和发送记录已保留。' : kind === 'missing' ? '服务没有可读回执，可能已过期。发送结果仍无法确认。' :
           kind === 'forbidden' ? '当前权限无法读取回执。发送结果仍无法确认。' :
           '暂时无法核对回执。发送结果仍无法确认。';
         setNotice({ view: previewView, text });

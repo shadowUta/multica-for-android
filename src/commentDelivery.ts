@@ -1,12 +1,15 @@
 import { AuthError, object } from './auth.ts';
-import { allowsCommentReceipts, allowsLocalCommentContract, localCommentPath, operationId } from './commentDeployment.ts';
+import { localCommentPath, operationId } from './commentDeployment.ts';
+import {
+  assertAllowed, readCommentAttempts, replaceCommentAttempts, sameCommentDraft, usesLocalContract, validDraft,
+  type CommentAttempt, type Draft,
+} from './commentJournal.ts';
 import { issuePath } from './issues.ts';
 import type { SessionStorage } from './session.ts';
 import { readPreviewMember } from './workflowPreviews.ts';
 import { requiredString, type Workspace, type WorkspaceConnection } from './workspaces.ts';
 
-type Draft = { content: string; parentId: string | null };
-export type CommentAttempt = Draft & { scope: string; key: string; previewRevision?: number };
+export { readCommentAttempts, sameCommentDraft, usesLocalContract, type CommentAttempt } from './commentJournal.ts';
 
 export type CommentDelivery = {
   origin: string;
@@ -29,32 +32,6 @@ function receiptPath(scope: CommentDelivery, parentId: Draft['parentId']) {
     (parentId === null ? '' : '?parent_id=' + encodeURIComponent(parentId));
 }
 
-export function usesLocalContract(scope?: CommentDelivery) {
-  return !!scope && allowsLocalCommentContract(scope.origin, scope.workspace.id, scope.issueId);
-}
-
-function assertAllowed(scope: CommentDelivery) {
-  if (!usesLocalContract(scope) && !allowsCommentReceipts(scope.origin, scope.workspace.id)) throw new AuthError('forbidden');
-}
-
-function validDraft(draft: Draft) {
-  return typeof draft.content === 'string' && !!draft.content.trim() &&
-    draft.content.length <= 8000 && !draft.content.includes('\0') &&
-    (draft.parentId === null || (typeof draft.parentId === 'string' && /^[A-Za-z0-9_-]+$/.test(draft.parentId)));
-}
-
-export function sameCommentDraft(left: Draft, right: Draft) {
-  return left.content === right.content && left.parentId === right.parentId;
-}
-
-async function save(scope: CommentDelivery, attempts: CommentAttempt[]) {
-  try {
-    await scope.storage.write(JSON.stringify(attempts.length ? attempts : null));
-  } catch {
-    throw new AuthError('storage');
-  }
-}
-
 async function locked<T>(scope: CommentDelivery, operation: () => Promise<T>) {
   assertAllowed(scope);
   if (inFlight.has(scope.key)) throw new AuthError('conflict');
@@ -66,34 +43,6 @@ async function locked<T>(scope: CommentDelivery, operation: () => Promise<T>) {
   }
 }
 
-export async function readCommentAttempts(scope: CommentDelivery): Promise<CommentAttempt[]> {
-  assertAllowed(scope);
-  try {
-    const stored = await scope.storage.read();
-    const value: unknown = stored === null ? null : JSON.parse(stored);
-    if (value === null) return [];
-    // 0.4.17 stored one unconfirmed operation per issue.
-    const entries = Array.isArray(value) ? value : [value];
-    const keys = new Set<string>();
-    return entries.map((entry: unknown) => {
-      const item = object(entry);
-      const attempt = { scope: item.scope, key: item.key, content: item.content, parentId: item.parentId } as CommentAttempt;
-      if (usesLocalContract(scope)) {
-        if (!Number.isSafeInteger(item.previewRevision) || Number(item.previewRevision) < 0) throw new AuthError('storage');
-        attempt.previewRevision = Number(item.previewRevision);
-      } else if (item.previewRevision !== undefined) {
-        throw new AuthError('storage');
-      }
-      if (attempt.scope !== scope.key || typeof attempt.key !== 'string' ||
-          !operationId.test(attempt.key) || keys.has(attempt.key) || !validDraft(attempt)) throw new AuthError('storage');
-      keys.add(attempt.key);
-      return attempt;
-    });
-  } catch {
-    throw new AuthError('storage');
-  }
-}
-
 export async function verifyCommentMember(scope: CommentDelivery) {
   const { role } = await readPreviewMember(scope.connection, scope.workspace, scope.userId);
   if (role !== 'owner' && role !== 'admin' && role !== 'member') throw new AuthError('forbidden');
@@ -101,6 +50,10 @@ export async function verifyCommentMember(scope: CommentDelivery) {
 
 export async function previewLocalComment(scope: CommentDelivery, draft: Draft, revision: number) {
   if (!usesLocalContract(scope) || !validDraft(draft)) throw new AuthError('forbidden');
+  // The discussion's cached list may still be refreshing after an interrupted confirmation.
+  if ((await readCommentAttempts(scope)).some((entry) => !entry.denied && sameCommentDraft(entry, draft))) {
+    throw new AuthError('conflict');
+  }
   const reply = object(await scope.connection.request(localCommentPath + '/preview', 'POST', scope.workspace.slug,
     { kind: 'comment', content: draft.content, parent: draft.parentId }));
   const preview = object(reply.preview);
@@ -138,21 +91,21 @@ function verifiedOutcome(scope: CommentDelivery, attempt: CommentAttempt, id: st
     acknowledge: () => locked(scope, async () => {
       const attempts = await readCommentAttempts(scope);
       const remaining = attempts.filter((entry) => entry.key !== attempt.key);
-      if (remaining.length !== attempts.length) await save(scope, remaining);
+      if (remaining.length !== attempts.length) await replaceCommentAttempts(scope, remaining, { acknowledged: attempt });
     }),
   };
 }
 
 export function sendComment(
   scope: CommentDelivery, draft: Draft, makeKey: () => string, prepare: () => Promise<void>, current: () => boolean,
-  preview?: { operation: string; revision: number },
+  preview?: { operation: string; revision: number; draftVersion?: string },
 ) {
   return locked(scope, async () => {
     const local = usesLocalContract(scope);
     const submit = scope.submit;
     if (local ? !preview : !submit) throw new AuthError('forbidden');
     const attempts = await readCommentAttempts(scope);
-    if (attempts.some((entry) => sameCommentDraft(entry, draft))) return { kind: 'pending' } as const;
+    if (attempts.some((entry) => !entry.denied && sameCommentDraft(entry, draft))) return { kind: 'pending' } as const;
     if (!validDraft(draft)) throw new AuthError('request');
     await prepare();
     if (!current()) throw new AuthError('sessionChange');
@@ -161,6 +114,7 @@ export function sendComment(
     if (!operationId.test(attempt.key) || attempts.some((entry) => entry.key === attempt.key)) throw new AuthError('protocol');
     if (local && preview) {
       attempt.previewRevision = preview.revision;
+      attempt.draftVersion = preview.draftVersion ?? attempt.key;
     } else {
       try {
         await scope.connection.request(receiptPath(scope, attempt.parentId), 'GET',
@@ -172,9 +126,11 @@ export function sendComment(
       }
     }
     if (!current()) throw new AuthError('sessionChange');
-    await save(scope, [...attempts, attempt]);
+    // A fresh explicit confirmation can replace a definitively rejected first send.
+    const retained = attempts.filter((entry) => !entry.denied || !sameCommentDraft(entry, draft));
+    await replaceCommentAttempts(scope, [...retained, attempt], { sending: attempt });
     if (!current()) {
-      await save(scope, attempts);
+      await replaceCommentAttempts(scope, attempts);
       throw new AuthError('sessionChange');
     }
 
@@ -189,10 +145,14 @@ export function sendComment(
       if (local && error instanceof AuthError && error.http) {
         const body = error.http.body;
         const reason = body && typeof body === 'object' && 'error' in body ? body.error : undefined;
-        if ((error.http.status === 403 && reason === 'member_required') ||
-            (error.http.status === 409 && (reason === 'preview_expired' || reason === 'preview_changed')) ||
+        if (error.http.status === 403 && reason === 'member_required') {
+          await replaceCommentAttempts(scope, [...retained, { ...attempt, denied: true }]);
+          throw error;
+        }
+        if ((error.http.status === 409 && (reason === 'preview_expired' || reason === 'preview_changed')) ||
             (error.http.status === 404 && reason === 'parent_unavailable')) {
-          await save(scope, attempts);
+          await replaceCommentAttempts(scope, attempts);
+          if (isExpiredCommentPreview(error)) throw new ExpiredCommentPreview('conflict');
           throw error;
         }
       }
@@ -201,18 +161,42 @@ export function sendComment(
   });
 }
 
+export class ExpiredCommentPreview extends AuthError {}
+
+function isExpiredCommentPreview(error: unknown) {
+  return error instanceof AuthError && error.http?.status === 409 &&
+    !!error.http.body && typeof error.http.body === 'object' &&
+    'error' in error.http.body && error.http.body.error === 'preview_expired';
+}
+
 export function recoverComment(
   scope: CommentDelivery, key: string, verifyIssue: () => Promise<void>, current: () => boolean,
   action: 'receipt' | 'confirm' = 'receipt',
 ) {
   return locked(scope, async () => {
-    const attempt = (await readCommentAttempts(scope)).find((entry) => entry.key === key);
+    const attempts = await readCommentAttempts(scope);
+    const attempt = attempts.find((entry) => entry.key === key);
     if (!attempt) return undefined;
     await verifyCommentMember(scope);
     await verifyIssue();
     if (!current()) throw new AuthError('sessionChange');
     if (usesLocalContract(scope)) {
-      const id = await localResult(scope, attempt, action);
+      // Once retried, even a previously denied first send can have an unknown outcome.
+      if (action === 'confirm' && attempt.denied) {
+        delete attempt.denied;
+        await replaceCommentAttempts(scope, attempts);
+        if (!current()) throw new AuthError('sessionChange');
+      }
+      let id: string;
+      try {
+        id = await localResult(scope, attempt, action);
+      } catch (error) {
+        if (action === 'confirm' && isExpiredCommentPreview(error)) {
+          await replaceCommentAttempts(scope, attempts.filter((entry) => entry.key !== key));
+          throw new ExpiredCommentPreview('conflict');
+        }
+        throw error;
+      }
       await verifyIssue();
       if (!current()) throw new AuthError('sessionChange');
       return verifiedOutcome(scope, attempt, id);

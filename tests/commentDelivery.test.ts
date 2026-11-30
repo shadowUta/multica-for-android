@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readCommentDraft, saveCommentDraft } from '../src/commentJournal.ts';
 import { AuthError, makeApi } from '../src/auth.ts';
 import { previewLocalComment, readCommentAttempts, recoverComment, sendComment, type CommentDelivery } from '../src/commentDelivery.ts';
 
@@ -162,9 +163,12 @@ test('local plans bind the draft and reconcile an interrupted confirmation by op
     prepare, current, { operation, revision: 7 });
   revoked = true;
   await assert.rejects(confirm(), { kind: 'forbidden' });
-  assert.deepEqual(await readCommentAttempts(local), []);
+  assert.equal((await readCommentAttempts(local))[0].key, operation);
+  assert.equal((await readCommentAttempts(local))[0].denied, true);
   revoked = false;
-  assert.equal((await confirm()).kind, 'pending');
+  await assert.rejects(recoverComment(local, operation, prepare, current, 'confirm'), { kind: 'network' });
+  assert.equal((await readCommentAttempts(local))[0].denied, undefined);
+  await assert.rejects(previewLocalComment(local, draft, 7), { kind: 'conflict' });
   assert.equal((await readCommentAttempts(local))[0].key, operation);
   lost = false;
   const recovered = await recoverComment({ ...local }, operation, prepare, current);
@@ -200,4 +204,32 @@ test('only the opted-in loopback comment contract accepts local preview, confirm
   await api.workspaceRequest(origin, 'token', path + '/receipt/' + key, 'GET', 'lab');
   assert.equal(sent.length, 3);
   delete process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS;
+});
+
+test('0.4.39 pending records restore per parent and old receipts cannot clear a newer edit with identical text', async () => {
+  process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS = '1';
+  const { scope } = fixture();
+  const local = { ...scope, origin: 'https://127.0.0.1:19893', issueId: '93000000-0000-4000-8000-000000000002',
+    workspace: { ...scope.workspace, id: '93000000-0000-4000-8000-000000000001' } };
+  const root = { content: '  root\n  ', parentId: null, key, scope: local.key, previewRevision: 1 };
+  const reply = { ...draft, key: nextKey, scope: local.key, previewRevision: 1 };
+  await local.storage.write(JSON.stringify([root, reply]));
+  assert.equal((await readCommentDraft(local, null))?.content, root.content);
+  assert.equal((await readCommentDraft(local, reply.parentId))?.content, reply.content);
+  local.connection = { ...local.connection, request: async (path) => path.endsWith('/members')
+    ? [{ user_id: local.userId, role: 'member', workspace_id: local.workspace.id }]
+    : { operation: key, actor: local.userId, issue: local.issueId, workspace: local.workspace.id, revision: 2,
+      kind: 'comment', id: 'sent', parent: null, content: root.content } };
+  const sent = await recoverComment(local, key, prepare, current);
+  assert.ok(sent);
+  const edited = { content: root.content, parentId: null, version: '12345678-0000-4000-8000-000000000009' };
+  await Promise.all([saveCommentDraft(local, { ...edited, content: 'intermediate' }), saveCommentDraft(local, edited),
+    sent.acknowledge()]);
+  assert.deepEqual(await readCommentDraft(local, null), edited);
+  assert.equal((await readCommentDraft(local, reply.parentId))?.content, reply.content);
+  assert.deepEqual((await readCommentAttempts(local)).map((entry) => entry.key), [nextKey]);
+  await assert.rejects(readCommentDraft({ ...local, key: 'different account storage scope' }, null), { kind: 'storage' });
+  for (const wrong of [{ origin: 'https://api.multica.ai' }, { workspace: scope.workspace }, { issueId: 'other' }]) {
+    await assert.rejects(readCommentDraft({ ...local, ...wrong }, null), { kind: 'forbidden' });
+  }
 });
