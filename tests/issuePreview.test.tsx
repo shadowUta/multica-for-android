@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import type { ComponentProps } from 'react';
 import { AppState, Keyboard, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AuthError } from '../src/auth';
+import { AuthError, makeApi } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
 import type { WorkspaceConnection } from '../src/workspaces';
 
@@ -199,6 +199,56 @@ test('the bound receipt-only deployment previews a fresh draft without exposing 
   expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
   expect(ui.writes).toHaveLength(0);
   expect(ui.journal()).toMatchObject({ key: ui.legacyKey, parentId: 'parent' });
+});
+
+test('a stale reply preview retains its exact draft and parent for an explicit refresh', async () => {
+  const ui = setup('member', 'readonly');
+  const text = 'Keep the same targeted reply';
+  const original = ui.outcomes.comment;
+  ui.outcomes.comment = async () => {
+    ui.issue.revision++;
+    return original();
+  };
+  await ui.press('预览回复 · Selected discussion');
+  fireEvent.changeText(await ui.app.findByLabelText('评论内容'), text);
+  await ui.press('查看预览');
+  await ui.app.findByText('议题已更新，请核对后重新预览。');
+  expect(ui.app.getByLabelText('评论内容').props.value).toBe(text);
+  expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
+
+  ui.outcomes.comment = original;
+  await ui.press('查看预览');
+  await ui.app.findByText('可能唤起的智能体');
+  const requests = ui.request.mock.calls.filter(([, method]) => method !== 'GET');
+  expect(requests).toHaveLength(2);
+  for (const [path, method, , body] of requests) {
+    expect([path, method, body]).toEqual(['/api/issues/issue/comments/trigger-preview', 'POST',
+      { content: text, parent_id: 'parent' }]);
+  }
+  expect(ui.writes).toHaveLength(0);
+});
+
+test('a service rejecting the client version leaves the reply draft and sends no comment', async () => {
+  const ui = setup('member', 'readonly');
+  const previewPath = '/api/issues/issue/comments/trigger-preview';
+  const sent: string[] = [];
+  const api = makeApi(async (url, options) => {
+    sent.push(options.method + ' ' + url);
+    return { status: 426, ok: false, text: async () => '{"error":"upgrade_required"}' };
+  }, '0.4.33');
+  ui.outcomes.comment = async () => {
+    await api.workspaceRequest('https://fixture.example.test', 'fixture-session', previewPath,
+      'POST', ui.workspace.slug, { content: 'Retain the draft', parent_id: 'parent' });
+    return { agents: [] };
+  };
+  await ui.press('预览回复 · Selected discussion');
+  fireEvent.changeText(await ui.app.findByLabelText('评论内容'), 'Retain the draft');
+  await ui.press('查看预览');
+  await ui.app.findByText('服务拒绝了这个目标。请检查工作流或父评论是否仍可用。');
+  expect(ui.app.getByLabelText('评论内容').props.value).toBe('Retain the draft');
+  expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
+  expect(sent).toEqual(['POST https://fixture.example.test' + previewPath]);
+  expect(ui.writes).toHaveLength(0);
 });
 
 test('a workflow change at the same issue revision cannot combine a handoff with an independent trigger preview', async () => {
