@@ -57,6 +57,21 @@ export function readMarkdown(source: string) {
   return blocks;
 }
 
+function summaryText({ token, children }: ReadingNode): string {
+  switch (token.type) {
+    case 'softbreak': case 'hardbreak': return ' ';
+    case 'text': case 'code_inline': case 'code_block': case 'fence': return token.content;
+    case 'inline': case 'image': return children.map(summaryText).join('');
+    default: return children.map(summaryText).join(token.block ? ' ' : '');
+  }
+}
+
+export function markdownSummary(blocks: ReadingNode[], limit: number) {
+  const text = blocks.map(summaryText).join(' ').replace(/\s+/gu, ' ').trim();
+  const characters = Array.from(text);
+  return characters.length > limit ? characters.slice(0, limit).join('').trimEnd() + '…' : text;
+}
+
 // Keep complete top-level blocks. An oversized first block gets a disclosure
 // of its own, so a table, fenced example or paragraph is never cut in half.
 export function previewBlocks(blocks: ReadingNode[], source: string) {

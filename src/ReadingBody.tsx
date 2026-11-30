@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { ScrollView, Text as Span, View, type HostInstance } from 'react-native';
 import { Button, Text, ThemeContext } from './controls';
 import { FocusIssueContentContext } from './IssueDetailScroll';
-import { logPreview, previewBlocks, readMarkdown, type ReadingNode } from './reading';
+import { logPreview, markdownSummary, previewBlocks, readMarkdown, type ReadingNode } from './reading';
 
 // Owned by the mounted account/workspace. Only expansion choices are retained.
 export const ReadingChoices = createContext<Set<string> | undefined>(undefined);
@@ -69,9 +69,9 @@ function Block({ node }: { node: ReadingNode }) {
   }
 }
 
-export function ReadingBody({ source, item, label, log, target, anchorRef, onLayout, footerAction }: {
+export function ReadingBody({ source, item, label, log, target, anchorRef, onLayout, renderFooterAction }: {
   source: string; item?: string; label?: string; log?: boolean; target?: boolean;
-  anchorRef?: Ref<HostInstance>; onLayout?: () => void; footerAction?: ReactNode;
+  anchorRef?: Ref<HostInstance>; onLayout?: () => void; renderFooterAction?: (summary: string) => ReactNode;
 }) {
   const { styles } = useContext(ThemeContext);
   const choices = useContext(ReadingChoices);
@@ -88,6 +88,9 @@ export function ReadingBody({ source, item, label, log, target, anchorRef, onLay
   const preview = useMemo(() => log && item ? logPreview(source) : source, [item, log, source]);
   const long = log ? preview !== source : count < blocks.length;
   const title = expanded ? '收起' : '展开全文';
+  const hasFooter = !!renderFooterAction;
+  const summary = useMemo(() => hasFooter ? markdownSummary(blocks, 80) : '', [blocks, hasFooter]);
+  const footerAction = renderFooterAction?.(summary);
   return <View ref={setAnchor} onLayout={onLayout} collapsable={false} style={styles.readingStack}>
     {log ? (expanded || preview ? <Code value={expanded ? source : preview} /> : null) :
       (expanded ? blocks : blocks.slice(0, count)).map((node, i) => <Block key={i} node={node} />)}

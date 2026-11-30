@@ -1,7 +1,7 @@
 import { expect, test } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import { ReadingBody, ReadingChoices } from '../src/ReadingBody';
-import { logPreview, previewBlocks, readMarkdown } from '../src/reading';
+import { logPreview, markdownSummary, previewBlocks, readMarkdown } from '../src/reading';
 
 const passage = Array.from({ length: 9 }, (_, i) => '第 ' + (i + 1) + ' 段').join('\n\n');
 
@@ -28,6 +28,13 @@ test('short Markdown, mixed text and an unfinished fence are readable without di
   expect(app.getByText('加粗与 Android')).toBeTruthy();
   expect(app.getByText('  raw **text**', { normalizer: (s) => s })).toBeTruthy();
   expect(app.queryByRole('button')).toBeNull();
+});
+
+test('Markdown excerpts keep whitespace, literal code and whole Unicode code points', () => {
+  const source = '> 第一行\n> 第二行\n\n- ~~旧版~~ &amp; `a_b`\n- [下一项](https://example.test)\n\n---';
+  expect(markdownSummary(readMarkdown(source), 80)).toBe('第一行 第二行 旧版 & a_b 下一项');
+  expect(markdownSummary(readMarkdown('**A𠮷B**'), 2)).toBe('A𠮷…');
+  expect(markdownSummary(readMarkdown('---\n\n![](diagram.png)'), 80)).toBe('');
 });
 
 test('oversized first blocks are disclosed intact and short lists and tables stay whole', () => {

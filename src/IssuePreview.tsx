@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from '.
 import { previewComment, previewStatus, readPreviewMember } from './workflowPreviews';
 import { listIssueStatuses, type Issue } from './issues';
 import { isAccessError, isRetryableReadError, useRead } from './useRead';
+import { markdownSummary, readMarkdown } from './reading';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
@@ -83,6 +84,8 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   const paused = action.kind === 'comment' && (scopeUnavailable || (!!options.error && !accessLost));
   const parentId = action.kind === 'comment' ? action.parentId : undefined;
   const parent = options.data?.parent;
+  const parentContent = parent?.content;
+  const parentSummary = useMemo(() => parentContent ? markdownSummary(readMarkdown(parentContent), 180) : '', [parentContent]);
   const draftPending = attempts?.some((attempt) =>
     sameCommentDraft(attempt, { content: draft, parentId: parentId ?? null }));
   const title = action.kind === 'status' ? '预览状态流转' : parentId ? '预览回复' : '预览评论';
@@ -265,7 +268,7 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
           </> : <>
             {parent && <View style={styles.rowDetails}>
               <Text style={styles.label}>回复给 {member?.names.get(parent.authorId) || agentName(parent.authorId) || parent.id}</Text>
-              <Text style={styles.body}>{parent.content.slice(0, 180)}</Text>
+              {!!parentSummary && <Text style={styles.body}>{parentSummary}</Text>}
             </View>}
             <TextInput accessibilityLabel="评论内容" multiline maxLength={8000} value={draft} editable={!busy}
               {...inputStyle} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}

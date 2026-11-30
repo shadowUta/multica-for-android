@@ -228,9 +228,9 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
             label={comment.parentId ? '回复' : '评论'} target={comment.id === thread}
             anchorRef={comment.id === thread ? setTargetNode : undefined}
             onLayout={comment.id === thread ? focusTarget : undefined}
-            footerAction={canPreview && <Button title="预览回复" icon={Reply} secondary disabled={checking}
-              accessibilityLabel={`预览回复 · ${comment.content.trim().slice(0, 80) || comment.id}`}
-              onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} />} />}
+            renderFooterAction={canPreview ? (summary) => <Button title="预览回复" icon={Reply} secondary disabled={checking}
+              accessibilityLabel={`预览回复 · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
+              onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} /> : undefined} />}
         </View>
       ))}
       {!!comments && comments.length > visible && <Button title="显示本页更多评论" secondary
