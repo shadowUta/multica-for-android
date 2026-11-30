@@ -44,18 +44,29 @@ function setup(pending = false) {
       write: async (value) => { journal = value; },
     })}
     invalidation={0} onOpen={jest.fn()} access={new WorkspaceChatAccess()} />);
-  const input = await app.findByLabelText('聊天消息');
-  expect(within(app.getByTestId('issue-detail-pane')).queryByLabelText('聊天消息')).toBeNull();
-  fireEvent.changeText(input, '待补充');
   async function press(name: string) {
     const button = app.getByRole('button', { name });
     await act(async () => fireEvent.press(button));
   }
+  function latestReads() {
+    return request.mock.calls.filter(([route]) => route.startsWith(path + '/messages/page?') && !route.includes('before_id=')).length;
+  }
+  return { app, press, request, latestReads, advanceLatestPage: () => { firstLatestMessage++; } };
+}
+
+test('returning to the latest page fetches new messages and preserves the draft across pagination', async () => {
+  const { app, press, request, latestReads, advanceLatestPage } = setup();
+  const input = await app.findByLabelText('聊天消息');
+  expect(within(app.getByTestId('issue-detail-pane')).queryByLabelText('聊天消息')).toBeNull();
+  fireEvent.changeText(input, '待补充');
   await press('更早的消息');
   await app.findByText('展签 0');
   expect(app.getByLabelText('聊天消息').props.value).toBe('待补充');
+  const readsBeforeLatest = latestReads();
+  advanceLatestPage();
   await press('回到最新');
-  await waitFor(() => expect(app.getByText('展签 20')).toBeOnTheScreen());
+  await waitFor(() => expect(app.getByText('展签 21')).toBeOnTheScreen());
+  expect(latestReads()).toBe(readsBeforeLatest + 1);
   expect(app.queryByText('展签 0')).toBeNull();
   expect(app.getByLabelText('聊天消息').props.value).toBe('待补充');
   expect(request.mock.calls.some(([, method]) => method === 'POST')).toBe(false);
@@ -63,17 +74,17 @@ function setup(pending = false) {
 
 test('confirming an older send refreshes the latest data without leaving the history page', async () => {
   const { app, press, request, latestReads } = setup(true);
-  await app.findByText('?? 20');
-  await press('?????');
-  await app.findByText('?? 0');
-  await app.findByRole('button', { name: '??????' });
+  await app.findByText('展签 20');
+  await press('更早的消息');
+  await app.findByText('展签 0');
+  await app.findByRole('button', { name: '核对发送结果' });
   const readsBeforeReceipt = latestReads();
 
-  await press('??????');
-  await app.findByText('??????');
+  await press('核对发送结果');
+  await app.findByText('消息已发送。');
 
   expect(latestReads()).toBe(readsBeforeReceipt + 1);
   expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
-  expect(app.getByText('?? 0')).toBeOnTheScreen();
-  expect(app.queryByText('?? 20')).toBeNull();
+  expect(app.getByText('展签 0')).toBeOnTheScreen();
+  expect(app.queryByText('展签 20')).toBeNull();
 });
