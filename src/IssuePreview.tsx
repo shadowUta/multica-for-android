@@ -1,5 +1,5 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { AccessibilityInfo, AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthError } from './auth';
@@ -9,6 +9,8 @@ import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from '.
 import { previewComment, previewStatus, readPreviewMember } from './workflowPreviews';
 import { listIssueStatuses, type Issue } from './issues';
 import { isAccessError, isRetryableReadError, useRead } from './useRead';
+import { markdownSummary, readMarkdown } from './reading';
+import { restoreScreenReaderFocus } from './sidebarFocus';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
@@ -47,8 +49,9 @@ function sameCommentPreview(a: Awaited<ReturnType<typeof previewComment>>, b: ty
 }
 
 export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion,
-  delivery, attempts, onDelivery }: {
+  delivery, attempts, onDelivery, openerRef }: {
   action: PreviewAction; scope: IssuePreviewScope; onClose: () => void; scopeUnavailable?: boolean;
+  openerRef: RefObject<View | null>;
   verifyDiscussion?: () => Promise<DiscussionComment | undefined>;
   delivery?: CommentDelivery; attempts?: CommentAttempt[]; onDelivery?: (result: 'sent' | 'pending') => void;
 }) {
@@ -64,6 +67,7 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   const [error, setError] = useState('');
   const [result, setResult] = useState<Preview>();
   const request = useRef<object | null>(null);
+  const closeButton = useRef<View>(null);
   const inputStyle = useWorkspaceTextStyle([styles.input, styles.descriptionInput, focused && styles.inputFocused]);
   const loadOptions = useCallback(async () => {
     if (scopeUnavailable) return undefined;
@@ -83,6 +87,8 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
   const paused = action.kind === 'comment' && (scopeUnavailable || (!!options.error && !accessLost));
   const parentId = action.kind === 'comment' ? action.parentId : undefined;
   const parent = options.data?.parent;
+  const parentContent = parent?.content;
+  const parentSummary = useMemo(() => parentContent ? markdownSummary(readMarkdown(parentContent), 180) : '', [parentContent]);
   const draftPending = attempts?.some((attempt) =>
     sameCommentDraft(attempt, { content: draft, parentId: parentId ?? null }));
   const title = action.kind === 'status' ? '预览状态流转' : parentId ? '预览回复' : '预览评论';
@@ -222,16 +228,20 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
     if (sending) return;
     request.current = null;
     Keyboard.dismiss();
+    const opener = openerRef.current;
     onClose();
+    if (opener?.isConnected) restoreScreenReaderFocus(opener);
   }
 
-  return <Modal visible animationType="none" onRequestClose={() => {
+  return <Modal visible animationType="none" onShow={() => {
+    if (closeButton.current) AccessibilityInfo.sendAccessibilityEvent(closeButton.current, 'focus');
+  }} onRequestClose={() => {
     if (focused || Keyboard.isVisible()) Keyboard.dismiss();
     else close();
   }}>
     <SafeAreaView style={styles.root} accessibilityViewIsModal>
       <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.actions}><Button title="关闭预览" secondary disabled={sending} onPress={close} /></View>
+        <View style={styles.actions}><Button title="关闭预览" secondary disabled={sending} ref={closeButton} onPress={close} /></View>
         <Text accessibilityRole="header" style={styles.name}>{title}</Text>
         <Text style={styles.body}>{delivery?.submit
           ? '先查看预览，再确认发送。' : '此版本仅提供预览。'}</Text>
@@ -265,7 +275,7 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
           </> : <>
             {parent && <View style={styles.rowDetails}>
               <Text style={styles.label}>回复给 {member?.names.get(parent.authorId) || agentName(parent.authorId) || parent.id}</Text>
-              <Text style={styles.body}>{parent.content.slice(0, 180)}</Text>
+              {!!parentSummary && <Text style={styles.body}>{parentSummary}</Text>}
             </View>}
             <TextInput accessibilityLabel="评论内容" multiline maxLength={8000} value={draft} editable={!busy}
               {...inputStyle} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}

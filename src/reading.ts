@@ -4,7 +4,7 @@ import type Token from 'markdown-it/lib/token.mjs';
 const options = { html: false, linkify: false, maxNesting: 24 };
 const markdown = new MarkdownIt(options);
 
-export type ReadingNode = { token: Token; children: ReadingNode[]; literal?: string };
+export type ReadingNode = { token: Token; children: ReadingNode[]; literal?: string; extraCellText?: string };
 
 function tree(tokens: Token[]) {
   const roots: ReadingNode[] = [];
@@ -21,40 +21,111 @@ function tree(tokens: Token[]) {
   return roots;
 }
 
-function tableColumns(line: string) {
+function tableCells(line: string) {
   // markdown-it treats a pipe immediately following a backslash as cell text.
   const row = line.trim().replace(/^(?:>\s*)+/, '').trim();
-  let count = 1;
+  const cells: string[] = [];
+  let start = 0;
   for (let i = 0; i < row.length; i++) {
-    if (row[i] === '|' && row[i - 1] !== '\\') count++;
+    if (row[i] === '|' && row[i - 1] !== '\\') {
+      cells.push(row.slice(start, i));
+      start = i + 1;
+    }
   }
-  if (row.startsWith('|')) count--;
-  if (row.endsWith('|') && row[row.length - 2] !== '\\') count--;
-  return count;
+  cells.push(row.slice(start));
+  if (cells[0] === '') cells.shift();
+  if (cells.at(-1) === '') cells.pop();
+  return cells;
 }
 
-function needsLiteral(node: ReadingNode, lines: string[]): boolean {
+function needsLiteral(node: ReadingNode, lines: string[], env: object): boolean {
   const { token, children } = node;
-  if (token.nesting > 0 && token.level + 1 >= options.maxNesting) return true;
+  let lossy = token.nesting > 0 && token.level + 1 >= options.maxNesting;
   if (token.type === 'table_open') {
-    const header = children[0]?.children[0];
+    const columnCount = children[0]?.children[0]?.children.length;
     const body = children.find((section) => section.token.type === 'tbody_open');
-    if (header && body?.children.some(({ token: row }) =>
-      row.map && tableColumns(lines[row.map[0]]) > header.children.length)) return true;
+    for (const row of body?.children ?? []) {
+      if (!columnCount || !row.token.map) continue;
+      const cells = tableCells(lines[row.token.map[0]]);
+      if (cells.length <= columnCount) continue;
+
+      // The parser dropped these cells. Use the table's inline syntax and link references.
+      row.extraCellText = cells.slice(columnCount).map((cell) => {
+        const inline = markdown.parseInline(cell.trim().replace(/\\\|/g, '|'), env);
+        return tree(inline).map(summaryText).join('');
+      }).join(' ');
+      lossy = true;
+    }
   }
-  return children.some((child) => needsLiteral(child, lines));
+  for (const child of children) {
+    if (needsLiteral(child, lines, env)) lossy = true;
+  }
+  return lossy;
 }
 
 export function readMarkdown(source: string) {
-  const blocks = tree(markdown.parse(source, {}));
+  const env = {};
+  const blocks = tree(markdown.parse(source, env));
   const lines = source.split(/\r\n?|\n/);
   for (const block of blocks) {
     const range = block.token.map;
-    if (range && needsLiteral(block, lines)) {
+    if (range && needsLiteral(block, lines, env)) {
       block.literal = lines.slice(range[0], range[1]).join('\n');
     }
   }
   return blocks;
+}
+
+function summaryText({ token, children, extraCellText }: ReadingNode): string {
+  switch (token.type) {
+    case 'softbreak': case 'hardbreak': return ' ';
+    case 'text': case 'code_inline': case 'code_block': case 'fence': return token.content;
+    case 'inline': case 'image': return children.map(summaryText).join('');
+    case 'tr_open': return [...children.map(summaryText), extraCellText ?? ''].join(' ');
+    default: return children.map(summaryText).join(token.block ? ' ' : '');
+  }
+}
+
+export function inlineAnnotation({ token, children }: ReadingNode): string {
+  if (token.type === 'image') return [token.content, token.attrGet('src')].filter(Boolean).join(' · ');
+  if (token.type !== 'link_open') return '';
+  const href = token.attrGet('href');
+  return href && (children.length !== 1 || children[0].token.content !== href) ? ' (' + href + ')' : '';
+}
+
+function hasRenderedText(node: ReadingNode): boolean {
+  const { token, children } = node;
+  if (token.type === 'softbreak' || token.type === 'hardbreak') return false;
+  const annotation = inlineAnnotation(node);
+  if (token.type === 'image') return !!annotation.trim();
+  if (annotation) return true;
+  return children.length ? children.some(hasRenderedText) : !!token.content.trim();
+}
+
+// Follow the same order as the text rendered by ReadingBody.
+export function firstReadableNode(nodes: ReadingNode[]): ReadingNode | undefined {
+  for (const node of nodes) {
+    if (node.literal !== undefined) {
+      if (node.literal.trim()) return node;
+      continue;
+    }
+    switch (node.token.type) {
+      case 'heading_open': case 'paragraph_open': case 'th_open': case 'td_open':
+      case 'fence': case 'code_block':
+        if (hasRenderedText(node)) return node;
+        break;
+      default: {
+        const child = firstReadableNode(node.children);
+        if (child) return child;
+      }
+    }
+  }
+}
+
+export function markdownSummary(blocks: ReadingNode[], limit: number) {
+  const text = blocks.map(summaryText).join(' ').replace(/\s+/gu, ' ').trim();
+  const characters = Array.from(text);
+  return characters.length > limit ? characters.slice(0, limit).join('').trimEnd() + '…' : text;
 }
 
 // Keep complete top-level blocks. An oversized first block gets a disclosure

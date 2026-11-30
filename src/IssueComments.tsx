@@ -26,6 +26,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   const [allDiscussions, setAllDiscussions] = useState(false);
   const [compose, setCompose] = useState<{ view: object; parent?: DiscussionComment }>();
   const activeCompose = useRef<typeof compose>(undefined);
+  const previewOpener = useRef<View>(null);
   const thread = allDiscussions ? undefined : discussionAnchor;
   const lookup = useMemo(() => ({ thread, path: [] as CommentCursor[] }), [connection, workspace, issueId, thread]);
   const activeLookup = useRef<typeof lookup>(undefined);
@@ -166,7 +167,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   return <>
     {showPreview && previewScope && (
       <IssuePreview key={anchor?.id ?? ''} action={{ kind: 'comment', parentId: anchor?.id }} scope={previewScope}
-        onClose={() => setCompose(undefined)}
+        openerRef={previewOpener} onClose={() => setCompose(undefined)}
         scopeUnavailable={scopeUnavailable || !!snapshot.error} verifyDiscussion={verifyDiscussion}
         delivery={delivery} attempts={pendingAttempts}
         onDelivery={(result) => {
@@ -209,7 +210,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         setAllDiscussions(true);
       }} />}
       {canPreview && <View style={styles.actions}>
-        <Button title="预览评论" secondary disabled={checking}
+        <Button title="预览评论" secondary disabled={checking} ref={anchor ? undefined : previewOpener}
           onPress={() => { if (!recovery.current) setCompose({ view: previewView }); }} />
       </View>}
       {comments?.length === 0 && <Text style={styles.body}>
@@ -228,9 +229,10 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
             label={comment.parentId ? '回复' : '评论'} target={comment.id === thread}
             anchorRef={comment.id === thread ? setTargetNode : undefined}
             onLayout={comment.id === thread ? focusTarget : undefined}
-            footerAction={canPreview && <Button title="预览回复" icon={Reply} secondary disabled={checking}
-              accessibilityLabel={`预览回复 · ${comment.content.trim().slice(0, 80) || comment.id}`}
-              onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} />} />}
+            renderFooterAction={canPreview ? (summary) => <Button title="预览回复" icon={Reply} secondary disabled={checking}
+              ref={anchor?.id === comment.id ? previewOpener : undefined}
+              accessibilityLabel={`预览回复 · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
+              onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} /> : undefined} />}
         </View>
       ))}
       {!!comments && comments.length > visible && <Button title="显示本页更多评论" secondary

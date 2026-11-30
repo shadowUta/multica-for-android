@@ -1,7 +1,15 @@
-import { expect, test } from '@jest/globals';
-import { fireEvent, render } from '@testing-library/react-native';
+import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
+import { FocusIssueContentContext } from '../src/IssueDetailScroll';
+import { restoreScreenReaderFocus } from '../src/sidebarFocus';
 import { ReadingBody, ReadingChoices } from '../src/ReadingBody';
-import { logPreview, previewBlocks, readMarkdown } from '../src/reading';
+import { logPreview, markdownSummary, previewBlocks, readMarkdown } from '../src/reading';
+
+jest.mock('../src/sidebarFocus', () => ({ restoreScreenReaderFocus: jest.fn() }));
+
+beforeEach(() => { jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(false); });
+afterEach(() => { jest.restoreAllMocks(); });
 
 const passage = Array.from({ length: 9 }, (_, i) => '第 ' + (i + 1) + ' 段').join('\n\n');
 
@@ -22,12 +30,67 @@ test('each disclosure keeps its own choice on a return visit, and a notification
   expect(returned.getAllByText('第 9 段')).toHaveLength(1);
 });
 
+test.each([
+  ['top-level rule', '---\n\n首个可读段落\n\n' + passage, '首个可读段落', '首个可读段落'],
+  ['rule in a quote', '> ---\n>\n> 首个可读段落\n\n' + passage, '首个可读段落', '首个可读段落'],
+  ['only rules in the collapsed preview', '---\n\n---\n\n---\n\n首个可读段落\n\n' + passage, '首个可读段落', undefined],
+  ['only rules', Array(9).fill('---').join('\n\n'), undefined, undefined],
+])('restores disclosure focus for %s', async (_name, source, expandedText, collapsedText) => {
+  jest.mocked(AccessibilityInfo.isScreenReaderEnabled).mockResolvedValue(true);
+  const restore = jest.mocked(restoreScreenReaderFocus);
+  restore.mockClear();
+  const app = render(<FocusIssueContentContext.Provider value={() => true}>
+    <ReadingBody item="disclosure" label="回复" source={source} />
+  </FocusIssueContentContext.Provider>);
+  const focused = (text: string | undefined, buttonLabel: string) => expect.objectContaining({
+    props: expect.objectContaining(text ? { children: [[text]] } : { accessibilityLabel: buttonLabel }),
+  });
+
+  fireEvent.press(app.getByRole('button', { name: '展开全文 · 回复', expanded: false }));
+  await waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
+  expect(restore).toHaveBeenLastCalledWith(focused(expandedText, '收起 · 回复'));
+
+  fireEvent.press(app.getByRole('button', { name: '收起 · 回复', expanded: true }));
+  await waitFor(() => expect(restore).toHaveBeenCalledTimes(2));
+  expect(restore).toHaveBeenLastCalledWith(focused(collapsedText, '展开全文 · 回复'));
+});
+
+test.each([
+  ['![](diagram.png)', 'diagram.png'],
+  ['[](https://example.test/path)', '(https://example.test/path)'],
+])('restores disclosure focus to the visible address in %s', async (inlineSource, visibleText) => {
+  jest.mocked(AccessibilityInfo.isScreenReaderEnabled).mockResolvedValue(true);
+  const restore = jest.mocked(restoreScreenReaderFocus);
+  restore.mockClear();
+  const source = [inlineSource, ...Array(8).fill('---')].join('\n\n');
+  const app = render(<FocusIssueContentContext.Provider value={() => true}>
+    <ReadingBody item="address" label="回复" source={source} />
+  </FocusIssueContentContext.Provider>);
+
+  for (const [index, action] of ['展开全文 · 回复', '收起 · 回复'].entries()) {
+    fireEvent.press(app.getByRole('button', { name: action }));
+    await waitFor(() => expect(restore).toHaveBeenCalledTimes(index + 1));
+    expect(app.getByText(visibleText)).toBeTruthy();
+    expect(restore).toHaveBeenLastCalledWith(expect.objectContaining({
+      props: expect.objectContaining({ selectable: true }),
+    }));
+  }
+  expect(markdownSummary(readMarkdown(source), 80)).toBe('');
+});
+
 test('short Markdown, mixed text and an unfinished fence are readable without disclosure', () => {
   const app = render(<ReadingBody item="a" source={'## 标题\n\n**加粗**与 *Android*\n\n```\n  raw **text**'} />);
   expect(app.getByRole('header', { name: '标题' })).toBeTruthy();
   expect(app.getByText('加粗与 Android')).toBeTruthy();
   expect(app.getByText('  raw **text**', { normalizer: (s) => s })).toBeTruthy();
   expect(app.queryByRole('button')).toBeNull();
+});
+
+test('Markdown excerpts keep whitespace, literal code and whole Unicode code points', () => {
+  const source = '> 第一行\n> 第二行\n\n- ~~旧版~~ &amp; `a_b`\n- [下一项](https://example.test)\n\n---';
+  expect(markdownSummary(readMarkdown(source), 80)).toBe('第一行 第二行 旧版 & a_b 下一项');
+  expect(markdownSummary(readMarkdown('**A𠮷B**'), 2)).toBe('A𠮷…');
+  expect(markdownSummary(readMarkdown('---\n\n![](diagram.png)'), 80)).toBe('');
 });
 
 test('oversized first blocks are disclosed intact and short lists and tables stay whole', () => {

@@ -121,12 +121,36 @@ async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = t
   await ui.app.findByText('可能唤起的智能体');
 }
 
+test.each([
+  ['formatted discussion', '## 交付记录\n\n> **关注** [验收](https://example.test/private) 与 `buildId`。\n\n- ![*图示*](diagram.png)',
+    '交付记录 关注 验收 与 buildId。 图示'],
+  ['overflow in quoted tables', [
+    '> | A | B |', '> | --- | --- |', '> | first | second | **extra** [link][id] | `a\\|b` |',
+    '> | third | fourth | another cell |',
+    '', '[id]: https://example.test/path',
+  ].join('\n'), 'A B first second extra link a|b third fourth another cell'],
+])('reply preview reads %s as text and keeps the selected author and parent', async (_name, source, summary) => {
+  const { app, press, rerender, service, request } = setup();
+  service.parentText = source;
+  await act(async () => rerender());
+  await press('预览回复 · ' + summary);
+  expect(await app.findByText('回复给 Fixture author')).toBeVisible();
+  expect(app.getByText(summary)).toBeVisible();
+  fireEvent.changeText(app.getByLabelText('评论内容'), 'Keep the parent');
+  await press('查看预览');
+  await app.findByText('Review agent');
+  expect(request.mock.calls).toEqual(expect.arrayContaining([
+    expect.arrayContaining(['/api/issues/issue/comments/trigger-preview', 'POST', expect.anything(),
+      expect.objectContaining({ content: 'Keep the parent', parent_id: 'parent' })]),
+  ]));
+});
+
 test('long discussion actions wrap together and issue actions retain their own scope', async () => {
   const { app, press, rerender, service } = setup();
   service.parentText = Array.from({ length: 20 }, (_, i) => `Discussion paragraph ${i}`).join('\n\n');
   const resources = { open: false, disabled: false, toggle: jest.fn(), onIssue: jest.fn() };
   await act(async () => rerender({ resources }));
-  const replyLabel = '预览回复 · ' + service.parentText.slice(0, 80);
+  const replyLabel = '预览回复 · ' + service.parentText.replace(/\s+/g, ' ').slice(0, 80).trimEnd() + '…';
   const reply = await app.findByLabelText(replyLabel);
   const footer = app.getAllByTestId('reading-actions').find(row => within(row).queryByLabelText(replyLabel));
   expect(footer).toBeDefined();

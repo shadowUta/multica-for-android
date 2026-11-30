@@ -2,6 +2,8 @@ package io.github.shadowuta.multica.preview.focus
 
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -25,7 +27,44 @@ class SidebarFocusModule : Module() {
         menu.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
       }
     }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("restoreAccessibilityFocus") { tag: Int ->
+      val activity = appContext.currentActivity ?: return@AsyncFunction
+      val manager = activity.getSystemService(AccessibilityManager::class.java)
+      if (manager?.isTouchExplorationEnabled != true) return@AsyncFunction
+      val target = activity.findViewById<View>(tag) ?: return@AsyncFunction
+      target.focusWhenWindowIsActive()
+    }.runOnQueue(Queues.MAIN)
   }
+}
+
+private fun View.focusWhenWindowIsActive() {
+  if (!isAttachedToWindow) return
+
+  fun focus() = postOnAnimation {
+    if (isAttachedToWindow && hasWindowFocus() && isShown) {
+      performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
+  }
+
+  if (hasWindowFocus()) {
+    focus()
+    return
+  }
+
+  val observer = viewTreeObserver
+  val listener = object : ViewTreeObserver.OnWindowFocusChangeListener {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+      if (!hasFocus) return
+      observer.removeOnWindowFocusChangeListener(this)
+      focus()
+    }
+  }
+  observer.addOnWindowFocusChangeListener(listener)
+  // Remove the listener even if the window is replaced before it gains focus.
+  handler?.postDelayed({
+    if (observer.isAlive) observer.removeOnWindowFocusChangeListener(listener)
+  }, 1000)
 }
 
 private fun View.hasAccessibilityFocus(): Boolean {
