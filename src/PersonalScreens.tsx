@@ -75,11 +75,12 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
     for (const item of data.notifications) {
       const mark = marks.current.get(item.id);
       if (item.issueId || !mark) continue;
-      if (item.read && mark.phase === 'checking' && data.checking.get(item.id) === mark) {
+      if (mark.phase === 'checking' && data.checking.get(item.id) !== mark) continue;
+      if (item.read && mark.phase === 'checking') {
         reconciled ??= new Map(marks.current);
         reconciled.set(item.id, { ...mark, phase: 'confirmed' });
-      } else if (!item.read && mark.phase === 'confirmed') {
-        // The accepted owner-scoped refresh supersedes a settled receipt.
+      } else if (!item.read && (mark.phase === 'confirmed' || (mark.phase === 'checking' && mark.changed !== undefined))) {
+        // A newer unread row supersedes a verified read or a valid POST receipt.
         reconciled ??= new Map(marks.current);
         reconciled.delete(item.id);
       }
