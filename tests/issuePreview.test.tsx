@@ -121,11 +121,18 @@ async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = t
   await ui.app.findByText('可能唤起的智能体');
 }
 
-test('reply preview reads Markdown as text and keeps the selected author and parent', async () => {
+test.each([
+  ['formatted discussion', '## 交付记录\n\n> **关注** [验收](https://example.test/private) 与 `buildId`。\n\n- ![*图示*](diagram.png)',
+    '交付记录 关注 验收 与 buildId。 图示'],
+  ['overflow in quoted tables', [
+    '> | A | B |', '> | --- | --- |', '> | first | second | **extra** [link][id] | `a\\|b` |',
+    '> | third | fourth | another cell |',
+    '', '[id]: https://example.test/path',
+  ].join('\n'), 'A B first second extra link a|b third fourth another cell'],
+])('reply preview reads %s as text and keeps the selected author and parent', async (_name, source, summary) => {
   const { app, press, rerender, service, request } = setup();
-  service.parentText = '## 交付记录\n\n> **关注** [验收](https://example.test/private) 与 `buildId`。\n\n- ![*图示*](diagram.png)';
+  service.parentText = source;
   await act(async () => rerender());
-  const summary = '交付记录 关注 验收 与 buildId。 图示';
   await press('预览回复 · ' + summary);
   expect(await app.findByText('回复给 Fixture author')).toBeVisible();
   expect(app.getByText(summary)).toBeVisible();

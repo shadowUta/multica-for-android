@@ -1,7 +1,15 @@
-import { expect, test } from '@jest/globals';
-import { fireEvent, render } from '@testing-library/react-native';
+import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
+import { FocusIssueContentContext } from '../src/IssueDetailScroll';
+import { restoreScreenReaderFocus } from '../src/sidebarFocus';
 import { ReadingBody, ReadingChoices } from '../src/ReadingBody';
 import { logPreview, markdownSummary, previewBlocks, readMarkdown } from '../src/reading';
+
+jest.mock('../src/sidebarFocus', () => ({ restoreScreenReaderFocus: jest.fn() }));
+
+beforeEach(() => { jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(false); });
+afterEach(() => { jest.restoreAllMocks(); });
 
 const passage = Array.from({ length: 9 }, (_, i) => '第 ' + (i + 1) + ' 段').join('\n\n');
 
@@ -20,6 +28,31 @@ test('each disclosure keeps its own choice on a return visit, and a notification
   expect(returned.getAllByText('第 9 段')).toHaveLength(2);
   fireEvent.press(returned.getByRole('button', { name: '收起 · 评论', expanded: true }));
   expect(returned.getAllByText('第 9 段')).toHaveLength(1);
+});
+
+test.each([
+  ['top-level rule', '---\n\n首个可读段落\n\n' + passage, '首个可读段落', '首个可读段落'],
+  ['rule in a quote', '> ---\n>\n> 首个可读段落\n\n' + passage, '首个可读段落', '首个可读段落'],
+  ['only rules in the collapsed preview', '---\n\n---\n\n---\n\n首个可读段落\n\n' + passage, '首个可读段落', undefined],
+  ['only rules', Array(9).fill('---').join('\n\n'), undefined, undefined],
+])('restores disclosure focus for %s', async (_name, source, expandedText, collapsedText) => {
+  jest.mocked(AccessibilityInfo.isScreenReaderEnabled).mockResolvedValue(true);
+  const restore = jest.mocked(restoreScreenReaderFocus);
+  restore.mockClear();
+  const app = render(<FocusIssueContentContext.Provider value={() => true}>
+    <ReadingBody item="disclosure" label="回复" source={source} />
+  </FocusIssueContentContext.Provider>);
+  const focused = (text: string | undefined, buttonLabel: string) => expect.objectContaining({
+    props: expect.objectContaining(text ? { children: [[text]] } : { accessibilityLabel: buttonLabel }),
+  });
+
+  fireEvent.press(app.getByRole('button', { name: '展开全文 · 回复', expanded: false }));
+  await waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
+  expect(restore).toHaveBeenLastCalledWith(focused(expandedText, '收起 · 回复'));
+
+  fireEvent.press(app.getByRole('button', { name: '收起 · 回复', expanded: true }));
+  await waitFor(() => expect(restore).toHaveBeenCalledTimes(2));
+  expect(restore).toHaveBeenLastCalledWith(focused(collapsedText, '展开全文 · 回复'));
 });
 
 test('short Markdown, mixed text and an unfinished fence are readable without disclosure', () => {
