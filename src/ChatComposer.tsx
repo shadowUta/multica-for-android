@@ -16,13 +16,14 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   sameText: '请撰写不同的新消息。原发送仍待核对。',
 };
 
-export function ChatComposer({ delivery, active, archived, shortKeyboard, canSend, afterSent }: {
+export function ChatComposer({ delivery, active, archived, shortKeyboard, canSend, afterSent, afterReconcile }: {
   delivery: ReturnType<typeof makeChatDelivery>;
   active: boolean;
   archived: boolean;
   shortKeyboard: boolean;
   canSend: boolean;
   afterSent: () => void;
+  afterReconcile: () => void;
 }) {
   const { colors, styles } = useContext(ThemeContext);
   const [draft, setDraft] = useState('');
@@ -76,7 +77,10 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
           isCurrent: () => current.current && allowed.current,
         });
       if (!current.current) return;
-      if (outcome === 'sent') afterSent();
+      if (outcome === 'sent') {
+        if (id) afterReconcile();
+        else afterSent();
+      }
       const entries = await delivery.load();
       if (!current.current) return;
       setAttempts(entries);

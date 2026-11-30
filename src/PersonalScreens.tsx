@@ -353,11 +353,17 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
     Keyboard.dismiss();
   }
   function toLatest() {
-    if (cursor) changePage([]);
     place.atEnd = true;
     place.offsets.delete('');
     setNearEnd(true);
-    if (!cursor) scroll.current?.scrollToEnd();
+    if (place.pages.length) {
+      place.pages = [];
+      setPages(place.pages);
+      Keyboard.dismiss();
+    } else {
+      scroll.current?.scrollToEnd();
+    }
+    void latest.refresh();
   }
   const startAtEnd = cursor ? !place.offsets.has(pageKey) : place.atEnd;
   return <View ref={frame} collapsable={false} onLayout={fitKeyboard}
@@ -394,7 +400,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
       <Button icon={ArrowDown} title="回到最新" secondary onPress={toLatest} />
     </View> : null}
     {newest && (delivery ? <ChatComposer delivery={delivery} active={newest.session.active} archived={newest.session.archived}
-      shortKeyboard={shortKeyboard} canSend={!error} afterSent={() => { toLatest(); void latest.refresh(); }} /> :
+      shortKeyboard={shortKeyboard} canSend={!error} afterSent={toLatest} afterReconcile={() => void latest.refresh()} /> :
       <Text style={[styles.rowCaption, { paddingHorizontal: 16, paddingVertical: 8 }]}>聊天发送暂不可用。</Text>)}
   </View>;
 }

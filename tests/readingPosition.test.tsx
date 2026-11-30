@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { useContext, useLayoutEffect } from 'react';
+import { createRef, useContext, useLayoutEffect } from 'react';
 import { Platform, View, type HostInstance, type ScrollViewProps } from 'react-native';
 import { IssueDetailScroll, ReadingRow, RunOutputParagraphContext } from '../src/IssueDetailScroll';
 
@@ -150,4 +150,28 @@ test('a restored chat row stays at the same viewport fraction when the composer 
   viewport.mockReturnValue(rect(100, 552));
   fireEvent(app.getByTestId('issue-detail-pane'), 'layout');
   expect(mockScrollTo).toHaveBeenLastCalledWith({ y: 824, animated: false });
+});
+
+test('a non-drag scroll away from the latest message cancels a pending scroll to the end', () => {
+  const scroll = createRef<IssueDetailScroll>();
+  const onNearEndChange = jest.fn();
+  const app = render(<IssueDetailScroll ref={scroll}
+    issueId="chat" runId="" fontScale={1} onNearEndChange={onNearEndChange}
+    lastMessageId="last">{null}</IssueDetailScroll>);
+  const pane = app.getByTestId('issue-detail-pane');
+  const nativeScroll = (y: number) => fireEvent.scroll(pane, {
+    nativeEvent: { contentOffset: { x: 0, y },
+      contentSize: { width: 360, height: 1800 }, layoutMeasurement: { width: 360, height: 600 } },
+  });
+
+  scroll.current!.scrollToEnd();
+  nativeScroll(1200);
+  expect(onNearEndChange).toHaveBeenLastCalledWith(true);
+  nativeScroll(360);
+  expect(onNearEndChange).toHaveBeenLastCalledWith(false);
+  mockScrollToEnd.mockClear();
+
+  mockScroll.scrollHeight = 1850;
+  relayout(app);
+  expect(mockScrollToEnd).not.toHaveBeenCalled();
 });

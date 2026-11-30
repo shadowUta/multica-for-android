@@ -274,6 +274,8 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
         scrollEventThrottle={16} onScroll={(this.props.onOffsetChange || this.props.onNearEndChange) && (({ nativeEvent }) => {
           if (this.props.onNearEndChange && nativeEvent.contentSize && nativeEvent.layoutMeasurement) {
             this.nearEnd = nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height - nativeEvent.contentOffset.y < 32;
+            // Native scroll confirms the jump or supersedes it, including focus-driven scrolling.
+            this.pendingEnd = false;
             this.props.onNearEndChange(this.nearEnd);
           }
           if (!this.issueOffset) this.props.onOffsetChange?.(nativeEvent.contentOffset.y);
