@@ -60,23 +60,26 @@ export function Button({ title, onPress, disabled, secondary, testID, accessibil
   accessibilityLabel?: string; icon?: LucideIcon; expanded?: boolean; ref?: Ref<View>;
 }) {
   const { colors, styles } = useContext(ThemeContext);
+  const [focused, setFocused] = useState(false);
   return (
-    <ActionPressable
+    <Pressable
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? (icon ? title : undefined)}
       accessibilityState={{ disabled: !!disabled, expanded }}
       disabled={disabled}
       onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       testID={testID}
       style={({ pressed }) => [
         styles.button, secondary && styles.buttonSecondary, icon && styles.buttonWithIcon,
-        pressed && styles.pressed, disabled && styles.disabled,
+        pressed && styles.pressed, focused && styles.focusedControl, disabled && styles.disabled,
       ]}
     >
       {icon && <UiIcon icon={icon} size={17} color={secondary ? colors.text : colors.onPrimary} />}
       <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{title}</Text>
-    </ActionPressable>
+    </Pressable>
   );
 }
 
