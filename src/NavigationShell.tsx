@@ -6,6 +6,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import type { LucideIcon } from 'lucide-react-native';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Folder from 'lucide-react-native/icons/folder';
 import Inbox from 'lucide-react-native/icons/inbox';
 import Layers from 'lucide-react-native/icons/layers';
@@ -67,10 +68,11 @@ export type ShellNavigation = {
 
 export function NavigationShell({
   navigation, title, workspaceName, projectName, tab, onNavigate, onBack, locked = false,
-  leading, actions, children,
+  leading, actions, children, chat,
 }: {
   navigation: ShellNavigation; title: string; workspaceName?: string; projectName?: string;
   tab?: WorkspaceTab; onNavigate?: (tab: WorkspaceTab) => void; onBack: () => boolean;
+  chat?: { back: ReactNode; status?: string; refresh?: () => void; compact: boolean };
   locked?: boolean; leading?: ReactNode; actions?: ReactNode; children: ReactNode;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -124,6 +126,8 @@ export function NavigationShell({
       disabled={locked || !onNavigate} onPress={() => select(() => onNavigate?.(next))} />;
   const links = (
     <ScrollView contentContainerStyle={styles.drawerContent} keyboardShouldPersistTaps="handled">
+      {chat?.compact && chat.refresh && <NavigationRow title="刷新消息" icon={RefreshCw}
+        onPress={() => { if (chat.refresh) select(chat.refresh); }} />}
       <NavigationRow title="切换工作区" icon={Layers} selected={pickerOpen} disabled={locked}
         onPress={() => select(onSwitch)} />
       <View style={styles.drawerGroup}>
@@ -139,21 +143,31 @@ export function NavigationShell({
   );
   const context = [workspaceName, projectName].filter(Boolean).join(' · ');
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
+  const menu = <IconButton ref={menuButton} testID="workspace-menu" label={menuLabel}
+    icon={canDock ? docked ? PanelLeftClose : PanelLeftOpen : Menu}
+    expanded={drawerOpen || docked} disabled={locked}
+    onPress={() => {
+      Keyboard.dismiss();
+      if (canDock) toggle();
+      else setDrawerOpen(true);
+    }} />;
   return (
     <View style={styles.workspaceFrame} testID="workspace-hub">
-      <View style={styles.workspaceHeader}>
-        {leading ?? <IconButton ref={menuButton} testID="workspace-menu" label={menuLabel}
-          icon={canDock ? docked ? PanelLeftClose : PanelLeftOpen : Menu}
-          expanded={drawerOpen || docked} disabled={locked}
-          onPress={() => {
-            Keyboard.dismiss();
-            if (canDock) toggle();
-            else setDrawerOpen(true);
-          }} />}
+      <View style={[styles.workspaceHeader, chat && { paddingVertical: chat.status ? 2 : 0 }]}>
+        {chat?.back ?? leading ?? menu}
+        {chat ? (
+          <View style={styles.headerText}>
+            <Text accessibilityRole="header" style={styles.workspaceTitle} numberOfLines={1}>{title}</Text>
+            {chat.status && <Text style={styles.headerSubtitle} numberOfLines={1}>{chat.status}</Text>}
+          </View>
+        ) : (
         <View style={styles.headerText}>
           <Text accessibilityRole="header" style={styles.workspaceTitle}>{title}</Text>
           {!!context && <Text style={styles.headerSubtitle} numberOfLines={3}>{context}</Text>}
         </View>
+        )}
+        {chat && !chat.compact && chat.refresh && <IconButton label="刷新消息" icon={RefreshCw} onPress={chat.refresh} />}
+        {chat && menu}
         {actions}
       </View>
       <View style={styles.workspaceBody}>

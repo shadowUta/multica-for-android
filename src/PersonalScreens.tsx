@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Pressable, View } from 'react-native';
+import { Keyboard, Pressable, View } from 'react-native';
+import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import { ReadingBody } from './ReadingBody';
 import { AuthError } from './auth';
 import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
@@ -188,10 +189,12 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
   </IssueDetailScroll>;
 }
 
-type ChatPlace = ReadingPlace & { pages: ChatCursor[] };
+export type ChatHeader = { id: string; title?: string; status?: string; refresh?: () => void };
+type PublishHeader = (header?: ChatHeader) => void;
+type ChatPlace = { pages: ChatCursor[]; offsets: Map<string, ReadingPlace>; atEnd: boolean };
 
-export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen, origin, storageFor, access, visible = true }: Scope & {
-  sessionId: string; onOpen: (id: string) => void; visible?: boolean; access: WorkspaceChatAccess;
+export function ChatScreen({ connection, workspace, userId, invalidation, fontScale, sessionId, onOpen, origin, storageFor, access, onHeader, visible = true }: Scope & {
+  sessionId: string; onOpen: (id: string) => void; visible?: boolean; access: WorkspaceChatAccess; onHeader?: PublishHeader;
   origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -246,7 +249,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   if (!visible) return null;
   if (sessionId) return <ChatHistory key={sessionId} sessionId={sessionId} connection={connection} workspace={workspaceScope}
     userId={userId} fontScale={fontScale} places={places} invalidation={invalidation} access={access} permission={permissions.get(sessionId)}
-    origin={origin} storageFor={storageFor} />;
+    origin={origin} storageFor={storageFor} onHeader={onHeader} />;
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
@@ -273,63 +276,125 @@ function displayTime(value: string) {
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
 }
 
-function ChatHistory({ connection, workspace, userId, invalidation, sessionId, access, permission, origin, storageFor, fontScale, places }: Scope & {
+function ChatHistory({ connection, workspace, userId, invalidation, sessionId, access, permission, origin, storageFor, fontScale, places, onHeader }: Scope & {
   sessionId: string; access: WorkspaceChatAccess; permission?: ChatPermission;
-  places: Map<string, ChatPlace>;
+  places: Map<string, ChatPlace>; onHeader?: PublishHeader;
   origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
-  const { styles } = useContext(ThemeContext);
+  const { colors, styles } = useContext(ThemeContext);
   const scroll = useRef<IssueDetailScroll>(null);
-  const [initial] = useState(() => places.get(sessionId));
-  const [pages, setPages] = useState<ChatCursor[]>(initial?.pages ?? []);
+  const frame = useRef<View>(null);
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+  const [shortKeyboard, setShortKeyboard] = useState(false);
+  const fitKeyboard = useCallback(() => {
+    const keyboard = Keyboard.metrics();
+    // A landscape IME can leave only enough room for one header and one input row.
+    setShortKeyboard(!!keyboard && keyboard.screenY < 200);
+    const bottom = frame.current?.getBoundingClientRect?.().bottom;
+    setKeyboardOverlap(keyboard && bottom ? Math.max(0, bottom - keyboard.screenY) : 0);
+  }, []);
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', fitKeyboard);
+    const hidden = Keyboard.addListener('keyboardDidHide', fitKeyboard);
+    return () => { shown.remove(); hidden.remove(); };
+  }, [fitKeyboard]);
+  const [place] = useState<ChatPlace>(() => places.get(sessionId) ?? { pages: [], offsets: new Map(), atEnd: true });
+  const [pages, setPages] = useState(place.pages);
   const cursor = pages.at(-1);
-  const read = useCallback(async () => {
+  const pageKey = cursor?.id ?? '';
+  const [nearEnd, setNearEnd] = useState(place.atEnd);
+  const readPage = useCallback(async (before?: ChatCursor) => {
     const observed = access.snapshot().get(sessionId);
     const page = await access.verify(sessionId, observed,
-      () => readChatPage(connection, workspace, userId, sessionId, cursor));
+      () => readChatPage(connection, workspace, userId, sessionId, before));
     return { page, version: observed?.version };
-  }, [access, connection, workspace, userId, sessionId, cursor]);
-  const snapshot = useRead(read, 20_000, invalidation);
+  }, [access, connection, workspace, userId, sessionId]);
+  const readLatest = useCallback(() => readPage(), [readPage]);
+  const readOlder = useCallback(() => readPage(cursor), [readPage, cursor]);
+  const latest = useRead(readLatest, 20_000, invalidation);
+  const older = useRead(readOlder, 20_000, invalidation, undefined, !!cursor);
+  const snapshot = cursor ? older : latest;
   const denial = permission?.denial;
-  const data = !denial && snapshot.data?.version === permission?.version ? snapshot.data?.page : undefined;
+  const authorized = (entry: typeof latest.data) => !denial && entry?.version === permission?.version ? entry?.page : undefined;
+  const newest = authorized(latest.data);
+  const data = authorized(snapshot.data);
+  const error = denial ?? snapshot.error ?? latest.error;
+  const refresh = useCallback(() => {
+    void latest.refresh();
+    if (cursor) void older.refresh();
+  }, [cursor, latest.refresh, older.refresh]);
+  const title = newest?.session.title;
+  const state = newest?.session.active ? '进行中' : newest?.session.archived ? '已归档' : '';
+  const participants = newest?.messages.some(message => message.role === 'assistant') ? '你与智能体' : '你';
+  const status = newest && !shortKeyboard ? [participants, state].filter(Boolean).join(' · ') : undefined;
+  useLayoutEffect(() => {
+    onHeader?.({ id: sessionId, title, status, refresh: error ? undefined : refresh });
+    return () => onHeader?.();
+  }, [sessionId, title, status, error, refresh, onHeader]);
   const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => access.deny(sessionId, kind), [access, sessionId]);
   const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id)
     ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }) : undefined,
   [origin, storageFor, workspace, userId, sessionId, connection, onViewDenied]);
   const next = data?.next;
   const canGoOlder = next && !pages.some((page) => page.id === next.id);
-  function changePage(value: ChatCursor[]) {
-    places.set(sessionId, { pages: value, y: 0 });
-    scroll.current?.scrollToTop();
-    setPages(value);
-  }
   const canSavePlace = () => {
-    const currentPermission = access.snapshot().get(sessionId);
-    return data && !snapshot.error && !currentPermission?.denial &&
-      currentPermission?.version === snapshot.data?.version;
+    const current = access.snapshot().get(sessionId);
+    return !!data && !current?.denial && current?.version === snapshot.data?.version;
   };
-  return <IssueDetailScroll ref={scroll} issueId={sessionId} runId="" fontScale={fontScale}
-    returnPlace={initial} onLeave={(place) => {
-      if (canSavePlace()) places.set(sessionId, { pages, ...place });
-    }} onOffsetChange={(y) => {
-      if (canSavePlace()) places.set(sessionId, { pages, y });
-    }} style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
-    {data && <Text accessibilityRole="header" style={styles.detailTitle}>{data.session.title}</Text>}
-    <ReadStatus {...snapshot} error={denial ?? snapshot.error} updated={data ? snapshot.updated : 0} label="消息" onRefresh={() => void snapshot.refresh()} />
-    {data && !delivery && <Text style={styles.rowCaption}>聊天发送暂不可用。</Text>}
-    {data?.messages.length === 0 && <Text style={styles.body}>{cursor ? '这一页暂无消息。' : '此会话暂无消息。'}</Text>}
-    {data && (pages.length > 0 || canGoOlder) && <View style={styles.actions}>
-      {canGoOlder && <Button title="更早的消息" secondary disabled={snapshot.loading || !!snapshot.error}
+  function remember(position: ReadingPlace) {
+    if (!canSavePlace()) return;
+    place.offsets.set(pageKey, position);
+    places.set(sessionId, place);
+  }
+  function changePage(value: ChatCursor[]) {
+    if (scroll.current) remember(scroll.current.getPlace());
+    place.pages = value;
+    setPages(value);
+    Keyboard.dismiss();
+  }
+  function toLatest() {
+    if (cursor) changePage([]);
+    place.atEnd = true;
+    place.offsets.delete('');
+    setNearEnd(true);
+    if (!cursor) scroll.current?.scrollToEnd();
+  }
+  const startAtEnd = cursor ? !place.offsets.has(pageKey) : place.atEnd;
+  return <View ref={frame} collapsable={false} onLayout={fitKeyboard}
+    style={[styles.workspaceFrame, { paddingBottom: keyboardOverlap }]}>
+    {!onHeader && title && <Text accessibilityRole="header" style={styles.workspaceTitle}>{title}</Text>}
+    {error || !newest ? <ReadStatus error={error} loading={snapshot.loading} updated={data ? snapshot.updated : 0}
+      label="消息" onRefresh={refresh} /> : null}
+    {data ? <IssueDetailScroll key={pageKey} ref={scroll} issueId={sessionId} runId="" fontScale={fontScale}
+      returnPlace={startAtEnd ? undefined : place.offsets.get(pageKey)} startAtEnd={startAtEnd}
+      lastMessageId={!cursor ? data.messages.at(-1)?.id : undefined}
+      onNearEndChange={(near) => {
+        if (!cursor) { place.atEnd = near; setNearEnd(near); }
+      }}
+      onLeave={remember} style={styles.workspaceFrame}
+      contentContainerStyle={[styles.paneContent, { maxWidth: 760, width: '100%', alignSelf: 'center', gap: 16 }]}>
+      {canGoOlder && <Button title="更早的消息" secondary disabled={snapshot.loading || !!error}
         onPress={() => changePage([...pages, next])} />}
-      {pages.length > 0 && <Button title="较新的消息" secondary onPress={() => changePage(pages.slice(0, -1))} />}
-    </View>}
-    {data?.messages.map((message) => <ReadingRow key={message.id} id={message.id} style={styles.listRow}>
-      <Text style={styles.rowCaption}>{message.role === 'user' ? '用户' : message.role === 'assistant' ? '智能体' : message.role}
-        {' · '}{displayTime(message.createdAt)}</Text>
-      <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息"
-        source={message.kind === 'wakeup' ? '定时唤起' : message.kind === 'no_response' ? message.content || '未收到回复' : message.content} />
-    </ReadingRow>)}
-    {data && !cursor && delivery && <ChatComposer delivery={delivery} active={data.session.active}
-      canSend={!snapshot.error} afterSent={() => void snapshot.refresh()} />}
-  </IssueDetailScroll>;
+      {data.messages.length === 0 && <Text style={styles.body}>{cursor ? '这一页暂无消息。' : '此会话暂无消息。'}</Text>}
+      {data.messages.map((message) => {
+        const own = message.role === 'user';
+        const role = own ? '你' : message.role === 'assistant' ? '智能体' : message.role;
+        return <ReadingRow key={message.id} id={message.id} style={[{ gap: 6 }, own && {
+          alignSelf: 'flex-end', maxWidth: '94%', borderRadius: 14, backgroundColor: colors.secondary,
+          paddingHorizontal: 14, paddingVertical: 10,
+        }]}>
+          <Text style={[styles.rowCaption, { fontWeight: '500' }]}>{role} · {displayTime(message.createdAt)}</Text>
+          <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息"
+            source={message.kind === 'wakeup' ? '定时唤起' : message.kind === 'no_response' ? message.content || '未收到回复' : message.content} />
+        </ReadingRow>;
+      })}
+      {cursor && <Button title="较新的消息" secondary onPress={() => changePage(pages.slice(0, -1))} />}
+    </IssueDetailScroll> : <View style={styles.workspaceFrame} />}
+    {newest && !shortKeyboard && (cursor || !nearEnd) ? <View style={{ alignSelf: 'center' }}>
+      <Button icon={ArrowDown} title="回到最新" secondary onPress={toLatest} />
+    </View> : null}
+    {newest && (delivery ? <ChatComposer delivery={delivery} active={newest.session.active} archived={newest.session.archived}
+      shortKeyboard={shortKeyboard} canSend={!error} afterSent={() => { toLatest(); void latest.refresh(); }} /> :
+      <Text style={[styles.rowCaption, { paddingHorizontal: 16, paddingVertical: 8 }]}>聊天发送暂不可用。</Text>)}
+  </View>;
 }

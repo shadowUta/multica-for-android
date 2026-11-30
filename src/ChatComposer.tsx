@@ -1,12 +1,12 @@
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Keyboard, View } from 'react-native';
+import Send from 'lucide-react-native/icons/send';
+import { Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import {
   chatMessageLimit, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
 } from './chatDelivery';
-import { Button, Text, ThemeContext } from './controls';
-import { Field } from './ServiceControls';
+import { Button, Text, ThemeContext, UiIcon } from './controls';
 
 const messages: Partial<Record<ChatDeliveryResult, string>> = {
   receiptDenied: '当前无法核对此发送的回执，请检查会话权限。',
@@ -16,14 +16,17 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   sameText: '请撰写不同的新消息。原发送仍待核对。',
 };
 
-export function ChatComposer({ delivery, active, canSend, afterSent }: {
+export function ChatComposer({ delivery, active, archived, shortKeyboard, canSend, afterSent }: {
   delivery: ReturnType<typeof makeChatDelivery>;
   active: boolean;
+  archived: boolean;
+  shortKeyboard: boolean;
   canSend: boolean;
   afterSent: () => void;
 }) {
-  const { styles } = useContext(ThemeContext);
+  const { colors, styles } = useContext(ThemeContext);
   const [draft, setDraft] = useState('');
+  const [focused, setFocused] = useState(false);
   const [newMessage, setNewMessage] = useState(false);
   const [attempts, setAttempts] = useState<ChatAttempt[]>();
   const [result, setResult] = useState<ChatDeliveryResult>();
@@ -95,7 +98,10 @@ export function ChatComposer({ delivery, active, canSend, afterSent }: {
     }
   }
 
-  return <View style={styles.detailSection}>
+  const sendDisabled = busy || !canSend || !draft.trim();
+  return <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
+    borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}
+    contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: shortKeyboard ? 0 : 6, gap: 5 }}>
     {result && messages[result] && <Text accessibilityLiveRegion="polite" style={styles.body}>{messages[result]}</Text>}
     {readError && <Text accessibilityRole="alert" style={styles.notice}>无法确认会话状态，消息未提交。</Text>}
     {storageError ? <>
@@ -115,12 +121,22 @@ export function ChatComposer({ delivery, active, canSend, afterSent }: {
         onPress={() => { setNewMessage(true); setDraft(''); setResult(undefined); }} />}
       {active && composing && <>
         {!!attempts?.length && <Text style={styles.rowCaption}>请输入不同的新消息。原发送仍可核对。</Text>}
-        <Field label="聊天消息" value={draft} editable={!busy && canSend} maxLength={chatMessageLimit}
-          multiline onChangeText={(text) => setDraft(text.replaceAll('\0', ''))} />
-        <Button title={busy ? '正在处理…' : '发送消息'} disabled={busy || !canSend || !draft.trim()}
-          onPress={() => void act()} />
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+          <TextInput accessibilityLabel="聊天消息" placeholder="聊天消息" placeholderTextColor={colors.muted}
+            value={draft} editable={!busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
+            selectionColor={colors.focus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+            style={[styles.input, focused && styles.inputFocused, { flex: 1, minHeight: 48, maxHeight: 104 },
+              shortKeyboard && { height: 48, paddingVertical: 0, includeFontPadding: false }]}
+            onChangeText={(text) => setDraft(text.replaceAll('\0', ''))} />
+          <Pressable accessibilityRole="button" accessibilityLabel={busy ? '正在处理…' : '发送消息'}
+            accessibilityState={{ disabled: sendDisabled, busy }} disabled={sendDisabled} onPress={() => void act()}
+            style={({ pressed }) => [styles.button, { width: 48, paddingHorizontal: 0, borderRadius: 12 },
+              pressed && styles.pressed, sendDisabled && styles.disabled]}>
+            <UiIcon icon={Send} color={colors.onPrimary} />
+          </Pressable>
+        </View>
       </>}
-      {!active && <Text style={styles.rowCaption}>此会话已归档，无法发送新消息。</Text>}
+      {!active && <Text style={styles.rowCaption}>{archived ? '此会话已归档，无法发送新消息。' : '当前会话无法发送新消息。'}</Text>}
     </>}
-  </View>;
+  </ScrollView>;
 }
