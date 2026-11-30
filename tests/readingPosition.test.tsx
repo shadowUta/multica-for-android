@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { useContext, useLayoutEffect } from 'react';
-import { Platform, type HostInstance, type ScrollViewProps } from 'react-native';
-import { IssueDetailScroll, RunOutputParagraphContext } from '../src/IssueDetailScroll';
+import { createRef, useContext, useLayoutEffect } from 'react';
+import { Platform, View, type HostInstance, type ScrollViewProps } from 'react-native';
+import { IssueDetailScroll, ReadingRow, RunOutputParagraphContext } from '../src/IssueDetailScroll';
 
 const rect = (top: number, height: number) => ({ top, bottom: top + height, height });
 const mockScroll = { scrollTop: 0, scrollHeight: 0, getBoundingClientRect: () => rect(100, 600) };
@@ -132,4 +132,46 @@ test('returning from a run retries the issue position as the history layout grow
   mockScrollTo.mockClear();
   relayout(app);
   expect(mockScrollTo).not.toHaveBeenCalled();
+});
+
+test('a restored chat row stays at the same viewport fraction when the composer finishes loading', () => {
+  const viewport = jest.spyOn(mockScroll, 'getBoundingClientRect');
+  const app = render(
+    <IssueDetailScroll issueId="chat" runId="" fontScale={1} onNearEndChange={() => {}}
+      returnPlace={{ y: 800, row: { id: 'message', fraction: 0.5, viewportFraction: 0.5 } }}>
+      <ReadingRow id="message" testID="chat-row" />
+    </IssueDetailScroll>,
+  );
+  // The RN Jest View exposes no native row geometry.
+  const row = app.UNSAFE_getByType(ReadingRow).findByType(View).instance;
+  row.getBoundingClientRect = () => rect(350, 100);
+  act(() => { jest.runOnlyPendingTimers(); });
+  expect(mockScrollTo).toHaveBeenLastCalledWith({ y: 800, animated: false });
+  viewport.mockReturnValue(rect(100, 552));
+  fireEvent(app.getByTestId('issue-detail-pane'), 'layout');
+  expect(mockScrollTo).toHaveBeenLastCalledWith({ y: 824, animated: false });
+});
+
+test('a non-drag scroll away from the latest message cancels a pending scroll to the end', () => {
+  const scroll = createRef<IssueDetailScroll>();
+  const onNearEndChange = jest.fn();
+  const app = render(<IssueDetailScroll ref={scroll}
+    issueId="chat" runId="" fontScale={1} onNearEndChange={onNearEndChange}
+    lastMessageId="last">{null}</IssueDetailScroll>);
+  const pane = app.getByTestId('issue-detail-pane');
+  const nativeScroll = (y: number) => fireEvent.scroll(pane, {
+    nativeEvent: { contentOffset: { x: 0, y },
+      contentSize: { width: 360, height: 1800 }, layoutMeasurement: { width: 360, height: 600 } },
+  });
+
+  scroll.current!.scrollToEnd();
+  nativeScroll(1200);
+  expect(onNearEndChange).toHaveBeenLastCalledWith(true);
+  nativeScroll(360);
+  expect(onNearEndChange).toHaveBeenLastCalledWith(false);
+  mockScrollToEnd.mockClear();
+
+  mockScroll.scrollHeight = 1850;
+  relayout(app);
+  expect(mockScrollToEnd).not.toHaveBeenCalled();
 });

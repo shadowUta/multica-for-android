@@ -1,7 +1,7 @@
 import { useCallback, useContext, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { readBoardRows, readProjectBoard } from './board';
-import { Button, ReadStatus, Text, ThemeContext } from './controls';
+import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
@@ -28,21 +28,23 @@ export function ProjectBoard(props: BoardProps) {
       label="看板" onRefresh={() => void snapshot.refresh()} />
     {data && <Text style={styles.rowCaption}>工作流 · {data.workflowName}</Text>}
     {active && <>
-      <Button title={`状态组 · ${active.name} · ${active.count}`} secondary disabled={disabled}
-        onPress={() => setChooserOpen(!chooserOpen)} />
-      {chooserOpen && <View style={styles.form}>
-        {groups.map((group) => <Pressable key={group.key} accessibilityRole="button"
+      <View style={styles.actions}>
+        <Button title={`状态组 · ${active.name} · ${active.count}`} secondary disabled={disabled}
+          expanded={chooserOpen} onPress={() => setChooserOpen(!chooserOpen)} />
+      </View>
+      {chooserOpen && <View style={styles.rowGroup}>
+        {groups.map((group) => <ActionPressable key={group.key} accessibilityRole="button"
           accessibilityLabel={`${group.name}，${group.count} 项议题`}
           accessibilityState={{ selected: group === active, disabled }} disabled={disabled}
           onPress={() => { onPosition({ groupKey: group.key, pages: [null] }); setChooserOpen(false); onResetScroll(); }}
-          style={({ pressed }) => [styles.listRow, group === active && styles.selectedRow, pressed && styles.pressed]}>
+          style={({ pressed }) => [styles.listRow, group === active && styles.selectedRow, pressed && styles.navigationPressed]}>
           <Text style={styles.rowTitle}>{group.name}</Text>
           <Text style={styles.rowCaption}>{group.count} 项议题</Text>
-        </Pressable>)}
+        </ActionPressable>)}
       </View>}
       <BoardBranch key={active.key} {...props} group={active} />
     </>}
-    {data && !active && <Text style={styles.body}>当前项目没有状态组。</Text>}
+    {data && !active && <EmptyState>当前项目没有状态组。</EmptyState>}
   </View>;
 }
 
@@ -66,17 +68,18 @@ function BoardBranch({ workspace, connection, projectId, group, invalidation, di
   return <View style={styles.form}>
     {snapshot.error && <ReadStatus error={snapshot.error} loading={snapshot.loading} updated={0}
       label="状态组" onRefresh={() => void snapshot.refresh()} />}
-    {!snapshot.error && !data && <Text accessibilityLiveRegion="polite" style={styles.body}>正在读取状态组…</Text>}
+    {!snapshot.error && !data && <EmptyState>正在读取状态组…</EmptyState>}
     {data && <>
-      {!data.issues.length && <Text accessibilityLiveRegion="polite" style={styles.body}>
-        {cursor ? '这一页已无议题。' : '此状态组没有议题。'}
-      </Text>}
-      {data.issues.map((issue) => <Pressable key={issue.id} accessibilityRole="button"
-        accessibilityLabel={`${issue.identifier} · ${issue.title}`} disabled={disabled}
-        onPress={() => onIssue(issue.id)} style={({ pressed }) => [styles.listRow, pressed && styles.pressed]}>
-        <Text style={styles.rowCaption}>{issue.identifier}</Text>
-        <Text style={styles.rowTitle}>{issue.title}</Text>
-      </Pressable>)}
+      {!data.issues.length && <EmptyState>{cursor ? '这一页已无议题。' : '此状态组没有议题。'}</EmptyState>}
+      {!!data.issues.length && <View style={styles.rowGroup}>
+        {data.issues.map((issue) => <ActionPressable key={issue.id} accessibilityRole="button"
+          accessibilityLabel={`${issue.identifier} · ${issue.title}`} accessibilityState={{ disabled }} disabled={disabled}
+          onPress={() => onIssue(issue.id)}
+          style={({ pressed }) => [styles.listRow, pressed && styles.navigationPressed, disabled && styles.disabled]}>
+          <Text style={styles.rowTitle}>{issue.title}</Text>
+          <Text style={styles.rowCaption}>{issue.identifier}</Text>
+        </ActionPressable>)}
+      </View>}
     </>}
     {(pages.length > 1 || (data && data.nextCursor)) && <View style={styles.actions}>
       {pages.length > 1 && <Button title="上一页状态组" secondary disabled={disabled}
