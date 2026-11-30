@@ -22,6 +22,9 @@ type DetailProps = Pick<ScrollViewProps, 'style' | 'contentContainerStyle'> & {
   returnOffset?: number;
   returnPlace?: ReadingPlace;
   onLeave?: (place: ReadingPlace) => void;
+  startAtEnd?: boolean;
+  lastMessageId?: string;
+  onNearEndChange?: (near: boolean) => void;
   onOffsetChange?: (y: number) => void;
 };
 
@@ -40,6 +43,8 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   private clamped: { anchor: ParagraphAnchor; y: number } | null = null;
   private frame: number | null = null;
   private dragging = false;
+  private nearEnd = this.props.startAtEnd ?? false;
+  private pendingEnd = this.nearEnd;
   private issueOffset = this.props.returnPlace?.y ?? this.props.returnOffset ?? 0;
   private returnRow = this.props.returnPlace?.row;
   private readonly rows = new Map<string, HostInstance>();
@@ -121,6 +126,9 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   }
 
   componentDidUpdate(previous: DetailProps, _previousState: unknown, snapshot: ReadingAnchor | null) {
+    if (this.nearEnd && this.props.lastMessageId && this.props.lastMessageId !== previous.lastMessageId) {
+      this.scrollToEnd();
+    }
     if (previous.issueId !== this.props.issueId || (previous.runId && !this.props.runId)) {
       this.issueOffset = this.props.returnPlace?.y ?? this.props.returnOffset ?? 0;
       this.returnRow = this.props.returnPlace?.row;
@@ -161,7 +169,19 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
     this.scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
+  scrollToEnd = () => {
+    this.returnRow = undefined;
+    this.issueOffset = 0;
+    this.nearEnd = true;
+    this.pendingEnd = true;
+    this.scroll.current?.scrollToEnd({ animated: false });
+  };
+
   private onContentSizeChange = () => {
+    if (this.pendingEnd) {
+      this.scroll.current?.scrollToEnd({ animated: false });
+      this.pendingEnd = false;
+    }
     if (this.issueOffset || this.returnRow) this.scrollToIssueOffset();
     if (!this.pending) return;
     if (this.frame !== null) cancelAnimationFrame(this.frame);
@@ -232,6 +252,7 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
   };
 
   private startDragging = () => {
+    this.pendingEnd = false;
     this.returnRow = undefined;
     this.dragging = true;
     this.issueOffset = 0;
@@ -245,7 +266,14 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
         contentContainerStyle={this.props.contentContainerStyle} keyboardShouldPersistTaps="handled"
         onTouchStart={() => { this.returnRow = undefined; }}
         onContentSizeChange={this.onContentSizeChange}
-        scrollEventThrottle={16} onScroll={this.props.onOffsetChange && (({ nativeEvent }) => {
+        onLayout={this.props.onNearEndChange && (() => {
+          if (this.nearEnd) this.scroll.current?.scrollToEnd({ animated: false });
+        })}
+        scrollEventThrottle={16} onScroll={(this.props.onOffsetChange || this.props.onNearEndChange) && (({ nativeEvent }) => {
+          if (this.props.onNearEndChange && nativeEvent.contentSize && nativeEvent.layoutMeasurement) {
+            this.nearEnd = nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height - nativeEvent.contentOffset.y < 32;
+            this.props.onNearEndChange(this.nearEnd);
+          }
           if (!this.issueOffset) this.props.onOffsetChange?.(nativeEvent.contentOffset.y);
         })}
         onScrollBeginDrag={this.startDragging}

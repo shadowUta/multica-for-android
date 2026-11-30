@@ -74,7 +74,7 @@ function readSession(row: Record<string, unknown>, workspace: WorkspaceScope, us
   return {
     id: resourceId(row.id), title: textField(row.title).trim() || '未命名会话',
     updatedAt: requiredString(row.updated_at), unread: count(row.unread_count),
-    active: row.status === 'active',
+    active: row.status === 'active', archived: row.status === 'archived',
   };
 }
 

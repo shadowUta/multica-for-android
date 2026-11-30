@@ -16,7 +16,7 @@ import { dispatchKey } from './dispatch';
 import { IssueDetailScroll, type ReadingPlace } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
-import { ChatScreen, InboxScreen } from './PersonalScreens';
+import { ChatScreen, InboxScreen, type ChatHeader } from './PersonalScreens';
 import { createChatAccess, type WorkspaceChatAccess } from './chatAccess';
 import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
@@ -71,6 +71,7 @@ type WorkspaceHeader = {
   title: string;
   projectName?: string;
   backLabel?: string;
+  chat?: ChatHeader;
   dispatching: boolean;
   creating: boolean;
   createBusy: boolean;
@@ -112,6 +113,7 @@ function WorkspaceHub({
   const [page, setPage] = useState(restored?.page ?? 0);
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
   const [inboxComment, setInboxComment] = useState(restored?.inboxComment ?? '');
+  const [chatHeader, setChatHeader] = useState<ChatHeader>();
   const [chatSession, setChatSession] = useState(restored?.chatSession ?? '');
   const [runId, setRunId] = useState(restored?.runId ?? '');
   const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
@@ -374,10 +376,11 @@ function WorkspaceHub({
   const teamView = teamPage?.kind === 'runtime' ? 'runtime:' + teamPage.id :
     teamPage?.kind === 'agent' ? 'agent:' + teamPage.scope.agentId :
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
+  const chat = tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
   const pageTitle = creating ? '新建议题' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
-    tab === 'chat' ? chatSession ? '会话消息' : '聊天' :
+    tab === 'chat' ? chatSession ? chat?.title ?? '会话消息' : '聊天' :
     tab === 'devices' ? teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
       teamPage ? '设备详情' : '团队' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
@@ -398,10 +401,10 @@ function WorkspaceHub({
   // The scoped pages can unmount as directory access changes. The shell and account form stay mounted.
   useLayoutEffect(() => {
     onHeader({
-      scope, tab, title: pageTitle, projectName, backLabel: showBack ? backLabel : undefined,
+      scope, tab, chat, title: pageTitle, projectName, backLabel: showBack ? backLabel : undefined,
       dispatching, creating, createBusy, canCreate,
     });
-  }, [onHeader, scope, tab, pageTitle, projectName, showBack, backLabel, dispatching, creating, createBusy, canCreate]);
+  }, [onHeader, scope, tab, chat, pageTitle, projectName, showBack, backLabel, dispatching, creating, createBusy, canCreate]);
 
   return (
     <ReadingChoices.Provider value={readingChoices}>
@@ -485,7 +488,7 @@ function WorkspaceHub({
           }} />}
         {personalVisited.chat && <ChatScreen workspace={workspace} connection={connection} userId={userId}
           invalidation={invalidation} fontScale={fontScale} visible={tab === 'chat'}
-          sessionId={chatSession} onOpen={setChatSession} origin={origin} storageFor={storageFor} access={chatAccess} />}
+          onHeader={setChatHeader} sessionId={chatSession} onOpen={setChatSession} origin={origin} storageFor={storageFor} access={chatAccess} />}
         {tab === 'devices' && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
@@ -670,12 +673,17 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
             workspaceActions.current?.navigate(tab);
             if (!showingWorkspace) resumeWorkspace();
           } : undefined}
+          chat={showingWorkspace && header?.tab === 'chat' && header.backLabel ? {
+            back: <IconButton label={header.backLabel} icon={ArrowLeft} onPress={back} />,
+            status: header.chat?.status, refresh: header.chat?.refresh,
+            compact: (usableWidth < 560 || fontScale > 1.4) && !layout.canDock,
+          } : undefined}
           leading={showingWorkspace && header?.creating ?
             <IconButton label="关闭新建议题" icon={X} onPress={back} disabled={header.createBusy} /> : undefined}
           actions={showingWorkspace && header && <>
             {header.canCreate && <IconButton label="新建议题" icon={Plus} disabled={header.dispatching}
               onPress={() => workspaceActions.current?.createIssue()} />}
-            {header.backLabel && <IconButton label={header.backLabel} icon={ArrowLeft}
+            {header.backLabel && header.tab !== 'chat' && <IconButton label={header.backLabel} icon={ArrowLeft}
               disabled={header.dispatching} onPress={back} />}
           </>}>
           {pageContent}
