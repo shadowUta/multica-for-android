@@ -267,7 +267,9 @@ export class IssueDetailScroll extends Component<DetailProps, unknown, ReadingAn
         onTouchStart={() => { this.returnRow = undefined; }}
         onContentSizeChange={this.onContentSizeChange}
         onLayout={this.props.onNearEndChange && (() => {
-          if (this.nearEnd) this.scroll.current?.scrollToEnd({ animated: false });
+          // Loading the composer can resize the viewport after the transcript was restored.
+          if (this.returnRow || this.issueOffset) this.scrollToIssueOffset();
+          else if (this.nearEnd) this.scroll.current?.scrollToEnd({ animated: false });
         })}
         scrollEventThrottle={16} onScroll={(this.props.onOffsetChange || this.props.onNearEndChange) && (({ nativeEvent }) => {
           if (this.props.onNearEndChange && nativeEvent.contentSize && nativeEvent.layoutMeasurement) {
