@@ -16,10 +16,11 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   sameText: '请撰写不同的新消息。原发送仍待核对。',
 };
 
-export function ChatComposer({ delivery, active, archived, canSend, afterSent }: {
+export function ChatComposer({ delivery, active, archived, shortKeyboard, canSend, afterSent }: {
   delivery: ReturnType<typeof makeChatDelivery>;
   active: boolean;
   archived: boolean;
+  shortKeyboard: boolean;
   canSend: boolean;
   afterSent: () => void;
 }) {
@@ -98,9 +99,9 @@ export function ChatComposer({ delivery, active, archived, canSend, afterSent }:
   }
 
   const sendDisabled = busy || !canSend || !draft.trim();
-  return <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: '45%',
+  return <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
     borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}
-    contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 6, gap: 5 }}>
+    contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: shortKeyboard ? 0 : 6, gap: 5 }}>
     {result && messages[result] && <Text accessibilityLiveRegion="polite" style={styles.body}>{messages[result]}</Text>}
     {readError && <Text accessibilityRole="alert" style={styles.notice}>无法确认会话状态，消息未提交。</Text>}
     {storageError ? <>
@@ -124,7 +125,8 @@ export function ChatComposer({ delivery, active, archived, canSend, afterSent }:
           <TextInput accessibilityLabel="聊天消息" placeholder="聊天消息" placeholderTextColor={colors.muted}
             value={draft} editable={!busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
             selectionColor={colors.focus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-            style={[styles.input, focused && styles.inputFocused, { flex: 1, minHeight: 48, maxHeight: 104 }]}
+            style={[styles.input, focused && styles.inputFocused, { flex: 1, minHeight: 48, maxHeight: 104 },
+              shortKeyboard && { height: 48, paddingVertical: 0, includeFontPadding: false }]}
             onChangeText={(text) => setDraft(text.replaceAll('\0', ''))} />
           <Pressable accessibilityRole="button" accessibilityLabel={busy ? '正在处理…' : '发送消息'}
             accessibilityState={{ disabled: sendDisabled, busy }} disabled={sendDisabled} onPress={() => void act()}

@@ -277,14 +277,17 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
   const scroll = useRef<IssueDetailScroll>(null);
   const frame = useRef<View>(null);
   const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+  const [shortKeyboard, setShortKeyboard] = useState(false);
   const fitKeyboard = useCallback(() => {
     const keyboard = Keyboard.metrics();
+    // A landscape IME can leave only enough room for one header and one input row.
+    setShortKeyboard(!!keyboard && keyboard.screenY < 200);
     const bottom = frame.current?.getBoundingClientRect?.().bottom;
     setKeyboardOverlap(keyboard && bottom ? Math.max(0, bottom - keyboard.screenY) : 0);
   }, []);
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', fitKeyboard);
-    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardOverlap(0));
+    const hidden = Keyboard.addListener('keyboardDidHide', fitKeyboard);
     return () => { shown.remove(); hidden.remove(); };
   }, [fitKeyboard]);
   const [place] = useState<ChatPlace>(() => places.get(sessionId) ?? { pages: [], offsets: new Map(), atEnd: true });
@@ -315,7 +318,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
   const title = newest?.session.title;
   const state = newest?.session.active ? '进行中' : newest?.session.archived ? '已归档' : '';
   const participants = newest?.messages.some(message => message.role === 'assistant') ? '你与智能体' : '你';
-  const status = newest ? [participants, state].filter(Boolean).join(' · ') : undefined;
+  const status = newest && !shortKeyboard ? [participants, state].filter(Boolean).join(' · ') : undefined;
   useLayoutEffect(() => {
     onHeader?.({ id: sessionId, title, status, refresh: error ? undefined : refresh });
     return () => onHeader?.();
@@ -379,11 +382,11 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
       })}
       {cursor && <Button title="较新的消息" secondary onPress={() => changePage(pages.slice(0, -1))} />}
     </IssueDetailScroll> : <View style={styles.workspaceFrame} />}
-    {newest && (cursor || !nearEnd) ? <View style={{ alignSelf: 'center' }}>
+    {newest && !shortKeyboard && (cursor || !nearEnd) ? <View style={{ alignSelf: 'center' }}>
       <Button icon={ArrowDown} title="回到最新" secondary onPress={toLatest} />
     </View> : null}
     {newest && (delivery ? <ChatComposer delivery={delivery} active={newest.session.active} archived={newest.session.archived}
-      canSend={!error} afterSent={() => { toLatest(); void latest.refresh(); }} /> :
+      shortKeyboard={shortKeyboard} canSend={!error} afterSent={() => { toLatest(); void latest.refresh(); }} /> :
       <Text style={[styles.rowCaption, { paddingHorizontal: 16, paddingVertical: 8 }]}>聊天发送暂不可用。</Text>)}
   </View>;
 }

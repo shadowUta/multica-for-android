@@ -47,4 +47,3 @@ test('paging history keeps the composer and draft outside the transcript and ret
   expect(app.getByLabelText('聊天消息').props.value).toBe('待补充');
   expect(request.mock.calls.some(([, method]) => method === 'POST')).toBe(false);
 });
-

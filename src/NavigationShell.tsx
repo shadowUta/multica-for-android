@@ -154,14 +154,20 @@ export function NavigationShell({
     }} />;
   return (
     <View style={styles.workspaceFrame} testID="workspace-hub">
-      <View style={[styles.workspaceHeader, chat && { paddingVertical: 2 }]}>
+      <View style={[styles.workspaceHeader, chat && { paddingVertical: chat.status ? 2 : 0 }]}>
         {chat?.back ?? leading ?? menu}
+        {chat ? (
+          <View style={styles.headerText}>
+            <Text accessibilityRole="header" style={styles.workspaceTitle} numberOfLines={1}>{title}</Text>
+            {chat.status && <Text style={styles.headerSubtitle} numberOfLines={1}>{chat.status}</Text>}
+          </View>
+        ) : (
         <View style={styles.headerText}>
-          <Text accessibilityRole="header" style={styles.workspaceTitle} numberOfLines={chat ? 1 : undefined}>{title}</Text>
-          {chat?.status && <Text style={styles.headerSubtitle} numberOfLines={1}>{chat.status}</Text>}
-          {!chat && workspaceName && <Text style={styles.headerSubtitle} numberOfLines={1}>{workspaceName}</Text>}
+          <Text accessibilityRole="header" style={styles.workspaceTitle}>{title}</Text>
+          {workspaceName && <Text style={styles.headerSubtitle} numberOfLines={1}>{workspaceName}</Text>}
           {projectName && <Text style={styles.headerSubtitle} numberOfLines={2}>{projectName}</Text>}
         </View>
+        )}
         {chat && !chat.compact && chat.refresh && <IconButton label="刷新消息" icon={RefreshCw} onPress={chat.refresh} />}
         {chat && menu}
         {actions}
