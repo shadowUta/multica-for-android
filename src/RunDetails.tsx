@@ -2,7 +2,7 @@ import { ReadingBody } from './ReadingBody';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { type HostInstance, View } from 'react-native';
 import { AuthError } from './auth';
-import { Button, ReadStatus, Text, ThemeContext } from './controls';
+import { Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { RunOutputParagraphContext } from './IssueDetailScroll';
 import { loadRunMessages, type Run } from './issues';
 import { isAccessError, useRead } from './useRead';
@@ -120,7 +120,7 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation, veri
     <View style={styles.detailSection}>
       <Text accessibilityRole="header" style={styles.name}>运行输出</Text>
       <ReadStatus {...messages} label="输出" onRefresh={() => void messages.refresh()} />
-      {visible?.length === 0 && <Text style={styles.body}>暂无运行消息。</Text>}
+      {visible?.length === 0 && <EmptyState>暂无运行消息。</EmptyState>}
       {!!visible?.length && <Text style={styles.body}>
         已显示 {Math.min(visibleCount, visible.length)} / {visible.length} 条消息
       </Text>}
@@ -147,8 +147,11 @@ export function RunDetails({ run, selectedRuntimeId, devices, connection, worksp
         invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} onOutputDenied={onOutputDenied}
         accessLost={accessLost}>
         {summary}
-        {run && <View style={styles.detailSection}>
-          <Text accessibilityRole="header" style={styles.name}>运行状态 · {runStatusName(run.status)}</Text>
+        {run && <View style={styles.detailSummary}>
+          <Text accessibilityRole="header" style={[styles.name,
+            run.status === 'completed' && styles.positiveStatus, run.status === 'failed' && styles.errorStatus]}>
+            运行状态 · {runStatusName(run.status)}
+          </Text>
           <Text selectable style={styles.body}>Run ID {run.id}</Text>
           {!!run.agentId && <Text selectable style={styles.body}>智能体 ID {run.agentId}</Text>}
           {!!selectedRuntimeId && <Text selectable style={styles.body}>提交时所选 Runtime {selectedRuntimeId}</Text>}
@@ -162,8 +165,10 @@ export function RunDetails({ run, selectedRuntimeId, devices, connection, worksp
           {!!selectedRuntimeId && !!run.runtimeId && run.runtimeId !== selectedRuntimeId && (
             <Text accessibilityRole="alert" style={styles.notice}>运行记录中的 Runtime 与提交时选择的设备不同。</Text>
           )}
-          {!!run.startedAt && <Text style={styles.body}>开始 {run.startedAt}</Text>}
-          {!!run.completedAt && <Text style={styles.body}>结束 {run.completedAt}</Text>}
+          {(!!run.startedAt || !!run.completedAt) && <View style={styles.rowMeta}>
+            {!!run.startedAt && <Text style={styles.rowCaption}>开始 {run.startedAt}</Text>}
+            {!!run.completedAt && <Text style={styles.rowCaption}>结束 {run.completedAt}</Text>}
+          </View>}
           {!!run.retryOf && <Text selectable style={styles.body}>服务端重试自 {run.retryOf}</Text>}
           {!!run.reason && <Text selectable style={styles.label}>失败原因 {run.reason}</Text>}
           {!!run.error && <View style={styles.notice}><ReadingBody log source={run.error} label="运行错误" item={`error:${run.id}`} /></View>}

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
 import { AuthError } from './auth';
-import { Button, ReadStatus, Text, ThemeContext } from './controls';
+import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { RunDetails, runStatusName, useRunAccess } from './RunDetails';
 import { getTeamAgent, listTeamAgentRuns, loadTeamRun, type TeamAgentScope, type TeamRunTarget } from './team';
 import { isAccessError, isRetryableReadError, useRead } from './useRead';
@@ -25,12 +25,12 @@ function TeamRow({ title, caption, label, disabled, onPress }: {
 }) {
   const { styles } = useContext(ThemeContext);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}
+    <ActionPressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}
       disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [styles.listRow, pressed && styles.pressed, disabled && styles.disabled]}>
+      style={({ pressed }) => [styles.listRow, pressed && styles.navigationPressed, disabled && styles.disabled]}>
       <Text style={styles.rowTitle}>{title}</Text>
       {!!caption && <Text style={styles.rowCaption}>{caption}</Text>}
-    </Pressable>
+    </ActionPressable>
   );
 }
 
@@ -57,10 +57,10 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
     const agents = devices?.agents.filter((entry) => !page || entry.runtimeId === runtimeId) ?? [];
     content = <>
       {status}
-      {!page && devices && <>
+      {!page && devices && <View style={styles.field}>
         <Text accessibilityRole="header" style={styles.name}>运行设备</Text>
-        {devices.runtimes.length === 0 && <Text style={styles.body}>此工作区暂无可见的运行设备。</Text>}
-        <View style={styles.rowGroup}>
+        {devices.runtimes.length === 0 && <EmptyState>此工作区暂无可见的运行设备。</EmptyState>}
+        {!!devices.runtimes.length && <View style={styles.rowGroup}>
           {devices.runtimes.map((item) => {
             const bound = devices.agents.filter((agent) => agent.runtimeId === item.id);
             const bindings = bound.map((agent) => agent.name).join('、') || '暂无可见的绑定智能体';
@@ -68,11 +68,11 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
               label={`${item.name} · ${runtimeStatus(item)} · ${bindings}`} disabled={!canRead}
               onPress={() => open({ kind: 'runtime', id: item.id })} />;
           })}
-        </View>
-      </>}
+        </View>}
+      </View>}
       {page && runtime && <View style={styles.detailSummary}>
         <Text accessibilityRole="header" style={styles.detailTitle}>{runtime.name}</Text>
-        <Text style={styles.label}>{runtimeStatus(runtime)}</Text>
+        <Text style={[styles.rowCaption, runtime.status === 'online' && styles.positiveStatus]}>{runtimeStatus(runtime)}</Text>
         <Text selectable style={styles.body}>Runtime ID {runtime.id}</Text>
         {runtime.selectable ? <>
           {!!runtime.device && <Text style={styles.body}>{runtime.device}</Text>}
@@ -80,14 +80,14 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
           <Text style={styles.body}>从当前可见的绑定智能体查看此设备的议题运行。</Text>
         </> : <Text style={styles.notice}>当前账号只能查看此设备的目录信息。</Text>}
       </View>}
-      {devices && (!page || runtime?.selectable) && <>
+      {devices && (!page || runtime?.selectable) && <View style={styles.field}>
         <Text accessibilityRole="header" style={styles.name}>{page ? '绑定的智能体' : '智能体'}</Text>
-        {agents.length === 0 && <Text style={styles.body}>{page ? '暂无可见的绑定智能体。' : '此工作区暂无可见的智能体。'}</Text>}
-        <View style={styles.rowGroup}>
+        {agents.length === 0 && <EmptyState>{page ? '暂无可见的绑定智能体。' : '此工作区暂无可见的智能体。'}</EmptyState>}
+        {!!agents.length && <View style={styles.rowGroup}>
           {agents.map((item) => <TeamRow key={item.id} title={item.name} disabled={!canRead}
             onPress={() => openAgent(item.id)} />)}
-        </View>
-      </>}
+        </View>}
+      </View>}
     </>;
   } else if (page.kind === 'run' && (canRead || temporarilyUnavailable)) {
     const key = JSON.stringify([reads.workspace.id, reads.workspace.slug, reads.userId, page.scope.agentId,
@@ -138,14 +138,14 @@ function TeamAgent({ workspace, userId, connection, invalidation, page, open, ch
         ? '仅显示服务端运行记录中设备匹配的议题运行。'
         : '仅显示当前账号可访问的议题运行。'}</Text>
       {data.bindingChanged && <Text style={styles.notice}>读取期间智能体的设备绑定已变更。</Text>}
-      {data.runs.length === 0 && <Text style={styles.body}>本页暂无可见的议题运行。</Text>}
-      <View style={styles.rowGroup}>
+      {data.runs.length === 0 && <EmptyState>本页暂无可见的议题运行。</EmptyState>}
+      {!!data.runs.length && <View style={styles.rowGroup}>
         {data.runs.map((item) => <TeamRow key={item.id} title={runStatusName(item.status)}
           label={`查看运行 ${item.id} · ${runStatusName(item.status)}`}
           caption={`${item.identifier || item.id}${item.createdAt ? ' · ' + new Date(item.createdAt).toLocaleString() : ''}`}
           disabled={!!snapshot.error} onPress={() => open({ kind: 'run', scope,
             target: { id: item.id, issueId: item.issueId, projectId: item.projectId } })} />)}
-      </View>
+      </View>}
     </>}
     <View style={styles.actions}>
       {cursors.length > 1 && <Button title="上一页运行" secondary

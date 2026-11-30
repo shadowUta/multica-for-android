@@ -103,11 +103,13 @@ function LoginForm({ session, busy, origin, notice, onEdit }: {
           onSubmitEditing={() => { if (emailReady && !busy) void send(); }}
         />
         <Button icon={Mail} title="发送验证码" testID="send-code" onPress={() => void send()} disabled={busy || !emailReady} />
-        <Button title="输入已收到的验证码" secondary disabled={busy || !emailReady}
-          onPress={() => {
-            Keyboard.dismiss();
-            setChallenge({ email: canonicalEmail, sent: false });
-          }} />
+        <View style={styles.actions}>
+          <Button title="输入已收到的验证码" secondary disabled={busy || !emailReady}
+            onPress={() => {
+              Keyboard.dismiss();
+              setChallenge({ email: canonicalEmail, sent: false });
+            }} />
+        </View>
       </View>
     </>
   );

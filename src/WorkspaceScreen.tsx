@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import Plus from 'lucide-react-native/icons/plus';
 import X from 'lucide-react-native/icons/x';
-import { Button, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
+import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { allowsCommentReceipts } from './commentDeployment';
@@ -413,7 +413,7 @@ function WorkspaceHub({
           invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
           style={[styles.workspaceFrame, !searchVisible && styles.hiddenPane]}
-          contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+          contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
             if (showingWorkspace && searchVisible) {
               searchOffset.current = nativeEvent.contentOffset.y;
@@ -432,18 +432,21 @@ function WorkspaceHub({
         {tab === 'issues' && (
           <ScrollView ref={listScroll} testID="issue-list-pane"
             style={[split ? [styles.splitList, { width: listWidth }] : styles.workspaceFrame, !listVisible && styles.hiddenPane]}
-            contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+            contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
               if (showingWorkspace && listVisible) {
                 listOffset.current = nativeEvent.contentOffset.y;
                 if (navigation?.detail) navigation.detail.listY = listOffset.current;
               }
             }}>
-            {projectId !== '' && <View style={styles.form}>
-              <Button title="全部议题" secondary disabled={dispatching} onPress={() => browseIssues('')} />
+            {projectId !== '' && <View style={styles.field}>
+              <View style={styles.actions}>
+                <Button title="全部议题" secondary disabled={dispatching} onPress={() => browseIssues('')} />
+                {projectAvailable && <Button title={board ? '切换到列表' : '切换到看板'} secondary
+                  disabled={dispatching || !!project.error}
+                  onPress={() => { Keyboard.dismiss(); resetListScroll(); setBoard(!board); }} />}
+              </View>
               <ReadStatus {...project} label="项目" onRefresh={() => void project.refresh()} />
-              {projectAvailable && <Button title={board ? '切换到列表' : '切换到看板'} secondary disabled={dispatching || !!project.error}
-                onPress={() => { Keyboard.dismiss(); resetListScroll(); setBoard(!board); }} />}
             </View>}
             {projectAvailable && board && projectId !== '' && <ProjectBoard key={projectId}
               workspace={workspace} connection={connection} projectId={projectId} invalidation={invalidation}
@@ -461,7 +464,7 @@ function WorkspaceHub({
         {issueId && projectAvailable && (
           <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale} returnOffset={returnOffset}
             returnPlace={!runId && returnOffset ? issueBeforeRun.current : undefined}
-            style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
+            style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
               runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
@@ -490,7 +493,7 @@ function WorkspaceHub({
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
             returnOffset={teamVisit?.y ?? teamCatalogY.current}
-            style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.devicePane]}>
+            style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
             <TeamScreen key={teamView + (teamPage?.kind === 'run' ? ':' + teamPage.target.id : '')}
               workspace={workspace} connection={connection} userId={userId} catalog={devices}
               invalidation={invalidation} page={teamPage} open={openTeam} changePage={changeTeamPage} />
@@ -646,16 +649,25 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
     },
   };
   const pageContent = accountOpen ? account?.content(resumeWorkspace) : pickerOpen && (
-    <ScrollView style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
-      <Button title={activeWorkspace && pickerReturn === 'workspace' ? '返回工作区' : '返回账号'}
-        secondary onPress={back} />
+    <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
+      <View style={styles.actions}>
+        <Button title={activeWorkspace && pickerReturn === 'workspace' ? '返回工作区' : '返回账号'}
+          secondary onPress={back} />
+      </View>
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {selected && snapshot.data && !workspace && <Text accessibilityRole="alert" style={styles.notice}>
         当前账号无权访问，或资源已移除。
       </Text>}
-      {snapshot.data?.length === 0 && <Text style={styles.body}>当前账号暂无可访问的工作区。</Text>}
-      {snapshot.data?.map((item) => <Button key={item.id} title={item.name} secondary
-        disabled={!!snapshot.error} onPress={() => choose(item.id)} />)}
+      {snapshot.data?.length === 0 && <EmptyState>当前账号暂无可访问的工作区。</EmptyState>}
+      {!!snapshot.data?.length && <View style={styles.rowGroup}>
+        {snapshot.data.map((item) => <ActionPressable key={item.id} accessibilityRole="button"
+          accessibilityLabel={item.name} accessibilityState={{ selected: item.id === selected, disabled: !!snapshot.error }}
+          disabled={!!snapshot.error} onPress={() => choose(item.id)}
+          style={({ pressed }) => [styles.listRow, item.id === selected && styles.selectedRow,
+            pressed && styles.navigationPressed, !!snapshot.error && styles.disabled]}>
+          <Text style={styles.rowTitle}>{item.name}</Text>
+        </ActionPressable>)}
+      </View>}
     </ScrollView>
   );
 

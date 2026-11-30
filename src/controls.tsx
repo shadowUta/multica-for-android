@@ -1,6 +1,7 @@
-import { createContext, useContext, type Ref } from 'react';
-import { Pressable, StyleSheet, Text as NativeText, type TextProps, View } from 'react-native';
+import { createContext, useContext, useState, type ReactNode, type Ref } from 'react';
+import { Pressable, type PressableProps, StyleSheet, Text as NativeText, type TextProps, View } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import { previewTheme } from './theme';
 
 export const ThemeContext = createContext(previewTheme.light);
@@ -31,17 +32,26 @@ export function UiIcon({ icon: Icon, color, size = 20 }: { icon: LucideIcon; col
   );
 }
 
+export function ActionPressable({ style, onFocus, onBlur, ...props }: PressableProps & { ref?: Ref<View> }) {
+  const { styles } = useContext(ThemeContext);
+  const [focused, setFocused] = useState(false);
+  return <Pressable {...props}
+    onFocus={(event) => { setFocused(true); onFocus?.(event); }}
+    onBlur={(event) => { setFocused(false); onBlur?.(event); }}
+    style={(state) => [typeof style === 'function' ? style(state) : style, focused && styles.focusedControl]} />;
+}
+
 export function IconButton({ icon, label, onPress, expanded, disabled, testID, ref }: {
   icon: LucideIcon; label: string; onPress: () => void; expanded?: boolean; disabled?: boolean;
   testID?: string; ref?: Ref<View>;
 }) {
   const { colors, styles } = useContext(ThemeContext);
   return (
-    <Pressable ref={ref} testID={testID} accessibilityRole="button" accessibilityLabel={label}
+    <ActionPressable ref={ref} testID={testID} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.iconButton, pressed && styles.navigationPressed, disabled && styles.disabled]}>
       <UiIcon icon={icon} color={colors.text} />
-    </Pressable>
+    </ActionPressable>
   );
 }
 
@@ -50,6 +60,7 @@ export function Button({ title, onPress, disabled, secondary, testID, accessibil
   accessibilityLabel?: string; icon?: LucideIcon; expanded?: boolean; ref?: Ref<View>;
 }) {
   const { colors, styles } = useContext(ThemeContext);
+  const [focused, setFocused] = useState(false);
   return (
     <Pressable
       ref={ref}
@@ -58,10 +69,12 @@ export function Button({ title, onPress, disabled, secondary, testID, accessibil
       accessibilityState={{ disabled: !!disabled, expanded }}
       disabled={disabled}
       onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       testID={testID}
       style={({ pressed }) => [
         styles.button, secondary && styles.buttonSecondary, icon && styles.buttonWithIcon,
-        pressed && styles.pressed, disabled && styles.disabled,
+        pressed && styles.pressed, focused && styles.focusedControl, disabled && styles.disabled,
       ]}
     >
       {icon && <UiIcon icon={icon} size={17} color={secondary ? colors.text : colors.onPrimary} />}
@@ -70,23 +83,34 @@ export function Button({ title, onPress, disabled, secondary, testID, accessibil
   );
 }
 
-export function ReadStatus({ error, loading, updated, onRefresh, label }: {
+export function EmptyState({ children }: { children: ReactNode }) {
+  const { styles } = useContext(ThemeContext);
+  return <Text accessibilityLiveRegion="polite" style={[styles.body, styles.emptyState]}>{children}</Text>;
+}
+
+export function ReadStatus({ error, loading, updated, onRefresh, label, summary }: {
   error?: string; loading: boolean; updated: number; onRefresh: () => void;
-  label?: string;
+  label?: string; summary?: string;
 }) {
   const { styles } = useContext(ThemeContext);
   const accessLost = error === 'forbidden' || error === 'missing';
   return (
-    <View style={styles.field}>
+    <View style={styles.readStatus}>
       {error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
         {accessLost ? '当前账号无权访问，或资源已移除。' :
           error === 'network' ? '手机无法连接服务。' : '无法读取数据，请检查服务或稍后重试。'}
         {updated ? ' 下方为上次获取的数据。' : ''}
       </Text>}
       <View style={styles.syncRow}>
-        {updated > 0 && <Text style={styles.body}>上次同步 {new Date(updated).toLocaleTimeString()}</Text>}
-        <Button title={loading ? `正在刷新${label ?? ''}…` : `刷新${label ?? ''}`}
-          secondary disabled={loading} onPress={onRefresh} />
+        <View style={styles.syncSummary}>
+          {summary && <Text accessibilityLiveRegion="polite" style={styles.label}>{summary}</Text>}
+          {loading && !updated && !error && <Text accessibilityLiveRegion="polite" style={styles.rowCaption}>
+            正在读取{label ?? '数据'}…
+          </Text>}
+          {updated > 0 && <Text style={styles.rowCaption}>上次同步 {new Date(updated).toLocaleTimeString()}</Text>}
+        </View>
+        <IconButton icon={RefreshCw} label={loading ? `正在刷新${label ?? ''}…` : `刷新${label ?? ''}`}
+          disabled={loading} onPress={onRefresh} />
       </View>
     </View>
   );

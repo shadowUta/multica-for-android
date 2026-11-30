@@ -18,8 +18,8 @@ import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
 import Users from 'lucide-react-native/icons/users';
 import X from 'lucide-react-native/icons/x';
-import { IconButton, Text, ThemeContext, UiIcon } from './controls';
-import { handOffSidebarFocus } from './sidebarFocus';
+import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
+import { handOffSidebarFocus, restoreScreenReaderFocus } from './sidebarFocus';
 
 export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat';
 export const sidebarWidth = 240;
@@ -47,13 +47,13 @@ function NavigationRow({ title, icon, selected, disabled, onPress }: {
 }) {
   const { colors, styles } = useContext(ThemeContext);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected, disabled }}
+    <ActionPressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected, disabled }}
       onPress={onPress} disabled={disabled}
       style={({ pressed }) => [styles.navigationRow, selected && styles.navigationSelected,
         pressed && styles.navigationPressed, disabled && styles.disabled]}>
       <UiIcon icon={icon} color={selected ? colors.focus : colors.muted} />
       <Text style={styles.navigationTitle}>{title}</Text>
-    </Pressable>
+    </ActionPressable>
   );
 }
 
@@ -97,9 +97,7 @@ export function NavigationShell({
 
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
-    requestAnimationFrame(() => {
-      if (menuButton.current) AccessibilityInfo.sendAccessibilityEvent?.(menuButton.current, 'focus');
-    });
+    if (menuButton.current) restoreScreenReaderFocus(menuButton.current);
   }, []);
 
   useEffect(() => {
@@ -139,6 +137,7 @@ export function NavigationShell({
       </View>
     </ScrollView>
   );
+  const context = [workspaceName, projectName].filter(Boolean).join(' · ');
   const menuLabel = canDock ? (docked ? '收起侧栏' : '展开侧栏') : '打开导航';
   return (
     <View style={styles.workspaceFrame} testID="workspace-hub">
@@ -153,8 +152,7 @@ export function NavigationShell({
           }} />}
         <View style={styles.headerText}>
           <Text accessibilityRole="header" style={styles.workspaceTitle}>{title}</Text>
-          {workspaceName && <Text style={styles.headerSubtitle} numberOfLines={1}>{workspaceName}</Text>}
-          {projectName && <Text style={styles.headerSubtitle} numberOfLines={2}>{projectName}</Text>}
+          {!!context && <Text style={styles.headerSubtitle} numberOfLines={3}>{context}</Text>}
         </View>
         {actions}
       </View>

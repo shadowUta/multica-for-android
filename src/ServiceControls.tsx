@@ -3,7 +3,7 @@ import { TextInput, View, type TextInputProps } from 'react-native';
 import Check from 'lucide-react-native/icons/check';
 import Pencil from 'lucide-react-native/icons/pencil';
 import type { AuthError } from './auth';
-import { Button, Text, ThemeContext } from './controls';
+import { Button, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 
 const messages: Record<AuthError['kind'], string> = {
   address: '请输入 HTTPS 服务源地址，例如 https://multica.example.com，地址无需路径。',
@@ -25,6 +25,7 @@ const messages: Record<AuthError['kind'], string> = {
 export function Field({ label, onFocus, onBlur, ...input }: TextInputProps & { label: string }) {
   const { colors, styles } = useContext(ThemeContext);
   const [focused, setFocused] = useState(false);
+  const textStyle = useWorkspaceTextStyle([styles.input, focused && styles.inputFocused], input.allowFontScaling);
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
@@ -36,7 +37,7 @@ export function Field({ label, onFocus, onBlur, ...input }: TextInputProps & { l
         cursorColor={colors.focus}
         onFocus={(event) => { setFocused(true); onFocus?.(event); }}
         onBlur={(event) => { setFocused(false); onBlur?.(event); }}
-        style={[styles.input, focused && styles.inputFocused]}
+        {...textStyle}
       />
     </View>
   );

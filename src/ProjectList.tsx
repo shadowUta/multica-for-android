@@ -1,6 +1,6 @@
 import { useCallback, useContext, useRef } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
-import { Button, ReadStatus, Text, ThemeContext } from './controls';
+import { ScrollView, View } from 'react-native';
+import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { listProjects } from './projects';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
@@ -22,25 +22,25 @@ export function ProjectList({ workspace, connection, invalidation, onSelect, off
   }
 
   return (
-    <ScrollView ref={scroll} testID="project-list-pane" style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}
+    <ScrollView ref={scroll} testID="project-list-pane" style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}
       keyboardShouldPersistTaps="handled">
       <View style={styles.form}>
         <ReadStatus {...snapshot} label="项目" onRefresh={() => void snapshot.refresh()} />
-        {projects?.length === 0 && <Text style={styles.body}>
+        {projects?.length === 0 && <EmptyState>
           {offset === 0 ? '此工作区暂无可访问的项目。' : '这一页没有项目。'}
-        </Text>}
+        </EmptyState>}
         {!!projects?.length && <View style={styles.rowGroup}>
           {projects.map((project) => (
-            <Pressable key={project.id} accessibilityRole="button"
+            <ActionPressable key={project.id} accessibilityRole="button"
               accessibilityLabel={`${project.title} · ${project.private ? '私有项目' : '项目'} · ${project.id}`}
               accessibilityState={{ disabled: !!snapshot.error }} disabled={!!snapshot.error}
               onPress={() => onSelect(project.id)}
-              style={({ pressed }) => [styles.listRow, pressed && styles.pressed, !!snapshot.error && styles.disabled]}>
+              style={({ pressed }) => [styles.listRow, styles.roomyRow, pressed && styles.navigationPressed, !!snapshot.error && styles.disabled]}>
               <Text style={styles.rowTitle}>{project.title}</Text>
               <Text style={styles.rowCaption}>
                 {project.private ? '私有项目 · ' : ''}{project.id}
               </Text>
-            </Pressable>
+            </ActionPressable>
           ))}
         </View>}
         {(offset > 0 || nextOffset !== undefined) && <View style={styles.actions}>

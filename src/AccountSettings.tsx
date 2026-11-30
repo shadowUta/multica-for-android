@@ -60,7 +60,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
               <View style={styles.account}>
                 <UiIcon icon={UserRound} color={colors.muted} />
                 <View style={styles.accountDetails}>
-                  <Text style={styles.name}>{user.name || user.email}</Text>
+                  <Text accessibilityRole="header" style={styles.name}>{user.name || user.email}</Text>
                   {!!user.name && user.email !== user.name && <Text style={styles.body}>{user.email}</Text>}
                 </View>
               </View>
@@ -69,10 +69,10 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
                 <Button title="查看工作区" icon={ArrowRight} disabled={busy} onPress={openWorkspace} />
                 {notice && notice !== 'address' && notice !== 'sessionChange' &&
                   <Button title="重试检查" secondary disabled={busy} onPress={() => { void session.refresh(true); }} />}
-                <View style={styles.accountActions}>
-                  <Button title="退出登录" icon={LogOut} testID="logout" secondary disabled={busy}
-                    onPress={() => { void session.logout(); }} />
-                </View>
+              </View>
+              <View style={[styles.accountActions, styles.actions]}>
+                <Button title="退出登录" icon={LogOut} testID="logout" secondary disabled={busy}
+                  onPress={() => { void session.logout(); }} />
               </View>
             </>
           )}
