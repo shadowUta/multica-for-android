@@ -86,6 +86,22 @@ function summaryText({ token, children, extraCellText }: ReadingNode): string {
   }
 }
 
+export function inlineAnnotation({ token, children }: ReadingNode): string {
+  if (token.type === 'image') return [token.content, token.attrGet('src')].filter(Boolean).join(' · ');
+  if (token.type !== 'link_open') return '';
+  const href = token.attrGet('href');
+  return href && (children.length !== 1 || children[0].token.content !== href) ? ' (' + href + ')' : '';
+}
+
+function hasRenderedText(node: ReadingNode): boolean {
+  const { token, children } = node;
+  if (token.type === 'softbreak' || token.type === 'hardbreak') return false;
+  const annotation = inlineAnnotation(node);
+  if (token.type === 'image') return !!annotation.trim();
+  if (annotation) return true;
+  return children.length ? children.some(hasRenderedText) : !!token.content.trim();
+}
+
 // Follow the same order as the text rendered by ReadingBody.
 export function firstReadableNode(nodes: ReadingNode[]): ReadingNode | undefined {
   for (const node of nodes) {
@@ -96,7 +112,7 @@ export function firstReadableNode(nodes: ReadingNode[]): ReadingNode | undefined
     switch (node.token.type) {
       case 'heading_open': case 'paragraph_open': case 'th_open': case 'td_open':
       case 'fence': case 'code_block':
-        if (summaryText(node).trim()) return node;
+        if (hasRenderedText(node)) return node;
         break;
       default: {
         const child = firstReadableNode(node.children);

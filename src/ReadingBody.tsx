@@ -3,13 +3,14 @@ import { AccessibilityInfo, ScrollView, Text as Span, View, type HostInstance } 
 import { Button, Text, ThemeContext } from './controls';
 import { FocusIssueContentContext } from './IssueDetailScroll';
 import { restoreScreenReaderFocus } from './sidebarFocus';
-import { firstReadableNode, logPreview, markdownSummary, previewBlocks, readMarkdown, type ReadingNode } from './reading';
+import { firstReadableNode, inlineAnnotation, logPreview, markdownSummary, previewBlocks, readMarkdown, type ReadingNode } from './reading';
 
 // Owned by the mounted account/workspace. Only expansion choices are retained.
 export const ReadingChoices = createContext<Set<string> | undefined>(undefined);
 
 function inline(nodes: ReadingNode[], styles: ContextType<typeof ThemeContext>['styles']): ReactNode[] {
-  return nodes.map(({ token, children }, index) => {
+  return nodes.map((node, index) => {
+    const { token, children } = node;
     const inside = () => inline(children, styles);
     switch (token.type) {
       case 'softbreak': case 'hardbreak': return '\n';
@@ -17,12 +18,8 @@ function inline(nodes: ReadingNode[], styles: ContextType<typeof ThemeContext>['
       case 'em_open': return <Span key={index} style={{ fontStyle: 'italic' }}>{inside()}</Span>;
       case 's_open': return <Span key={index} style={{ textDecorationLine: 'line-through' }}>{inside()}</Span>;
       case 'code_inline': return <Span key={index} style={styles.inlineCode}>{token.content}</Span>;
-      case 'link_open': {
-        const href = token.attrGet('href') ?? '';
-        const showAddress = children.length !== 1 || children[0].token.content !== href;
-        return <Span key={index} style={styles.readingLink}>{inside()}{showAddress && href ? ' (' + href + ')' : ''}</Span>;
-      }
-      case 'image': return [token.content, token.attrGet('src')].filter(Boolean).join(' · ');
+      case 'link_open': return <Span key={index} style={styles.readingLink}>{inside()}{inlineAnnotation(node)}</Span>;
+      case 'image': return inlineAnnotation(node);
       default: return children.length ? inside() : token.content;
     }
   });

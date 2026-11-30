@@ -55,6 +55,29 @@ test.each([
   expect(restore).toHaveBeenLastCalledWith(focused(collapsedText, '展开全文 · 回复'));
 });
 
+test.each([
+  ['![](diagram.png)', 'diagram.png'],
+  ['[](https://example.test/path)', '(https://example.test/path)'],
+])('restores disclosure focus to the visible address in %s', async (inlineSource, visibleText) => {
+  jest.mocked(AccessibilityInfo.isScreenReaderEnabled).mockResolvedValue(true);
+  const restore = jest.mocked(restoreScreenReaderFocus);
+  restore.mockClear();
+  const source = [inlineSource, ...Array(8).fill('---')].join('\n\n');
+  const app = render(<FocusIssueContentContext.Provider value={() => true}>
+    <ReadingBody item="address" label="回复" source={source} />
+  </FocusIssueContentContext.Provider>);
+
+  for (const [index, action] of ['展开全文 · 回复', '收起 · 回复'].entries()) {
+    fireEvent.press(app.getByRole('button', { name: action }));
+    await waitFor(() => expect(restore).toHaveBeenCalledTimes(index + 1));
+    expect(app.getByText(visibleText)).toBeTruthy();
+    expect(restore).toHaveBeenLastCalledWith(expect.objectContaining({
+      props: expect.objectContaining({ selectable: true }),
+    }));
+  }
+  expect(markdownSummary(readMarkdown(source), 80)).toBe('');
+});
+
 test('short Markdown, mixed text and an unfinished fence are readable without disclosure', () => {
   const app = render(<ReadingBody item="a" source={'## 标题\n\n**加粗**与 *Android*\n\n```\n  raw **text**'} />);
   expect(app.getByRole('header', { name: '标题' })).toBeTruthy();
