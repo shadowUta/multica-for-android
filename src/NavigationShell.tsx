@@ -19,7 +19,7 @@ import Settings from 'lucide-react-native/icons/settings';
 import Users from 'lucide-react-native/icons/users';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
-import { handOffSidebarFocus } from './sidebarFocus';
+import { handOffSidebarFocus, restoreScreenReaderFocus } from './sidebarFocus';
 
 export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat';
 export const sidebarWidth = 240;
@@ -97,9 +97,7 @@ export function NavigationShell({
 
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
-    requestAnimationFrame(() => {
-      if (menuButton.current) AccessibilityInfo.sendAccessibilityEvent?.(menuButton.current, 'focus');
-    });
+    if (menuButton.current) restoreScreenReaderFocus(menuButton.current);
   }, []);
 
   useEffect(() => {
