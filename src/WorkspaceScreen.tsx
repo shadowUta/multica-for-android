@@ -11,7 +11,7 @@ import X from 'lucide-react-native/icons/x';
 import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
 import { CreateIssueScreen } from './CreateIssueScreen';
-import { allowsCommentReceipts } from './commentDeployment';
+import { allowsCommentReceipts, allowsLocalCommentContract } from './commentDeployment';
 import { dispatchKey } from './dispatch';
 import { IssueDetailScroll, type ReadingPlace } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
@@ -473,7 +473,7 @@ function WorkspaceHub({
               runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
               invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
-              openCommentStorage={allowsCommentReceipts(origin, workspace.id) ? openCommentStorage : undefined}
+              openCommentStorage={allowsCommentReceipts(origin, workspace.id) || allowsLocalCommentContract(origin, workspace.id, issueId) ? openCommentStorage : undefined}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
               discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}
               resources={{ open: resourcesOpen, disabled: dispatching, onIssue: openRelated,

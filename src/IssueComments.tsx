@@ -3,7 +3,7 @@ import Reply from 'lucide-react-native/icons/reply';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
-import { readCommentAttempts, recoverComment, verifyCommentMember, type CommentDelivery } from './commentDelivery';
+import { readCommentAttempts, recoverComment, usesLocalContract, verifyCommentMember, type CommentDelivery } from './commentDelivery';
 import { listComments, locateDiscussionComment, readReplyParent, type CommentCursor, type DiscussionComment, type DiscussionPage } from './comments';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
@@ -121,7 +121,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     previewScope?.onRetry();
   }
 
-  async function checkReceipt(key: string) {
+  async function checkReceipt(key: string, action: 'receipt' | 'confirm' = 'receipt') {
     if (!delivery || !refreshIssue || recovery.current || activeCompose.current ||
         !pendingAttempts?.some((attempt) => attempt.key === key)) return;
     const ticket = {};
@@ -136,7 +136,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         if (currentIssue.id !== issueId || (currentIssue.projectId ?? null) !== delivery.issueProjectId) {
           throw new AuthError('sessionChange');
         }
-      }, current);
+      }, current, action);
       if (outcome && current()) {
         sent();
         await outcome.acknowledge();
@@ -144,7 +144,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     } catch (error) {
       if (current()) {
         const kind = error instanceof AuthError ? error.kind : 'protocol';
-        const text = kind === 'missing' ? '服务没有可读回执，可能已过期。发送结果仍无法确认。' :
+        const text = action === 'confirm' ? '再次确认未取得可核对的结果。原草稿和发送记录已保留。' : kind === 'missing' ? '服务没有可读回执，可能已过期。发送结果仍无法确认。' :
           kind === 'forbidden' ? '当前权限无法读取回执。发送结果仍无法确认。' :
           '暂时无法核对回执。发送结果仍无法确认。';
         setNotice({ view: previewView, text });
@@ -186,12 +186,14 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
           {pendingAttempts.length === 1 ? '有一条评论发送结果待核对。核对仅查询回执。' : '有多条评论发送结果待核对。核对仅查询回执。'}
         </Text>
         {pendingAttempts.map((attempt, index) => <View key={attempt.key} style={styles.rowDetails}>
-          {pendingAttempts.length > 1 && <Text style={styles.body}>
-            {attempt.parentId ? '回复' : '评论'} · {attempt.content.trim().slice(0, 80)}
+          {(pendingAttempts.length > 1 || usesLocalContract(delivery)) && <Text style={styles.body}>
+            {attempt.parentId ? '回复' : '评论'} · {attempt.content.trim().slice(0, 80)}{usesLocalContract(delivery) && attempt.parentId ? ' · 父评论 ' + attempt.parentId : ''}
           </Text>}
           <Button title={checking ? '正在核对回执…' :
             pendingAttempts.length === 1 ? '核对评论回执' : `核对评论回执 ${index + 1}`}
             secondary disabled={checking} onPress={() => void checkReceipt(attempt.key)} />
+          {usesLocalContract(delivery) && <Button title="再次确认原操作" secondary disabled={checking}
+            onPress={() => void checkReceipt(attempt.key, 'confirm')} />}
         </View>)}
       </View>}
       {receiptEnabled && pending.error && <Text accessibilityLiveRegion="polite" style={styles.notice}>

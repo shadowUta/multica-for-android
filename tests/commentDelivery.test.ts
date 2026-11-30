@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AuthError, makeApi } from '../src/auth.ts';
-import { readCommentAttempts, recoverComment, sendComment, type CommentDelivery } from '../src/commentDelivery.ts';
+import { previewLocalComment, readCommentAttempts, recoverComment, sendComment, type CommentDelivery } from '../src/commentDelivery.ts';
 
 const origin = 'https://127.0.0.1:19483';
 const workspaceId = '12345678-0000-4000-8000-000000000001';
@@ -134,4 +134,70 @@ test('a distinct send preserves an expired legacy attempt and acknowledges only 
   assert.deepEqual(await readCommentAttempts(scope), [old]);
   assert.deepEqual(calls.filter((call) => call[0] === '/api/issues/issue/comments/idempotent'),
     [['/api/issues/issue/comments/idempotent', 'GET', 'isolated', undefined, undefined, nextKey]]);
+});
+
+test('local plans bind the draft and reconcile an interrupted confirmation by operation alone', async () => {
+  process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS = '1';
+  const { scope } = fixture();
+  const workspace = '93000000-0000-4000-8000-000000000001';
+  const issue = '93000000-0000-4000-8000-000000000002';
+  const local: CommentDelivery = { ...scope, origin: 'https://127.0.0.1:19893', issueId: issue,
+    workspace: { ...scope.workspace, id: workspace }, submit: undefined };
+  const calls: { method: string; path: string; body?: object }[] = [];
+  let revoked = false;
+  let lost = true;
+  const saved = { ...draft, kind: 'comment', actor: local.userId, parent: draft.parentId,
+    id: 'saved', workspace, issue, revision: 8, operation: key };
+  local.connection = { ...scope.connection, request: async (path, method = 'GET', _slug, body) => {
+    calls.push({ method, path, body });
+    if (path.endsWith('/members')) return [{ user_id: local.userId, role: 'member', workspace_id: workspace }];
+    if (path.endsWith('/preview')) return { operation: key, preview: { draft: body, workspace, issue, revision: 7, queue: [] } };
+    assert.equal(body, undefined);
+    if (revoked) throw new AuthError('forbidden', { status: 403, body: { error: 'member_required' } });
+    if (lost) throw new AuthError('network');
+    return saved;
+  } };
+  const operation = await previewLocalComment(local, draft, 7);
+  const confirm = () => sendComment(local, draft, () => { throw Error('Unexpected client-generated key'); },
+    prepare, current, { operation, revision: 7 });
+  revoked = true;
+  await assert.rejects(confirm(), { kind: 'forbidden' });
+  assert.deepEqual(await readCommentAttempts(local), []);
+  revoked = false;
+  assert.equal((await confirm()).kind, 'pending');
+  assert.equal((await readCommentAttempts(local))[0].key, operation);
+  lost = false;
+  const recovered = await recoverComment({ ...local }, operation, prepare, current);
+  assert.equal(recovered?.id, 'saved');
+  const repeated = await recoverComment(local, operation, prepare, current, 'confirm');
+  assert.equal(repeated?.id, recovered?.id);
+  await repeated?.acknowledge();
+  assert.deepEqual(await readCommentAttempts(local), []);
+  assert.deepEqual(calls.filter(({ body }) => body).map(({ body }) => body),
+    [{ kind: 'comment', content: draft.content, parent: draft.parentId }]);
+  assert.deepEqual(calls.filter(({ path }) => !path.endsWith('/members')).slice(1).map(({ method, path }) =>
+    [method, path.split('/').slice(-2).join('/')]),
+    [['POST', 'confirm/' + key], ['POST', 'confirm/' + key], ['GET', 'receipt/' + key], ['POST', 'confirm/' + key]]);
+});
+
+test('only the opted-in loopback comment contract accepts local preview, confirm and receipt', async () => {
+  const origin = 'https://127.0.0.1:19893';
+  const path = '/v1/workspaces/93000000-0000-4000-8000-000000000001/issues/93000000-0000-4000-8000-000000000002';
+  const sent: string[] = [];
+  const api = makeApi(async (url) => { sent.push(url); return { status: 200, ok: true, text: async () => '{}' }; }, 'test');
+  const post = (origin: string, route: string, body?: object) => api.workspaceRequest(origin, 'token', route, 'POST', 'lab', body);
+  delete process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS;
+  await assert.rejects(post(origin, path + '/confirm/' + key), { kind: 'forbidden' });
+  process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS = '1';
+  for (const target of ['https://api.multica.ai', 'https://127.0.0.1:19483']) {
+    await assert.rejects(post(target, path + '/confirm/' + key), { kind: 'forbidden' });
+  }
+  await assert.rejects(post(origin, path.replace('000000000002', '000000000003') + '/confirm/' + key), { kind: 'forbidden' });
+  await assert.rejects(post(origin, path + '/confirm/' + key, { content: 'resent' }), { kind: 'forbidden' });
+  await assert.rejects(post(origin, path + '/preview', { kind: 'transition', target: 'done' }), { kind: 'forbidden' });
+  await post(origin, path + '/preview', { kind: 'comment', content: 'root', parent: null });
+  await post(origin, path + '/confirm/' + key);
+  await api.workspaceRequest(origin, 'token', path + '/receipt/' + key, 'GET', 'lab');
+  assert.equal(sent.length, 3);
+  delete process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS;
 });
