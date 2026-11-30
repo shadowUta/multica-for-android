@@ -676,7 +676,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
           chat={showingWorkspace && header?.tab === 'chat' && header.backLabel ? {
             back: <IconButton label={header.backLabel} icon={ArrowLeft} onPress={back} />,
             status: header.chat?.status, refresh: header.chat?.refresh,
-            compact: (usableWidth < 560 || fontScale > 1.4) && !layout.canDock,
+            compact: usableWidth < 560 || fontScale > 1.4,
           } : undefined}
           leading={showingWorkspace && header?.creating ?
             <IconButton label="关闭新建议题" icon={X} onPress={back} disabled={header.createBusy} /> : undefined}
