@@ -1,4 +1,4 @@
-"""Control and audit a local Android comment fixture through its SQLite database."""
+"""Control and audit a local Android issue fixture through its SQLite database."""
 import argparse
 import json
 import sqlite3
@@ -22,10 +22,10 @@ def set_role(db, actor, role):
 
 
 def arm_fault(db, operation, source, mode):
-    plan = db.execute("SELECT snapshot,result FROM plan WHERE id=? AND workspace=? AND issue=?",
+    plan = db.execute("SELECT result FROM plan WHERE id=? AND workspace=? AND issue=?",
                       (operation, WORKSPACE, ISSUE)).fetchone()
-    if not plan or plan["result"] is not None or json.loads(plan["snapshot"])["draft"]["kind"] != "comment":
-        raise ValueError("Expected a previewed comment operation without a receipt")
+    if not plan or plan["result"] is not None:
+        raise ValueError("Expected a previewed operation without a receipt")
     db.execute("INSERT OR REPLACE INTO confirm_fault VALUES (?,?,?)", (operation, source, mode))
     return {"operation": operation, "source": source, "fault": mode}
 
@@ -34,6 +34,12 @@ def operation_evidence(db, plan):
     view = json.loads(plan["snapshot"])
     draft = view["draft"]
     receipt = json.loads(plan["result"]) if plan["result"] is not None else None
+    queue = [row["handler"] for row in db.execute("SELECT handler FROM queue WHERE operation=?", (plan["id"],))]
+    common = {"operation": plan["id"], "actor": plan["actor"], "kind": draft["kind"],
+              "preview_revision": view["revision"], "receipt_count": int(receipt is not None),
+              "queue_count": len(queue), "queued_handlers": queue}
+    if draft["kind"] == "transition":
+        return {**common, "preview": view, "receipt": receipt}
     comments = [
         {"id": row["id"], "actor": row["author"], "parent": row["parent"], "sha256": token_digest(row["content"]).hex()}
         for row in db.execute("SELECT * FROM comment WHERE operation=? ORDER BY rowid", (plan["id"],))
@@ -43,12 +49,9 @@ def operation_evidence(db, plan):
         receipt_fields = {"id": receipt["id"], "actor": receipt["actor"],
                           "parent": receipt["parent"], "sha256": token_digest(receipt["content"]).hex(),
                           "revision": receipt["revision"]}
-    queue = db.execute("SELECT COUNT(*) FROM queue WHERE operation=?", (plan["id"],)).fetchone()[0]
     return {
-        "operation": plan["id"], "actor": plan["actor"], "parent": draft["parent"],
-        "preview_sha256": token_digest(draft["content"]).hex(), "preview_revision": view["revision"],
-        "comment_count": len(comments), "comments": comments, "receipt_count": int(receipt is not None),
-        "receipt": receipt_fields, "queue_count": queue,
+        **common, "parent": draft["parent"], "preview_sha256": token_digest(draft["content"]).hex(),
+        "comment_count": len(comments), "comments": comments, "receipt": receipt_fields,
     }
 
 
@@ -71,7 +74,8 @@ def ledger(db, operation=None):
         (SELECT COUNT(result) FROM plan WHERE issue=?) AS receipts,
         (SELECT COUNT(*) FROM queue) AS queue,
         (SELECT revision FROM issue WHERE id=?) AS issue_revision""", (PARENT, ISSUE, PARENT, ISSUE, ISSUE)).fetchone())
-    return {"workspace": WORKSPACE, "issue": ISSUE, "seed_parent": PARENT, "totals": totals,
+    issue_state = dict(db.execute("SELECT status, handler, revision FROM issue WHERE id=?", (ISSUE,)).fetchone())
+    return {"workspace": WORKSPACE, "issue": ISSUE, "issue_state": issue_state, "seed_parent": PARENT, "totals": totals,
             "requests": requests, "operations": operations, "role_changes": roles, "armed_faults": armed}
 
 

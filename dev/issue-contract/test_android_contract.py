@@ -8,10 +8,14 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlencode
 
-from android_service import CONTRACT, ISSUE, ISSUE_API, MEMBERS, PARENT, SLUG, WORKSPACE, android_server, initialize_android
+from android_service import (
+    CONTRACT, ISSUE, ISSUE_API, MEMBERS, PARENT, SLUG, TRANSITIONS, WORKSPACE, android_server, connect,
+    initialize_android,
+)
 from android_tls import generate_tls
 from service import token_digest
 
@@ -34,6 +38,7 @@ class AndroidContractTest(unittest.TestCase):
         self.db = Path(folder.name) / "android.sqlite"
         initialize_android(self.db)
         self.codes = {}
+        self.transitions = False
         self.start()
         self.addCleanup(self.stop)
         self.token = self.login()
@@ -41,7 +46,7 @@ class AndroidContractTest(unittest.TestCase):
     def start(self):
         self.server = android_server(
             self.db, self.tls / "server.crt", self.tls / "server.key", port=0,
-            deliver_code=self.codes.__setitem__, fault_delay=0.8,
+            deliver_code=self.codes.__setitem__, fault_delay=0.8, transitions=self.transitions,
         )
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02})
         self.thread.start()
@@ -50,6 +55,11 @@ class AndroidContractTest(unittest.TestCase):
         self.server.shutdown()
         self.thread.join()
         self.server.server_close()
+
+    def enable_transitions(self):
+        self.stop()
+        self.transitions = True
+        self.start()
 
     def request(self, method, path, body=None, *, bearer="", timeout=5, source="android", slug=SLUG):
         headers = (ANDROID_HEADERS if source == "android" else {"X-AETHERA94-Source": source}).copy()
@@ -129,12 +139,109 @@ class AndroidContractTest(unittest.TestCase):
     def test_comment_only_and_workspace_boundary(self):
         transition = {"kind": "transition", "target": "review"}
         self.assertEqual(self.post(CONTRACT + "preview", transition)[0], 400)
+        self.assertEqual(self.post(TRANSITIONS + "preview", transition)[0], 404)
         self.assertEqual(self.post("/v1/workspaces/lab/issues/sample/preview", transition)[0], 404)
         self.assertEqual(self.post(ISSUE_API + "/comments", {"content": "Legacy write"})[0], 404)
         self.assertEqual(self.request("PUT", ISSUE_API, {"status": "review"}, bearer=self.token)[0], 404)
         self.assertEqual(self.post(CONTRACT + "preview", {"kind": "comment", "parent": ISSUE, "content": "wrong parent"})[0], 404)
         self.assertEqual(self.admin("ledger")["totals"],
                          {"seed_comments": 1, "submitted_comments": 0, "receipts": 0, "queue": 0, "issue_revision": 1})
+
+    def test_transitions_readback_replay_and_queue_intent(self):
+        self.enable_transitions()
+        statuses = self.get("/api/issue-statuses")[1]["statuses"]
+        self.assertEqual([(row["key"], row["workspace_id"]) for row in statuses],
+                         [("todo", WORKSPACE), ("review", WORKSPACE)])
+        for revision, old, target, handler, queue in (
+            (1, "todo", "review", "review-agent", ["review-agent"]), (2, "review", "todo", None, []),
+        ):
+            draft = {"kind": "transition", "target": target}
+            status, plan, _ = self.post(TRANSITIONS + "preview", draft)
+            self.assertEqual(status, 200)
+            op = plan["operation"]
+            self.assertEqual(plan["preview"], {"draft": draft, "from": old, "workflow_version": 1, "handler": handler,
+                                              "queue": queue, "issue": ISSUE, "workspace": WORKSPACE, "revision": revision})
+            receipt_path = TRANSITIONS + "receipt/" + op
+            confirm_path = TRANSITIONS + "confirm/" + op
+            self.assertEqual(self.get(receipt_path)[:2], (404, {"error": "no_receipt"}))
+            self.assertEqual(self.post(confirm_path, {})[0], 400)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                calls = [pool.submit(self.post, confirm_path) for _ in range(2)]
+                responses = [call.result() for call in calls]
+            self.assertEqual(sorted(r[0] for r in responses), [200, 201])
+            receipt = {"operation": op, "actor": "alice", "kind": "transition", "issue": ISSUE,
+                       "workspace": WORKSPACE, "revision": revision + 1, "from": old, "workflow_version": 1,
+                       "status": target, "handler": handler, "queue": queue}
+            self.assertEqual([r[1] for r in responses], [receipt, receipt])
+            self.assertEqual(self.get(receipt_path)[:2], (200, receipt))
+            issue = self.get(ISSUE_API)[1]
+            self.assertEqual((issue["status"], issue["status_name"], issue["assignee_id"], issue["revision"]),
+                             (target, target.capitalize(), handler, revision + 1))
+            self.assertEqual(issue["assignee_type"], "agent" if handler else None)
+            self.assertEqual(self.get("/api/issues?statuses=" + target)[1]["issues"], [issue])
+            evidence, = self.admin("ledger", "--operation", op)["operations"]
+            self.assertEqual((evidence["receipt"], evidence["queued_handlers"]), (receipt, queue))
+        self.assertEqual(self.admin("ledger")["totals"],
+                         {"seed_comments": 1, "submitted_comments": 0, "receipts": 2, "queue": 1, "issue_revision": 3})
+
+    def test_transition_paths_and_receipts_are_scoped_to_kind_and_actor(self):
+        self.enable_transitions()
+        draft = {"kind": "transition", "target": "review"}
+        comment = self.preview(None)
+        self.assertEqual(self.post(CONTRACT + "preview", draft)[0], 400)
+        self.assertEqual(self.post(TRANSITIONS + "preview", {"kind": "comment", "content": "test", "parent": None})[0], 400)
+        self.assertEqual(self.post(TRANSITIONS + "confirm/" + comment)[0], 404)
+        self.assertEqual(self.get(TRANSITIONS + "receipt/" + comment)[0], 404)
+        op = self.post(TRANSITIONS + "preview", draft)[1]["operation"]
+        confirm = TRANSITIONS + "confirm/" + op
+        receipt = TRANSITIONS + "receipt/" + op
+        self.assertEqual(self.post(CONTRACT + "confirm/" + op)[0], 404)
+        self.assertEqual(self.get(CONTRACT + "receipt/" + op)[0], 404)
+        bob = self.login("bob")
+        self.assertEqual(self.request("POST", confirm, bearer=bob)[0], 404)
+        self.admin("role", "alice", "guest")
+        self.assertEqual(self.post(confirm)[0], 403)
+        self.assertEqual(self.get(receipt)[0], 403)
+        self.assertEqual(self.admin("ledger")["totals"]["issue_revision"], 1)
+        self.admin("role", "alice", "member")
+        self.admin("fault", op, "drop-after")
+        with self.assertRaises(http.client.RemoteDisconnected):
+            self.post(confirm)
+        self.stop()
+        self.start()
+        self.assertEqual(self.get(receipt)[1]["operation"], op)
+        self.assertEqual(self.request("GET", receipt, bearer=bob)[0], 404)
+        self.assertEqual(self.get(CONTRACT + "receipt/" + op)[0], 404)
+        self.assertEqual(self.admin("ledger")["totals"]["queue"], 1)
+
+    def test_transition_read_only_recovery_identifies_expired_and_changed_uncommitted_plans(self):
+        self.enable_transitions()
+        draft = {"kind": "transition", "target": "review"}
+        for edit, reason in (("version=version+1", "preview_changed"),
+                             ("handler='new-agent'", "preview_changed"), ("enqueue=0", "preview_changed"),
+                             (None, "preview_expired")):
+            op = self.post(TRANSITIONS + "preview", draft)[1]["operation"]
+            self.admin("fault", op, "drop-before")
+            with self.assertRaises(http.client.RemoteDisconnected):
+                self.post(TRANSITIONS + "confirm/" + op)
+            with closing(connect(self.db)) as db, db:
+                if edit:
+                    db.execute("UPDATE workflow SET " + edit + " WHERE workspace=? AND target='review'", (WORKSPACE,))
+                else:
+                    db.execute("UPDATE plan SET expires=0 WHERE id=?", (op,))
+            self.assertEqual(self.get(TRANSITIONS + "receipt/" + op)[:2], (409, {"error": reason}))
+            if edit == "handler='new-agent'":
+                with closing(connect(self.db)) as db, db:
+                    db.execute("UPDATE workflow SET handler='review-agent' WHERE target='review'")
+                self.assertEqual(self.post(TRANSITIONS + "confirm/" + op)[:2], (409, {"error": "preview_changed"}))
+            self.assertEqual(self.admin("ledger")["totals"],
+                             {"seed_comments": 1, "submitted_comments": 0, "receipts": 0, "queue": 0, "issue_revision": 1})
+        old = self.post(TRANSITIONS + "preview", draft)[1]["operation"]
+        second = self.post(TRANSITIONS + "preview", draft)[1]["operation"]
+        self.assertEqual(self.post(TRANSITIONS + "confirm/" + second)[0], 201)
+        self.assertEqual(self.get(TRANSITIONS + "receipt/" + old)[:2], (409, {"error": "preview_changed"}))
+        self.assertEqual(self.post(TRANSITIONS + "confirm/" + old)[:2], (409, {"error": "preview_changed"}))
+        self.assertEqual(self.get(TRANSITIONS + "receipt/" + second)[0], 200)
 
     def test_root_and_exact_direct_reply_in_discussion(self):
         parent = None
