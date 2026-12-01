@@ -241,8 +241,10 @@ class WorkspaceNoticeService : Service() {
     detach()
     if (WorkspaceNoticeState.current === old) WorkspaceNoticeState.current = null
     manager.cancel(ALERT)
-    client.dispatcher.executorService.shutdown()
-    client.connectionPool.evictAll()
+    // Closing an idle TLS connection can write close_notify to its socket.
+    val worker = client.dispatcher.executorService
+    worker.execute { client.connectionPool.evictAll() }
+    worker.shutdown()
     super.onDestroy()
   }
 }
