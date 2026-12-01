@@ -1,4 +1,5 @@
 import { allowsLocalIssueRequest, isLocalCommentOrigin } from './commentDeployment.ts';
+import { allowsAttachmentUpload, type AttachmentTarget } from './attachmentPolicy.ts';
 
 export type User = { id: string; name: string; email: string };
 type Method = 'GET' | 'POST' | 'PUT';
@@ -17,7 +18,15 @@ type Reply = {
   body?: ReadableStream<Uint8Array> | null;
 };
 export type Transport = (url: string, init: Options) => Promise<Reply>;
-export type StagedAttachment = { open(mime: string): void; discard(): void };
+export type StagedAttachment = {
+  open(mime: string): void; discard(): void; localUri?: string;
+  saveAs?(mime: string, verify: () => Promise<void>, signal?: AbortSignal): Promise<boolean>;
+};
+export type PickedAttachment = { id: string; name: string; mime: string; size: number };
+export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string };
+export type AttachmentUploadTransport = (url: string, options: {
+  headers: Record<string, string>; signal: AbortSignal; file: PickedAttachment; target: AttachmentUploadTarget;
+}) => Promise<{ status: number; body: unknown }>;
 type AttachmentReply = Pick<Reply, 'status' | 'headers'>;
 type AttachmentRequest = Pick<Options, 'headers' | 'signal'>;
 export type AttachmentFileTransport = (url: string, init: AttachmentRequest) => Promise<AttachmentReply & {
@@ -123,7 +132,8 @@ async function readAttachmentBytes(response: Reply, size: number) {
   }
 }
 
-export function makeApi(transport: Transport, version: string, fileTransport?: AttachmentFileTransport) {
+export function makeApi(transport: Transport, version: string, fileTransport?: AttachmentFileTransport,
+  uploadTransport?: AttachmentUploadTransport) {
   function clientHeaders() {
     return {
       'X-Client-Platform': 'mobile',
@@ -283,6 +293,27 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   }
 
   return {
+    async uploadAttachment(origin: string, token: string, workspace: { id: string; slug: string }, userId: string,
+      target: AttachmentTarget, file: PickedAttachment, signal: AbortSignal) {
+      if (!uploadTransport || !allowsAttachmentUpload(origin, workspace.id, target)) throw new AuthError('forbidden');
+      if (!/^[a-zA-Z0-9_-]+$/.test(workspace.slug) || !file.name.trim() || !Number.isSafeInteger(file.size) ||
+          file.size < 0 || file.size > attachmentSizeLimit) throw new AuthError('request');
+      if (signal.aborted) throw new AuthError('sessionChange');
+      const { status, body } = await uploadTransport(httpsOrigin(origin) + '/api/upload-file', {
+        headers: { ...clientHeaders(), Authorization: `Bearer ${token}`, 'X-Workspace-Slug': workspace.slug },
+        file, target: target.kind === 'issue' ? { issueId: target.id } : { chatSessionId: target.id }, signal,
+      });
+      if (status >= 300 && status < 400) throw new AuthError('redirect');
+      if (status !== 200) throw new AuthError(httpFailure(status));
+      const row = object(body);
+      if (row.workspace_id !== workspace.id || row[target.kind === 'issue' ? 'issue_id' : 'chat_session_id'] !== target.id ||
+          row[target.kind === 'issue' ? 'chat_session_id' : 'issue_id'] != null || row.comment_id != null ||
+          row.chat_message_id != null || row.uploader_id !== userId || row.uploader_type !== 'member' ||
+          typeof row.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(row.id) ||
+          row.filename !== file.name || row.size_bytes !== file.size || typeof row.content_type !== 'string' ||
+          !row.content_type.trim()) throw new AuthError('protocol');
+      return { id: row.id, name: file.name, mime: row.content_type, size: file.size };
+    },
     workspaceRequest(
       origin: string, token: string, path: string, method: Method, slug?: string, body?: object, readHeaders?: ReadHeaders,
       idempotencyKey?: string,
