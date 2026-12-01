@@ -4,6 +4,7 @@ import { AuthError, type AttachmentUploadTransport, type PickedAttachment } from
 type DocumentModule = {
   beginPick(): string;
   pick(id: string): Promise<PickedAttachment | null>;
+  pickMany(id: string): Promise<PickedAttachment[]>;
   cancelPick(id: string): void;
   discard(id: string): void;
   chooseDestination(name: string, mime: string): Promise<string | null>;
@@ -16,19 +17,19 @@ function documents() {
   return requireNativeModule<DocumentModule>('MulticaAttachmentDocuments');
 }
 
-export async function pickAttachment(signal?: AbortSignal): Promise<PickedAttachment | null> {
+async function selectDocuments(multiple: boolean, signal?: AbortSignal): Promise<PickedAttachment[]> {
   if (signal?.aborted) throw new AuthError('sessionChange');
   const native = documents();
   const id = native.beginPick();
   const cancel = () => native.cancelPick(id);
   signal?.addEventListener('abort', cancel, { once: true });
   try {
-    const file = await native.pick(id);
+    const files = multiple ? await native.pickMany(id) : [await native.pick(id)].filter((file): file is PickedAttachment => file !== null);
     if (signal?.aborted) {
-      if (file) native.discard(file.id);
+      for (const file of files) native.discard(file.id);
       throw new AuthError('sessionChange');
     }
-    return file;
+    return files;
   } catch (error) {
     if (signal?.aborted) throw new AuthError('sessionChange');
     if ((error as { code?: string })?.code === 'ERR_ATTACHMENT_PICK_LIMIT') throw new AuthError('request');
@@ -37,6 +38,14 @@ export async function pickAttachment(signal?: AbortSignal): Promise<PickedAttach
     signal?.removeEventListener('abort', cancel);
     cancel();
   }
+}
+
+export async function pickAttachment(signal?: AbortSignal) {
+  return (await selectDocuments(false, signal))[0] ?? null;
+}
+
+export function pickAttachments(signal?: AbortSignal) {
+  return selectDocuments(true, signal);
 }
 
 export function discardAttachment(file: PickedAttachment) {

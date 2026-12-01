@@ -62,18 +62,23 @@ internal fun documentName(value: String?): String {
 internal fun documentMime(value: String?): String = value?.substringBefore(';')?.trim()?.lowercase()
   ?.takeIf { it.matches(Regex("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")) } ?: "application/octet-stream"
 
-private data class DocumentRequest(val name: String? = null, val mime: String = "*/*") : Serializable
+private data class DocumentRequest(val name: String? = null, val mime: String = "*/*", val multiple: Boolean = false) : Serializable
 
-private class DocumentContract : AppContextActivityResultContract<DocumentRequest, Uri?> {
+private class DocumentContract : AppContextActivityResultContract<DocumentRequest, List<Uri>> {
   override fun createIntent(context: Context, input: DocumentRequest): Intent =
     Intent(if (input.name == null) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT).apply {
       addCategory(Intent.CATEGORY_OPENABLE)
       type = input.mime
+      if (input.multiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
       input.name?.let { putExtra(Intent.EXTRA_TITLE, it) }
     }
 
-  override fun parseResult(input: DocumentRequest, resultCode: Int, intent: Intent?): Uri? =
-    intent?.data?.takeIf { resultCode == Activity.RESULT_OK && it.scheme == "content" }
+  override fun parseResult(input: DocumentRequest, resultCode: Int, intent: Intent?): List<Uri> {
+    if (resultCode != Activity.RESULT_OK || intent == null) return emptyList()
+    val clip = intent.clipData
+    return if (input.multiple && clip != null) (0 until minOf(17, clip.itemCount)).mapNotNull { clip.getItemAt(it).uri }.distinct()
+    else listOfNotNull(intent.data)
+  }
 }
 
 class AttachmentDocumentsModule : Module() {
@@ -84,7 +89,7 @@ class AttachmentDocumentsModule : Module() {
   private val chooserBusy = AtomicBoolean(false)
   private val lifecycle = Any()
   @Volatile private var closed = false
-  private lateinit var picker: AppContextActivityResultLauncher<DocumentRequest, Uri?>
+  private lateinit var picker: AppContextActivityResultLauncher<DocumentRequest, List<Uri>>
   private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .retryOnConnectionFailure(false).callTimeout(5, TimeUnit.MINUTES).build()
   private val folder = lazy {
@@ -92,12 +97,37 @@ class AttachmentDocumentsModule : Module() {
     newSelectionDirectory(context.cacheDir)
   }
 
-  private suspend fun choose(request: DocumentRequest): Uri? {
+  private suspend fun choose(request: DocumentRequest): List<Uri> {
     check(!closed && ::picker.isInitialized)
-    val uri = withContext(Dispatchers.Main.immediate) { picker.launch(request) } ?: return null
+    val uris = withContext(Dispatchers.Main.immediate) { picker.launch(request) }
     val context = requireNotNull(appContext.reactContext)
-    require(!uri.authority.isNullOrBlank() && !uri.authority!!.startsWith(context.packageName + "."))
-    return uri
+    require(uris.all { it.scheme == "content" && !it.authority.isNullOrBlank() && !it.authority!!.startsWith(context.packageName + ".") })
+    return uris
+  }
+
+  private suspend fun pickDocuments(id: String, multiple: Boolean): List<Map<String, Any>> {
+    val cancel = requireNotNull(selections[id])
+    if (!chooserBusy.compareAndSet(false, true)) {
+      selections.remove(id)
+      error("Document picker is busy")
+    }
+    val staged = mutableListOf<Map<String, Any>>()
+    try {
+      val uris = choose(DocumentRequest(multiple = multiple))
+      if (uris.size > 16) throw AttachmentLimit()
+      withContext(Dispatchers.IO) {
+        for (uri in uris) staged.add(stage(uri, cancel))
+        cancel.throwIfCanceled()
+      }
+      return staged
+    } catch (error: Exception) {
+      staged.forEach { file -> picks.remove(file["id"] as String)?.file?.delete() }
+      if (error is AttachmentLimit) throw CodedException("ERR_ATTACHMENT_PICK_LIMIT", "Selection exceeds the attachment limit", error)
+      throw error
+    } finally {
+      selections.remove(id)
+      chooserBusy.set(false)
+    }
   }
 
   private fun stage(uri: Uri, cancel: CancellationSignal): Map<String, Any> {
@@ -149,27 +179,13 @@ class AttachmentDocumentsModule : Module() {
       id
     }
     Function("cancelPick") { id: String -> selections.remove(id)?.cancel(); Unit }
-    AsyncFunction("pick") Coroutine { id: String ->
-      val cancel = requireNotNull(selections[id])
-      if (!chooserBusy.compareAndSet(false, true)) {
-        selections.remove(id)
-        error("Document picker is busy")
-      }
-      try {
-        val uri = choose(DocumentRequest()) ?: return@Coroutine null
-        withContext(Dispatchers.IO) { stage(uri, cancel) }
-      } catch (error: AttachmentLimit) {
-        throw CodedException("ERR_ATTACHMENT_PICK_LIMIT", "Selected document exceeds the attachment limit", error)
-      } finally {
-        selections.remove(id)
-        chooserBusy.set(false)
-      }
-    }
+    AsyncFunction("pick") Coroutine { id: String -> pickDocuments(id, false).singleOrNull() }
+    AsyncFunction("pickMany") Coroutine { id: String -> pickDocuments(id, true) }
 
     AsyncFunction("chooseDestination") Coroutine { name: String, mime: String ->
       check(chooserBusy.compareAndSet(false, true))
       try {
-        choose(DocumentRequest(documentName(name), documentMime(mime)))?.toString()
+        choose(DocumentRequest(documentName(name), documentMime(mime))).singleOrNull()?.toString()
       } finally {
         chooserBusy.set(false)
       }
