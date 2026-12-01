@@ -18,6 +18,27 @@ function example(mime: string, size = 640) {
   return { app, staged };
 }
 
+test('a live font-scale update gives the filename full width even when window metrics stay unchanged', () => {
+  const oldWindow = Dimensions.get('window'), oldScreen = Dimensions.get('screen');
+  const frame = { width: 410, height: 800, scale: 2, fontScale: 1 };
+  const card = (fontScale: number) => <AttachmentActions fontScale={fontScale}
+    file={{ id: 'file', name: 'notes.txt', mime: 'text/plain; charset=utf-8', size: 47 }}
+    connection={{ request: async () => [], authenticateSocket: () => {}, downloadAttachment: async () => new Uint8Array(),
+      downloadAttachmentFile: async () => { throw new Error('unexpected'); } }}
+    workspace={{ id: 'w', slug: 'w' }} verify={async () => {}} />;
+  try {
+    act(() => Dimensions.set({ window: frame, screen: frame }));
+    const app = render(card(1));
+    expect(app.getByLabelText('打开附件 notes.txt')).not.toHaveStyle({ alignSelf: 'stretch' });
+    app.rerender(card(2));
+    expect(app.getByLabelText('打开附件 notes.txt')).toHaveStyle({ alignSelf: 'stretch' });
+    expect(app.getByText('文本 · 47 B')).toBeTruthy();
+    app.unmount();
+  } finally {
+    act(() => Dimensions.set({ window: oldWindow, screen: oldScreen }));
+  }
+});
+
 test.each(['image/png', 'image/jpeg'])('%s previews from private storage, follows rotation and discards once on close', async mime => {
   const probe = jest.spyOn(Image, 'getSize').mockImplementation(async () => ({ width: 400, height: 600 }));
   const oldWindow = Dimensions.get('window');
