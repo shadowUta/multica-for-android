@@ -125,18 +125,20 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
     setFileNotice('');
     Keyboard.dismiss();
     try {
-      const isCurrent = () => current.current && activeDelivery.current === delivery && allowed.current;
+      const sameView = () => current.current && activeDelivery.current === delivery;
+      const isCurrent = () => sameView() && allowed.current;
       let file = selection.current;
       if (!id && file && !file.uploaded) {
         const controller = new AbortController();
         transfer.current = controller;
         try {
           const uploaded = await delivery.upload(file.file, controller.signal, isCurrent);
-          if (!isCurrent()) return;
+          if (!sameView() || selection.current !== file) return;
           file = { file: uploaded, uploaded: true };
           replaceFile(file);
+          if (!allowed.current) return;
         } catch {
-          if (isCurrent()) {
+          if (sameView() && selection.current === file) {
             replaceFile();
             setFileNotice('附件上传未确认，消息尚未提交。请核对后重新选择文件。');
           }
