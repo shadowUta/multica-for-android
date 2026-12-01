@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -22,6 +23,8 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.FileDescriptor
+import java.io.PrintWriter
 import java.util.concurrent.TimeUnit
 
 class WorkspaceNoticeService : Service() {
@@ -43,6 +46,26 @@ class WorkspaceNoticeService : Service() {
   private var queued = false
   private var known: Set<String>? = null
   private var failures = 0
+  private var receivedHints = 0
+  private var startedReads = 0
+  private var verifiedReads = 0
+  private var alerts = 0
+  private val syncWake by lazy {
+    getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Multica:InboxSync").apply {
+      setReferenceCounted(false)
+    }
+  }
+  override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+    writer.println("Inbox connection: hints=$receivedHints reads=$startedReads verified=$verifiedReads alerts=$alerts pending=${read != null}")
+  }
+  private val catchUp = object : Runnable {
+    override fun run() {
+      val scope = binding ?: return
+      if (!current(scope)) return
+      refresh(scope)
+      main.postDelayed(this, 60_000)
+    }
+  }
   private val heartbeat = object : Runnable {
     override fun run() {
       if (socket?.send("""{"type":"ping"}""") == true) main.postDelayed(this, 25_000)
@@ -68,6 +91,7 @@ class WorkspaceNoticeService : Service() {
       manager.cancel(ALERT)
       binding = next
       known = null; failures = 0
+      main.post(catchUp)
       connect(next)
     }
     return START_NOT_STICKY
@@ -99,6 +123,7 @@ class WorkspaceNoticeService : Service() {
     main.removeCallbacksAndMessages(null)
     socket?.cancel(); socket = null
     read?.cancel(); read = null
+    if (syncWake.isHeld) syncWake.release()
     queued = false
   }
 
@@ -120,7 +145,10 @@ class WorkspaceNoticeService : Service() {
           authenticated = true; failures = 0
           main.removeCallbacks(heartbeat); main.postDelayed(heartbeat, 25_000)
           refresh(scope)
-        } else if (authenticated && type.startsWith("inbox:")) refresh(scope)
+        } else if (authenticated && type.startsWith("inbox:")) {
+          receivedHints++
+          refresh(scope)
+        }
       } }
       override fun onClosed(ws: WebSocket, code: Int, reason: String) { main.post {
         if (code == 1008 && current(scope) && socket === ws) WorkspaceNoticeState.release(this@WorkspaceNoticeService, scope.key)
@@ -149,13 +177,18 @@ class WorkspaceNoticeService : Service() {
     if (!current(scope)) return
     if (!manager.areNotificationsEnabled()) { WorkspaceNoticeState.release(this, scope.key); return }
     if (read != null) { queued = true; return }
+    // Allow an already delivered hint to finish its scoped read when the display turns off.
+    // The bounded lock is released on every completion, cancellation, and service stop.
+    syncWake.acquire(18_000L)
     val request = Request.Builder().url(scope.origin.newBuilder().addPathSegments("api/inbox").build())
       .header("Authorization", "Bearer " + scope.token).header("X-Workspace-Slug", scope.slug)
       .header("X-Client-Platform", "mobile").header("X-Client-OS", "android").header("X-Client-Version", scope.version).build()
-    val call = client.newCall(request)
-    read = call
-    call.enqueue(object : Callback {
-      override fun onFailure(call: Call, e: IOException) { main.post { finish(scope, call, null, false) } }
+    val requestCall = client.newCall(request)
+    requestCall.timeout().timeout(15, TimeUnit.SECONDS)
+    read = requestCall
+    startedReads++
+    requestCall.enqueue(object : Callback {
+      override fun onFailure(call: Call, e: IOException) { main.post { finish(scope, requestCall, null, false) } }
       override fun onResponse(call: Call, response: Response) {
         response.use {
           val denied = it.code == 401 || it.code == 403 || it.code == 404
@@ -175,7 +208,7 @@ class WorkspaceNoticeService : Service() {
               }
             }
           }.getOrNull() else null
-          main.post { finish(scope, call, ids, denied) }
+          main.post { finish(scope, requestCall, ids, denied) }
         }
       }
     })
@@ -184,15 +217,19 @@ class WorkspaceNoticeService : Service() {
   private fun finish(scope: NoticeBinding, call: Call, unread: Set<String>?, denied: Boolean) {
     if (!current(scope) || read !== call) return
     read = null
+    if (syncWake.isHeld) syncWake.release()
     if (denied) { WorkspaceNoticeState.release(this, scope.key); return }
     if (unread != null) {
+      verifiedReads++
       val previous = known
       known = unread
       if (unread.isEmpty()) manager.cancel(ALERT)
       if (previous != null && unread.any { it !in previous } && manager.areNotificationsEnabled()) {
         val importance = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance
-        if (importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND || getSystemService(KeyguardManager::class.java).isKeyguardLocked)
+        if (importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND || getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
           manager.notify(ALERT, notification(scope, true))
+          alerts++
+        }
       }
     }
     if (queued) { queued = false; refresh(scope) }
