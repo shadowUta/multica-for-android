@@ -62,28 +62,28 @@ export function LocalStatusPreview({ scope, delivery, onClose, openerRef, unavai
     if (closeRef.current) AccessibilityInfo.sendAccessibilityEvent(closeRef.current, 'focus');
   }}>
     <SafeAreaView style={styles.root} accessibilityViewIsModal>
-      <ScrollView contentContainerStyle={styles.paneContent}>
+      <ScrollView contentContainerStyle={[styles.paneContent, styles.widePane]}>
         <View style={styles.actions}><Button title="关闭预览" secondary ref={closeRef} onPress={close} /></View>
         <Text accessibilityRole="header" style={styles.name}>更改议题状态</Text>
         {access.error && <ReadStatus {...access} label="状态变更权限" onRefresh={() => void access.refresh()} />}
         {access.loading && !access.data && <Text style={styles.body}>正在核对状态变更权限…</Text>}
         {visible && !access.error && access.data && <StatusForm scope={scope} delivery={delivery} statuses={access.data}
-          onStatusChanged={onStatusChanged} refreshAccess={access.refresh} />}
+          onStatusChanged={onStatusChanged} onAccessDenied={access.revoke} />}
       </ScrollView>
     </SafeAreaView>
   </Modal>;
 }
 
-function StatusForm({ scope, delivery, statuses, onStatusChanged, refreshAccess }: Pick<Props, 'scope' | 'delivery' | 'onStatusChanged'> & {
-  statuses: IssueStatus[]; refreshAccess: () => void;
+function StatusForm({ scope, delivery, statuses, onStatusChanged, onAccessDenied }: Pick<Props, 'scope' | 'delivery' | 'onStatusChanged'> & {
+  statuses: IssueStatus[]; onAccessDenied: (reason: 'forbidden' | 'missing') => void;
 }) {
-  const { styles } = useContext(ThemeContext);
+  const { styles, colors } = useContext(ThemeContext);
   const { issue, refreshIssue, statusLabel } = scope;
   const [target, setTarget] = useState('');
   const [plan, setPlan] = useState<StatusPreview>();
   // Undefined means the journal has not yet been read successfully.
   const [pending, setPending] = useState<StatusPreview | null>();
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ kind: 'success' | 'pending' | 'error'; text: string }>();
   const [busy, setBusy] = useState(false);
   const request = useRef<object | null>(null);
   const changed = useRef(onStatusChanged);
@@ -109,14 +109,18 @@ function StatusForm({ scope, delivery, statuses, onStatusChanged, refreshAccess 
     const current = () => request.current === ticket && AppState.currentState === 'active';
     request.current = ticket;
     setBusy(true);
-    setNotice('');
+    setNotice(undefined);
     try {
       await work(current);
     } catch (error) {
       if (!current()) return;
       setPlan(undefined);
-      setNotice(failureText(error));
-      if (error instanceof AuthError && (error.kind === 'forbidden' || error.kind === 'missing')) refreshAccess();
+      if (error instanceof AuthError && (error.kind === 'forbidden' || error.kind === 'missing')) {
+        setPending(undefined);
+        onAccessDenied(error.kind);
+        return;
+      }
+      setNotice({ kind: 'error', text: failureText(error) });
       try {
         const record = await readPendingStatus(delivery);
         if (current()) setPending(record);
@@ -135,12 +139,12 @@ function StatusForm({ scope, delivery, statuses, onStatusChanged, refreshAccess 
     setPlan(undefined);
     setPending(outcome.kind === 'pending' ? outcome.preview : null);
     if (outcome.kind === 'sent') {
-      setNotice('服务已确认状态变更。');
+      setNotice({ kind: 'success', text: '服务已确认状态变更。' });
       setTarget('');
       changed.current?.();
       void refreshIssue().catch(() => {});
     }
-    if (outcome.kind === 'pending') setNotice('状态变更结果待核对。请按原操作查询回执。');
+    if (outcome.kind === 'pending') setNotice({ kind: 'pending', text: '状态变更结果待核对。请按原操作查询回执。' });
   }
 
   function checkJournal() {
@@ -190,7 +194,7 @@ function StatusForm({ scope, delivery, statuses, onStatusChanged, refreshAccess 
       {choices.length === 0 && <Text style={styles.body}>暂无可选的其他状态。</Text>}
       <View style={styles.actions}>{choices.map(choice => <Button secondary key={choice.key} disabled={busy}
         title={(target === choice.key ? '已选 · ' : '') + label(choice.key)}
-        onPress={() => { setTarget(choice.key); setPlan(undefined); setNotice(''); }} />)}</View>
+        onPress={() => { setTarget(choice.key); setPlan(undefined); setNotice(undefined); }} />)}</View>
       <Button title="查看预览" disabled={busy || !available || issue.revision === undefined} onPress={preview} />
     </>}
     {displayed && <View accessibilityLiveRegion="polite" style={styles.detailSection}>
@@ -201,7 +205,10 @@ function StatusForm({ scope, delivery, statuses, onStatusChanged, refreshAccess 
       {currentPlan && !pending && <Button title="确认更改状态" disabled={busy} onPress={confirm} />}
     </View>}
     {plan && !currentPlan && !pending && <Text style={styles.notice}>议题已更新，请重新查看预览。</Text>}
-    {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
+    {notice && <Text accessibilityLiveRegion="polite" style={notice.kind === 'error' ? styles.notice :
+      [styles.body, notice.kind === 'success' ? styles.positiveStatus : {
+        color: colors.text, borderColor: colors.border, borderWidth: 1, borderRadius: 8, padding: 10,
+      }]}>{notice.text}</Text>}
     {pending && <Button title="核对状态变更回执" secondary disabled={busy} onPress={() => void checkJournal()} />}
     {pending === undefined && <Button title={busy ? '正在读取状态变更记录…' : '重新读取状态变更记录'}
       secondary disabled={busy} onPress={() => void checkJournal()} />}
