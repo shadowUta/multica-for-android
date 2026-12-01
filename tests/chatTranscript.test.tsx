@@ -3,6 +3,8 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import { AuthError } from '../src/auth';
 import { WorkspaceChatAccess } from '../src/chatAccess';
 import { ChatScreen } from '../src/PersonalScreens';
+import { ChatComposer } from '../src/ChatComposer';
+import type { makeChatDelivery } from '../src/chatDelivery';
 import * as picker from '../src/attachmentSelection';
 import type { WorkspaceConnection } from '../src/workspaces';
 
@@ -63,6 +65,42 @@ function setup(pending = false, files = false) {
   return { app, press, request, latestReads, advanceLatestPage: () => { firstLatestMessage++; },
     file, upload, download, hideFile: () => { fileVisible = false; } };
 }
+
+test.each([true, false])('a temporary read error during upload keeps the verified ID or releases an uncertain selection (receipt %s)', async verified => {
+  const file = { id: '93000000-0000-4000-8000-000000000006', name: 'labels.txt', mime: 'text/plain', size: 3 };
+  let finish!: () => void;
+  type Delivery = ReturnType<typeof makeChatDelivery>;
+  const upload = jest.fn<Delivery['upload']>(() => new Promise((resolve, reject) => {
+    finish = () => verified ? resolve(file) : reject(new AuthError('network'));
+  }));
+  const submit = jest.fn<Delivery['submit']>().mockResolvedValue('sent');
+  const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>() };
+  const choose = jest.spyOn(picker, 'pickAttachment').mockResolvedValue({ ...file, id: 'native-stage' });
+  const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
+  const view = (canSend: boolean) => <ChatComposer delivery={delivery} canSend={canSend}
+    active archived={false} shortKeyboard={false} afterSent={() => {}} afterReconcile={() => {}} />;
+  try {
+    const app = render(view(true));
+    fireEvent.press(await app.findByRole('button', { name: '选择聊天附件' }));
+    await app.findByRole('button', { name: '移除附件' });
+    fireEvent.press(app.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    app.rerender(view(false));
+    await act(async () => finish());
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+    app.rerender(view(true));
+    if (verified) {
+      fireEvent.press(app.getByRole('button', { name: '发送消息' }));
+      await app.findByText('消息已发送。');
+      expect(submit.mock.calls[0][0].attachmentIds).toEqual([file.id]);
+    } else {
+      expect(app.getByRole('button', { name: '发送消息' })).toBeDisabled();
+      expect(app.queryByRole('button', { name: '移除附件' })).toBeNull();
+    }
+    expect(upload).toHaveBeenCalledTimes(1);
+  } finally { choose.mockRestore(); discard.mockRestore(); }
+});
 
 test('selecting a chat file leaves it local until send, binds the uploaded ID once, and checks incoming files against their message', async () => {
   const { app, press, request, file, upload, download, hideFile } = setup(false, true);
