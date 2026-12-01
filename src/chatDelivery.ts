@@ -41,10 +41,27 @@ type Submission = {
   newMessage: boolean;
 };
 
+function fileReference(file: { id: string; name: string }) {
+  const label = file.name.replace(/[\r\n\u0000]/g, ' ').replace(/[\\[\]!_*~`<>]/g, '\\$&');
+  return `[${label}](/api/attachments/${file.id}/download)`;
+}
+
 export function messageWithFile(draft: string, file: { id: string; name: string }) {
   if (!uuid.test(file.id)) throw new AuthError('protocol');
-  const label = file.name.replace(/[\r\n\u0000]/g, ' ').replace(/[\\[\]!_*~`<>]/g, '\\$&');
-  return [draft.trim(), `[${label}](/api/attachments/${file.id}/download)`].filter(Boolean).join('\n\n');
+  return [draft.trim(), fileReference(file)].filter(Boolean).join('\n\n');
+}
+
+export function displayChatBody(message: { role: string; kind: string; content: string; attachments: { id: string; name: string }[] }) {
+  if (message.kind === 'wakeup') return '定时唤起';
+  if (message.kind === 'no_response') return message.content || '未收到回复';
+  const file = message.attachments[0];
+  if (message.role === 'user' && file && message.attachments.length === 1 && uuid.test(file.id)) {
+    const link = fileReference(file);
+    if (message.content === link) return '';
+    const suffix = '\n\n' + link;
+    if (message.content.endsWith(suffix)) return message.content.slice(0, -suffix.length);
+  }
+  return message.content;
 }
 
 function validIds(value: unknown): value is string[] {

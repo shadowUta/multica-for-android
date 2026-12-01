@@ -22,6 +22,7 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
   const [selected, setSelected] = useState<PickedAttachment>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [needsReadback, setNeedsReadback] = useState(false);
   const file = useRef<PickedAttachment | undefined>(undefined);
   const task = useRef<AbortController | null>(null);
   function clearFile() {
@@ -29,7 +30,7 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
     file.current = undefined;
   }
   useLayoutEffect(() => {
-    setSelected(undefined); setBusy(false); setNotice('');
+    setSelected(undefined); setBusy(false); setNotice(''); setNeedsReadback(false);
     return () => { task.current?.abort(); task.current = null; clearFile(); };
   }, [connection, workspace.id, userId, issueId, allowed]);
 
@@ -38,7 +39,7 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
     const operation = new AbortController();
     const current = () => task.current === operation && !operation.signal.aborted;
     task.current = operation;
-    setBusy(true); setNotice('');
+    setBusy(true); setNotice(''); setNeedsReadback(false);
     let transmitting = false;
     try {
       if (mode === 'pick') {
@@ -70,7 +71,9 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
         setNotice('当前账号无权发送附件。'); void membership.refresh();
       } else if (transmitting) {
         clearFile(); setSelected(undefined);
-        setNotice('暂时无法确认发送结果。请刷新附件列表，核对后再选择文件。'); void refresh();
+        setNeedsReadback(true);
+        setNotice('暂时无法确认发送结果。请刷新附件列表，核对后再选择文件。');
+        void refresh().catch(() => {});
       } else {
         setNotice(mode === 'pick' ? failure instanceof AuthError && failure.kind === 'request' ? '此文件超过 100 MiB。' :
           '无法读取所选文件，请检查文件或可用空间。' : '无法核对议题，恢复连接后请重试。');
@@ -90,5 +93,6 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
       </> : <Button title="选择附件" secondary disabled={busy} onPress={() => void chooseOrSend('pick')} />}
     </View>
     {!!notice && <Text style={styles.body} accessibilityLiveRegion="polite">{notice}</Text>}
+    {needsReadback && <Button title="刷新附件列表" secondary onPress={() => void refresh().catch(() => {})} />}
   </View>;
 }

@@ -294,10 +294,12 @@ def request_action(method, path):
 
 
 class AndroidHandler(Handler):
-    def setup(self):
-        super().setup()
+    protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self):
         self.response_headers = {}
         self.fault = None
+        super().handle_one_request()
 
     def process(self, body, length):
         deliveries = []
@@ -367,6 +369,8 @@ class AndroidHandler(Handler):
         super().deliver(status, result)
 
     def end_headers(self):
+        if self.close_connection:
+            self.send_header("Connection", "close")
         for name, value in self.response_headers.items():
             self.send_header(name, value)
         super().end_headers()
@@ -378,6 +382,7 @@ class AndroidHandler(Handler):
         if self.path != "/api/upload-file":
             return self.dispatch()
         if not self.server.attachments:
+            self.close_connection = True
             return self.deliver(404, {"error": "route_unavailable"})
         try:
             # Reject unauthenticated bodies before allocating the bounded multipart buffer.
@@ -394,8 +399,10 @@ class AndroidHandler(Handler):
             upload = android_attachments.read_upload(self.headers, self.rfile)
             status, result = self.process(upload, int(self.headers["Content-Length"]))
         except Failure as error:
+            self.close_connection = True
             status, result = error.status, {"error": error.reason}
         except (ValueError, UnicodeError):
+            self.close_connection = True
             status, result = 400, {"error": "invalid_upload"}
         except sqlite3.Error:
             status, result = 503, {"error": "database_unavailable"}
