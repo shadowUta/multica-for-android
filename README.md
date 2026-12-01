@@ -1,12 +1,23 @@
 # Multica Android 预览
 
-版本 0.4.26（versionCode 43），应用 ID `io.github.shadowuta.multica.preview`，目标 Android 16（API 36）。构建包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录、项目与议题读取、创建、派发及状态同步需要能访问 Multica 服务。
+已验收试装版为 **0.4.41（versionCode 58）**，应用 ID 为 `io.github.shadowuta.multica.preview`，目标 Android 16（API 36），包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录及工作区操作需要能访问获授权的 Multica 服务。[0.4.41 验收与源码](https://github.com/shadowUta/multica-for-android/pull/32)
 
-评论、回复和状态工作流提供只读预览。固定 OSS 在提交时允许共享访客发评，尚无成员限定的写入契约。隔离验收构建使用 `EXPO_PUBLIC_AETHERA35_COMMENT_ORIGIN` 与 `EXPO_PUBLIC_AETHERA35_COMMENT_WORKSPACE` 绑定获准的 HTTPS 回环地址和工作区 ID，供原账号在同一议题核对 0.4.17 的待确认回执。
+## 新电脑开发
+
+先按指南安装 JDK 21 和 Android SDK 36 工具并设置环境变量。使用已有 GitHub 私库权限克隆，使用 Node 24.19.0 和 npm 11.17.0 从锁文件安装。构建后把 APK 安装到 Android 16 AVD 或测试手机。[Windows 新电脑开发指南](docs/windows-development.md)
+
+```powershell
+git -c core.longpaths=true clone https://github.com/shadowUta/multica-for-android.git multica
+Set-Location .\multica
+git config core.longpaths true
+npm.cmd ci
+npm.cmd run prebuild:android
+.\android\gradlew.bat -p android :app:assembleRelease
+```
 
 ## 安装与测试
 
-1. 下载 AETHERA-57 提供的 APK，核对该议题公布的 SHA-256。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.4.26.apk`。从使用相同测试证书的旧包升级时直接覆盖安装，以保留本机数据。
+1. 下载 AETHERA-95 的 0.4.41 APK，核对 SHA-256 为 `d1555862b57e04e00e03e51228748bb03b27476f072dc82bbaab6a2353cb372c`。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.4.41.apk`。同测试证书的旧版可覆盖升级并保留本机数据。[工作区试装 APK](https://multica.ai/api/attachments/01a23022-78d4-7583-a23c-8faeaf622295/download)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -25,7 +36,8 @@
 
 - 在议题详情点「预览状态流转」，选择工作区目录中的目标状态。交接接口返回是否交接与接手者。当前服务把运行预览和交接分开计算，未提供可核对的工作流版本，所以预计运行显示为暂不可用。若工作流拒绝了所选状态，可选择其他状态。
 - 在讨论点「预览评论」，或从某条讨论点「预览回复」。输入内容后可查看服务预计唤起的智能体。回复预览绑定所选父评论。访客可继续阅读获分享项目的讨论，预览面板会说明角色限制。
-- 预览请求前后核对议题修订。暂时断网时可在原面板重新核对访问。若新活动把父评论挤出当前页，客户端在同一议题按评论 ID 核对原线程或具体回复，再恢复原草稿。无法核实时暂停预览，关闭面板、退出应用进程、确认删除或失去权限、切换范围时清除草稿。状态提交、评论发送及回执恢复还需在获准的隔离服务验证。[线程读取](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/internal/handler/comment.go#L337) · [评论预览](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/internal/handler/comment.go#L1545)
+- 常规部署提供评论／回复触发预览与状态交接预览。客户端在预览前后核对议题修订，按原评论 ID 找回移出当前页的直接父项。获准的 AETHERA-35 隔离绑定可按原账号和议题查询 0.4.17 的历史评论回执。
+- 0.4.41 已验收在指定回环合成服务上提交普通评论和定向回复，并按原操作编号查询回执。响应不明确时保留原编号，服务明确返回预览过期或修订变化后可用原稿重新预览并显式确认。改议题状态仍是下一开发项。[本地 HTTPS／SQLite 验收](dev/issue-contract/android-acceptance.md)
 
 ## 派发与运行记录
 
@@ -39,31 +51,6 @@
 - 在服务器未返回确定 run ID 的部署中，有唯一且匹配发起账号的新增记录时显示「可能关联」。结果页显示运行记录的独立 Runtime ID、状态、失败原因和输出。前台 WSS 事件触发 HTTP 回读，定时刷新在事件不可用时补充同步；回到前台立即重新同步。
 - 本预览用固定上游源码及模拟响应验证。真实部署的 API 字段、角色权限和跨网络运行待联调，取消入口在确认部署和角色支持后开放。
 
-## 构建与回归
-
-- Node 24.19.0、npm 11.17.0、Expo 57.0.26、React Native 0.86.3。
-- 使用 JDK 21、Android SDK Platform 36、Build Tools 35.0.0 和 36.0.0、NDK 27.1.12297006 与 CMake 3.22.1。Expo 生成的 Gradle wrapper 固定为 9.3.1。
-- 将 `JAVA_HOME` 指向 JDK，将 `ANDROID_HOME` 指向 Android SDK。使用以下命令生成 APK。
-
-```sh
-npm ci
-npm run typecheck
-npm test
-npm run test:ui
-npm run prebuild:android
-cd android
-./gradlew :expo-secure-store:testReleaseUnitTest
-./gradlew :app:assembleRelease
-```
-
-Windows 可在 `android` 中运行 `.\gradlew.bat :app:assembleRelease`。生成物在 `android/app/build/outputs/apk/release/app-release.apk`。Expo 模板为这一预览的 release 变体使用测试签名，并嵌入 Hermes JS bundle。
-
-Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` 指向较短的缓存目录后重跑。
-
-`npm ci` 会应用 Android SecureStore 补丁，Expo 从补丁源码构建这个模块。补丁保留 0.1.0 的存储键和加密格式，在确认本机磁盘写入后才允许界面报告登出或切换成功。
-
-自动化测试覆盖 OTP、磁盘提交失败、重启和源地址隔离，也覆盖工作区撤销、派发权限、改绑、请求超时、重复确认和结果关联。把真实邮箱和 OTP 交给获授权的部署，在测试记录中省略凭据。
-
 ## Android 界面
 
 登录后的账号、工作区选择和工作区页面共用左上角导航。首次通过「查看工作区」选择工作区，之后可从账号页返回当前工作区，或从侧栏进入任一工作区入口。用「切换工作区」打开选择器，返回时保留当前工作区。议题列表按工作区状态目录的顺序分组；工作区的自定义状态各自成组。选择「状态」可对服务端的所有匹配结果按状态筛选，筛选可和标题搜索一起使用。
@@ -72,7 +59,7 @@ Windows 上如 Ninja 报文件路径超过 260 字符，将 `GRADLE_USER_HOME` �
 
 项目测试预览跟随系统明暗模式。服务地址、验证码和会话恢复页面使用安全区与可滚动表单，窄屏和键盘压缩视口会减少外边距。系统返回可退出服务编辑或验证码步骤。
 
-窄屏顶部菜单打开覆盖式抽屉。遮罩、关闭按钮和系统返回都可关闭抽屉。议题详情单独显示，返回后保留搜索、页码和列表位置。宽屏可常驻或收起侧栏。扣除侧栏和安全区后，空间足够时同时显示议题列表和详情，大字号会提高双栏所需宽度。调整窗口后继续显示已选议题或运行详情。新建议题后续接入议题页顶部的搜索操作区。 [Android 列表与详情布局](https://developer.android.com/develop/ui/views/layout/canonical-layouts#list-detail)
+窄屏顶部菜单打开覆盖式抽屉。遮罩、关闭按钮和系统返回都可关闭抽屉。议题详情单独显示，返回后保留搜索、页码和列表位置。宽屏可常驻或收起侧栏。扣除侧栏和安全区后，空间足够时同时显示议题列表和详情，大字号会提高双栏所需宽度。调整窗口后继续显示已选议题或运行详情。[Android 列表与详情布局](https://developer.android.com/develop/ui/views/layout/canonical-layouts#list-detail)
 
 真机焦点验收可用物理键盘 Tab 将焦点放到「账号与设置」，然后缩窄窗口，确认顶部菜单接续焦点。恢复宽屏，在搜索框聚焦后重复，确认搜索框继续接收输入。开启 TalkBack 后对侧栏内外分别复测，并在放大系统字体触发侧栏收起时核对当前议题和运行详情。反复折叠、展开和切换工作区时也可核对焦点。
 

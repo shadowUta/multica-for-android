@@ -4,11 +4,11 @@
 
 ## 服务与 TLS
 
-以下命令从含本目录的仓库根目录运行。Python 需要 3.11 或以上。生成证书和执行自动化测试需 OpenSSL 1.1.1 或以上。示例使用 Windows PowerShell 以及本项目 Windows Runtime 的 Git for Windows。每次独立验收选一个新的运行目录，避免复用评论、会话及故障配置。
+以下命令从仓库根目录运行。Python 需要 3.11 或以上。生成证书和执行自动化测试需 OpenSSL 1.1.1 或以上。先将 OpenSSL 加入 PATH，也可把 `$openssl` 设为本机 Git for Windows 安装下 `mingw64/bin/openssl.exe` 的实际路径。每次独立验收选一个新的运行目录，避免复用评论、会话及故障配置。
 
 ```powershell
 $fixture = Join-Path (Split-Path -Parent (Get-Location).Path) 'a94-device-01'
-$openssl = 'D:/Program Files/Git/mingw64/bin/openssl.exe'
+$openssl = (Get-Command openssl.exe -ErrorAction Stop).Source
 New-Item -ItemType Directory -Path $fixture
 python -B dev/issue-contract/android_tls.py "$fixture/tls" --openssl $openssl
 python -B dev/issue-contract/android_service.py --db "$fixture/contract.sqlite" --cert "$fixture/tls/server.crt" --key "$fixture/tls/server.key"
