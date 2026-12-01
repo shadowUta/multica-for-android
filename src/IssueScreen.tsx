@@ -8,6 +8,7 @@ import { AuthError } from './auth';
 import type { CommentDelivery } from './commentDelivery';
 import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
+import { IssueTools } from './IssueTools';
 import { IssueEditor } from './IssueEditor';
 import type { RunCommandJournal } from './runControls';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -291,6 +292,8 @@ export function IssueScreen({
           if (updated.projectId !== issue.projectId) onIssueMoved?.(updated.projectId ?? null);
           onInvalidate();
         }} />}
+      {canOpenPreview && issue && <IssueTools key={issue.id + '/' + issue.projectId} workspace={workspace} connection={connection}
+        issueId={issue.id} userId={userId} agents={devices?.agents} invalidation={invalidation} verify={verifyIssueProject} invalidate={onInvalidate} />}
       {canOpenPreview && previewScope && statusPreview === previewView && <IssuePreview action={{ kind: 'status' }}
         scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)}
         statusDelivery={statusDelivery} onStatusChanged={onInvalidate} />}

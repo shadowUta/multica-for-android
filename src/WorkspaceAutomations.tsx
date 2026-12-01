@@ -1,0 +1,181 @@
+import { useCallback, useContext, useImperativeHandle, useState, type Ref } from 'react';
+import { ScrollView, TextInput, View } from 'react-native';
+import { randomUUID } from 'expo-crypto';
+import { AuthError, object } from './auth';
+import { automationDetail, automationHistory, createAutomation, editAutomation, historyPageSize, loadAutomations,
+  triggerAutomation, type AutomationScope, type HistoryKind } from './autopilots';
+import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { dispatchKey } from './dispatch';
+import { readableDate, stateLabel } from './IssueTools';
+import { ReadingBody } from './ReadingBody';
+import type { SessionStorage } from './session';
+import { useRead } from './useRead';
+import { useWorkspaceWrite, WriteNotice } from './WorkspaceWrite';
+import type { Agent } from './workspaces';
+
+type Props = AutomationScope & { origin: string; userId: string; invalidation: number; agents?: Agent[];
+  storageFor: (key: string) => SessionStorage; ref?: Ref<{ back: () => boolean }> };
+type Detail = Awaited<ReturnType<typeof automationDetail>>;
+const statuses: Record<string, string> = { active: '启用中', paused: '已暂停', archived: '已归档', skipped: '已跳过',
+  processed: '已处理', accepted: '已接受', rejected: '已拒绝', manual: '手动', schedule: '定时', webhook: 'Webhook' };
+const label = (value: string) => statuses[value] ?? stateLabel(value);
+
+export function WorkspaceAutomations({ ref, ...props }: Props) {
+  const { styles } = useContext(ThemeContext);
+  const { workspace, connection } = props;
+  const [selected, setSelected] = useState('');
+  const [create, setCreate] = useState(false);
+  const read = useRead(useCallback(() => loadAutomations({ workspace, connection }), [workspace, connection]), 30_000, props.invalidation);
+  function back() {
+    if (create) { setCreate(false); return true; }
+    if (selected) { setSelected(''); return true; }
+    return false;
+  }
+  useImperativeHandle(ref, () => ({ back }));
+  return <ScrollView key={selected || String(create)} style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}
+    keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+    {selected || create ? <Button title="返回自动化列表" secondary onPress={back} /> : null}
+    {create ? <AutomationCreate {...props} onCreated={id => { setCreate(false); setSelected(id); void read.refresh(); }} /> :
+      selected ? <AutomationPanel key={selected} {...props} id={selected} refreshList={read.refresh} /> : <>
+        <ReadStatus {...read} label="自动化规则" onRefresh={() => void read.refresh()} />
+        {!read.error && read.data && <>
+          <Button title="新建自动化" secondary onPress={() => setCreate(true)} />
+          {!read.data.length && <Text style={styles.body}>工作区暂无可见的自动化规则。</Text>}
+          {read.data.map(rule => <View style={styles.discussionEntry} key={rule.id}>
+            <Button title={rule.title} secondary onPress={() => setSelected(rule.id)} />
+            <Text style={styles.rowCaption}>{label(rule.status)}{rule.next && ' · 下次 ' + readableDate(rule.next)}</Text>
+          </View>)}
+        </>}
+      </>}
+  </ScrollView>;
+}
+
+function AutomationCreate(props: Props & { onCreated: (id: string) => void }) {
+  const { styles } = useContext(ThemeContext);
+  const input = useWorkspaceTextStyle(styles.input);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [agent, setAgent] = useState('');
+  const [mode, setMode] = useState('run_only');
+  const action = useWorkspaceWrite(props.workspace.id);
+  const agents = props.agents?.filter(item => item.callable) ?? [];
+  return <View style={styles.form}>
+    <Text style={styles.rowTitle}>新建自动化</Text>
+    <Text style={styles.body}>名称</Text><TextInput accessibilityLabel="规则名称" {...input} value={title} onChangeText={setTitle} />
+    <Text style={styles.body}>执行说明</Text><TextInput accessibilityLabel="执行说明" multiline {...input} style={[input.style, styles.descriptionInput]}
+      value={description} onChangeText={setDescription} />
+    <Text style={styles.body}>执行方式</Text>
+    <View style={styles.actions}>{[['run_only', '运行任务'], ['create_issue', '创建议题']].map(([key, text]) =>
+      <Button key={key} title={text} secondary={mode !== key} onPress={() => setMode(key)} />)}</View>
+    <Text style={styles.body}>执行智能体</Text>
+    <View style={styles.actions}>{agents.map(a => <Button key={a.id} title={a.name} secondary={agent !== a.id} onPress={() => setAgent(a.id)} />)}</View>
+    {!agents.length && <Text style={styles.body}>当前没有可调用的智能体。</Text>}
+    <Button title="创建规则" disabled={!title.trim() || !agents.some(a => a.id === agent) || action.busy}
+      onPress={() => void action.run(async live => {
+        const created = await createAutomation(props, title, description, agent, mode);
+        if (live()) props.onCreated(created.id);
+        return '规则已创建。';
+      })} />
+    <WriteNotice text={action.notice} />
+  </View>;
+}
+
+type Command = 'run' | 'toggle' | 'edit' | 'schedule';
+function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; refreshList: () => Promise<unknown> }) {
+  const { workspace, connection } = props;
+  const { styles } = useContext(ThemeContext);
+  const read = useRead(useCallback(() => automationDetail({ workspace, connection }, id), [workspace, connection, id]), 30_000, props.invalidation);
+  const [kind, setKind] = useState<HistoryKind>('runs');
+  const [offset, setOffset] = useState(0);
+  const [command, setCommand] = useState<{ name: Command; base: Detail; delivery?: string }>();
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [cron, setCron] = useState('');
+  const [zone, setZone] = useState('UTC');
+  const input = useWorkspaceTextStyle(styles.input);
+  const action = useWorkspaceWrite(id);
+  const history = useRead(useCallback(() => automationHistory({ workspace, connection }, id, kind, offset),
+    [workspace, connection, id, kind, offset]), 30_000, props.invalidation, undefined, !!read.data && !read.error);
+  const detail = read.error ? undefined : read.data;
+  function begin(name: Command, base: Detail, delivery?: string) {
+    setTitle(base.title); setDescription(base.description); setCommand({ name, base, delivery });
+  }
+  async function submit(live: () => boolean) {
+    if (!command) throw new AuthError('sessionChange');
+    const { name, base, delivery } = command;
+    setCommand(undefined);
+    if (name === 'run') {
+      const storage = props.storageFor('automation.' + dispatchKey(props.origin, props.userId, workspace.id, id + '/' + (delivery ?? 'run')));
+      const result = await triggerAutomation(props, id, delivery, storage, randomUUID, live);
+      return (delivery ? '投递重放' : '本次运行') + ' · ' + label(result);
+    }
+    if (name === 'schedule') {
+      const current = await automationDetail(props, id);
+      if (!current.writable) throw new AuthError('forbidden');
+      if (!live()) return '';
+      const result = object(await connection.request('/api/autopilots/' + id + '/triggers', 'POST', workspace.slug,
+        { kind: 'schedule', cron_expression: cron.trim(), timezone: zone.trim() }));
+      if (result.autopilot_id !== id || result.kind !== 'schedule' || !result.id) throw new AuthError('protocol');
+      return '定时触发器已创建。';
+    }
+    if (name === 'edit') await editAutomation(props, base, { title: title.trim(), description }, live);
+    else await editAutomation(props, base, { status: base.status === 'active' ? 'paused' : 'active' }, live);
+    return '规则已更新。';
+  }
+  return <View style={styles.form}>
+    <ReadStatus {...read} label="规则详情" onRefresh={() => void read.refresh()} />
+    {detail && <>
+      <Text accessibilityRole="header" style={styles.detailTitle}>{detail.title}</Text>
+      <Text style={styles.rowCaption}>{label(detail.status)} · {detail.mode === 'create_issue' ? '创建议题' : '运行任务'}</Text>
+      {!!detail.description && <ReadingBody source={detail.description} item={'automation-'+id} label="自动化说明" />}
+      {!!detail.reason && <Text style={styles.body}>{detail.reason}</Text>}
+      {detail.triggers.map(t => <View style={styles.field} key={t.id}>
+        <Text style={styles.rowTitle}>{t.label || label(t.kind)} · {t.enabled ? '启用' : '停用'}</Text>
+        {!!t.cron && <Text selectable style={styles.body}>{t.cron} · {t.zone}</Text>}
+        {!!t.next && <Text style={styles.rowCaption}>下次 {readableDate(t.next)}</Text>}
+      </View>)}
+      {detail.writable && <View style={styles.actions}>
+        {detail.status === 'active' && <Button title="运行一次" disabled={action.busy} onPress={() => begin('run', detail)} />}
+        <Button title="编辑规则" secondary disabled={action.busy} onPress={() => begin('edit', detail)} />
+        <Button title={detail.status === 'active' ? '暂停自动化' : '启用自动化'} secondary disabled={action.busy} onPress={() => begin('toggle', detail)} />
+        <Button title="添加定时触发器" secondary disabled={action.busy} onPress={() => begin('schedule', detail)} />
+      </View>}
+      {detail.writable && command && !command.delivery && <View style={styles.field}>
+        {command.name === 'edit' ? <>
+          <Text style={styles.body}>规则名称</Text><TextInput accessibilityLabel="规则名称" {...input} value={title} onChangeText={setTitle} />
+          <Text style={styles.body}>执行说明</Text><TextInput accessibilityLabel="执行说明" multiline {...input} style={[input.style, styles.descriptionInput]}
+            value={description} onChangeText={setDescription} />
+        </> : command.name === 'schedule' ? <>
+          <Text style={styles.body}>Cron 表达式</Text><TextInput accessibilityLabel="Cron 表达式" {...input} value={cron} autoCapitalize="none" onChangeText={setCron} />
+          <Text style={styles.body}>时区</Text><TextInput accessibilityLabel="时区" {...input} value={zone} autoCapitalize="none" onChangeText={setZone} />
+        </> : <Text style={styles.body}>{command.name === 'toggle' ? '确认更改规则的启用状态？'
+          : command.delivery ? '再次处理这条投递？这可能触发新的运行。' : '按当前规则调度一次运行？这可能创建议题或启动任务。'}</Text>}
+        <View style={styles.actions}><Button title="确认操作" disabled={action.busy || command.name === 'edit' && !title.trim() ||
+          command.name === 'schedule' && (!cron.trim() || !zone.trim())} onPress={() => void action.run(submit,
+          async () => Promise.all([read.refresh(), refreshList(), history.refresh()]))} />
+          <Button title="取消" secondary onPress={() => setCommand(undefined)} /></View>
+      </View>}
+      <WriteNotice text={action.notice} />
+      <View style={styles.actions}>{(['runs', 'deliveries'] as const).map(key => <Button key={key} title={key === 'runs' ? '运行历史' : '投递历史'}
+        secondary={kind !== key} onPress={() => { setKind(key); setOffset(0); setCommand(undefined); }} />)}</View>
+      <ReadStatus {...history} label={kind === 'runs' ? '运行历史' : '投递历史'} onRefresh={() => void history.refresh()} />
+      {!history.error && history.data && <>
+        {!history.data.items.length && <Text style={styles.body}>暂无记录。</Text>}
+        {history.data.items.map(item => <View style={styles.discussionEntry} key={item.id}>
+          <Text style={styles.rowTitle}>{label(item.status)} · {label(item.source)}</Text>
+          <Text style={styles.rowCaption}>{readableDate(item.time)}</Text>
+          {!!item.reason && <Text style={styles.body}>{item.reason}</Text>}
+          {detail.writable && detail.status === 'active' && item.replayable && (command?.delivery === item.id ? <View style={styles.field}>
+            <Text style={styles.body}>再次处理这条投递？这可能触发新的运行。</Text>
+            <View style={styles.actions}><Button title="确认重放" disabled={action.busy} onPress={() => void action.run(submit, history.refresh)} />
+              <Button title="取消" secondary onPress={() => setCommand(undefined)} /></View>
+          </View> : <Button title="重放这条投递" secondary disabled={action.busy} onPress={() => begin('run', detail, item.id)} />)}
+        </View>)}
+        <View style={styles.actions}>
+          {offset > 0 && <Button title="上一页" secondary onPress={() => setOffset(Math.max(0, offset-historyPageSize))} />}
+          {offset + historyPageSize < history.data.total && <Button title="下一页" secondary onPress={() => setOffset(offset + historyPageSize)} />}
+        </View>
+      </>}
+    </>}
+  </View>;
+}

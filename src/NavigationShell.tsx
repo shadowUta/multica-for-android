@@ -17,12 +17,14 @@ import PanelLeftClose from 'lucide-react-native/icons/panel-left-close';
 import PanelLeftOpen from 'lucide-react-native/icons/panel-left-open';
 import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
+import BookOpen from 'lucide-react-native/icons/book-open';
+import Workflow from 'lucide-react-native/icons/workflow';
 import Users from 'lucide-react-native/icons/users';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
 import { handOffSidebarFocus, restoreScreenReaderFocus } from './sidebarFocus';
 
-export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat';
+export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'docs' | 'automations';
 export const sidebarWidth = 240;
 
 export function useSidebarLayout(usableWidth: number, splitWidth: number) {
@@ -36,11 +38,13 @@ const workLinks = [
   { tab: 'search', title: '工作区搜索', icon: Search },
   { tab: 'projects', title: '项目', icon: Folder },
   { tab: 'issues', title: '议题', icon: ListTodo },
+  { tab: 'docs', title: '文档', icon: BookOpen },
   { tab: 'inbox', title: '收件箱', icon: Inbox },
 ] as const;
 const collaborationLinks = [
   { tab: 'chat', title: '聊天', icon: MessageSquare },
   { tab: 'devices', title: '团队', icon: Users },
+  { tab: 'automations', title: '自动化', icon: Workflow },
 ] as const;
 
 function NavigationRow({ title, icon, selected, disabled, onPress }: {

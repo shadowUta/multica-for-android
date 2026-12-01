@@ -319,7 +319,7 @@ test('project pages and issue filters use server scope, ignoring an earlier proj
   await app.findByRole('button', { name: 'DEMO-2 · b issue · 待办' });
   await act(async () => { finishA?.({ issues: [issue('1', 'a')], total: 1 }); });
   expect(app.queryByText('a issue')).toBeNull();
-  expect(app.queryByRole('button', { name: '新建议题' })).toBeNull();
+  expect(app.getByRole('button', { name: '新建议题' })).toBeEnabled();
 
   await press('状态 · 全部状态');
   await press('待办');
