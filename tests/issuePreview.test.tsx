@@ -15,20 +15,22 @@ const firstReplyPage = '/api/issues/issue/comments?thread=' + olderReplyId + '&t
   encodeURIComponent('2026-11-26T08:00:01.000Z') + '&before_id=00000000-0000-0000-0000-000000000000&summary=true';
 const parentPath = '/api/issues/issue/comments?thread=parent&tail=0&summary=true';
 
-function setup(role = 'member', delivery?: 'synthetic' | 'readonly', legacy?: { content: string; parentId: string | null }) {
-  const origin = 'https://127.0.0.1:19483';
+function setup(role = 'member', delivery?: 'synthetic' | 'readonly' | 'local', legacy?: { content: string; parentId: string | null }, savedJournal?: string) {
+  const local = delivery === 'local';
+  const origin = local ? 'https://127.0.0.1:19893' : 'https://127.0.0.1:19483';
+  if (local) process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS = '1';
   const scopeKey = 'test-comment-journal';
   const legacyKey = '12345678-0000-4000-8000-000000000070';
-  const workspace = { id: delivery ? '12345678-0000-4000-8000-000000000040' : 'workspace', slug: 'fixture', name: 'Fixture' };
-  if (delivery) {
+  const workspace = { id: local ? '93000000-0000-4000-8000-000000000001' : delivery ? '12345678-0000-4000-8000-000000000040' : 'workspace', slug: 'fixture', name: 'Fixture' };
+  if (delivery && !local) {
     process.env.EXPO_PUBLIC_AETHERA35_COMMENT_ORIGIN = origin;
     process.env.EXPO_PUBLIC_AETHERA35_COMMENT_WORKSPACE = workspace.id;
   }
-  let journal = legacy ? JSON.stringify({ ...legacy, scope: scopeKey, key: legacyKey }) : 'null';
+  let journal = savedJournal ?? (legacy ? JSON.stringify({ ...legacy, scope: scopeKey, key: legacyKey }) : 'null');
   const sendGate: { beforeResponse?: () => Promise<void> } = {};
   const writes: { content: string; parentId: string | null; key: string }[] = [];
   const issue = {
-    id: 'issue', identifier: 'TEST-5', title: 'Fixture issue', status: 'todo', revision: 3,
+    id: local ? '93000000-0000-4000-8000-000000000002' : 'issue', identifier: 'TEST-5', title: 'Fixture issue', status: 'todo', revision: 3,
     project_id: 'project', workspace_id: workspace.id, assignee_id: null, assignee_type: null,
   };
   const handoff = {
@@ -57,7 +59,7 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly', legacy?: { 
       { user_id: 'viewer', workspace_id: workspace.id, role: service.role },
       { user_id: 'author', workspace_id: workspace.id, role: 'member', name: 'Fixture author' },
     ];
-    if (path === '/api/issues/issue') return { ...issue };
+    if (path === '/api/issues/' + issue.id) return { ...issue };
     if (path.endsWith('/active-task')) return { tasks: [] };
     if (path.endsWith('/task-runs')) return [];
     if (path.includes('/comments?thread=')) return outcomes.thread(path.split('thread=')[1].split('&')[0], path, headers);
@@ -74,7 +76,7 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly', legacy?: { 
   });
   const connection = { request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: jest.fn() };
   const props: ComponentProps<typeof IssueScreen> = {
-    workspace, connection, userId: 'viewer', issueId: 'issue', projectId: 'project', runId: '',
+    workspace, connection, userId: 'viewer', issueId: issue.id, projectId: 'project', runId: '',
     onRun: jest.fn(), invalidation: 0, dispatchStorage: { read: async () => null, write: async () => {} },
     storageKey: 'fixture', devicesFresh: true, setDispatching: jest.fn(),
     openCommentStorage: delivery ? () => ({
@@ -105,11 +107,12 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly', legacy?: { 
     await act(async () => { fireEvent.press(button); });
   }
   return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection, parentRow,
-    writes, sendGate, journal: () => JSON.parse(journal), legacyKey };
+    writes, sendGate, snapshot: () => journal, journal: () => JSON.parse(journal)?.attempts ?? JSON.parse(journal), legacyKey };
 }
 
 const initialAppState = AppState.currentState;
 afterEach(() => {
+  delete process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS;
   AppState.currentState = initialAppState;
   jest.useRealTimers();
 });
@@ -487,4 +490,136 @@ test('Android back dismisses the keyboard before closing a comment preview', asy
     visible.mockRestore();
     dismiss.mockRestore();
   }
+});
+
+test.each([null, 'parent'])('local confirmation retains the exact draft after denial and accepts a fresh preview for %s', async (parent) => {
+  AppState.currentState = 'active';
+  const ui = setup('member', 'local');
+  const { issue, workspace, request } = ui;
+  const base = `/v1/workspaces/${workspace.id}/issues/${issue.id}`;
+  const readRoute = request.getMockImplementation()!;
+  let denied = true;
+  const operations = ['12345678-0000-4000-8000-000000000001', '12345678-0000-4000-8000-000000000002'];
+  const content = '  keep this draft  ';
+  const opener = parent ? '预览回复 · Selected discussion' : '预览评论';
+  let previews = 0;
+  request.mockImplementation(async (...args) => {
+    const [path, method, , body] = args;
+    if (path === base + '/preview') {
+      expect(body).toEqual({ kind: 'comment', content, parent });
+      return { operation: operations[previews++], preview: { workspace: workspace.id, issue: issue.id,
+        revision: issue.revision, draft: body, queue: [] } };
+    }
+    if (path.startsWith(base + '/confirm/')) {
+      expect(method).toBe('POST');
+      expect(body).toBeUndefined();
+      const operation = operations[previews - 1];
+      expect(path).toBe(base + '/confirm/' + operation);
+      expect(ui.journal()[0]).toMatchObject({ key: operation, content, parentId: parent });
+      if (denied) throw new AuthError('forbidden', { status: 403, body: { error: 'member_required' } });
+      return { id: 'stored', kind: 'comment', operation, actor: 'viewer', workspace: workspace.id, issue: issue.id,
+        revision: issue.revision + 1, content, parent };
+    }
+    return readRoute(...args);
+  });
+  await ui.press(opener);
+  fireEvent.changeText(await ui.app.findByLabelText('评论内容'), content);
+  await ui.press('查看预览');
+  await ui.press('确认发送');
+  await ui.app.findByText('服务拒绝发送。当前账号没有评论权限，草稿已保留。');
+  expect(ui.app.getByLabelText('评论内容').props.value).toBe(content);
+  expect(ui.journal()).toMatchObject([{ key: operations[0], denied: true }]);
+  ui.service.role = 'guest';
+  await ui.press('关闭预览');
+  await ui.press(opener);
+  await ui.app.findByText('当前账号没有评论权限，草稿已保留。恢复权限后可重新预览。');
+  expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue(content);
+  expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
+  denied = false;
+  ui.service.role = 'member';
+  await ui.press('重新核对权限');
+  await ui.press('查看预览');
+  await ui.press('确认发送');
+  await waitFor(() => expect(ui.app.getByLabelText('评论内容').props.value).toBe(''));
+  expect(previews).toBe(2);
+  expect(ui.journal()).toBeNull();
+});
+
+test.each([
+  [null, 'preview_expired'], ['parent', 'preview_expired'],
+  [null, 'preview_changed'], ['parent', 'preview_changed'],
+] satisfies [string | null, string][])('cold-started %s draft survives no receipt and needs a new confirmation after %s', async (parent, reason) => {
+  AppState.currentState = 'active';
+  const content = '  First line\n' + '原稿正文'.repeat(70) + '  ';
+  const opener = parent ? '预览回复 · Selected discussion' : '预览评论';
+  const other = parent ? '预览评论' : '预览回复 · Selected discussion';
+  const oldKey = '12345678-0000-4000-8000-000000000001';
+  const newKey = '12345678-0000-4000-8000-000000000002';
+  let ui = setup('member', 'local');
+  const base = `/v1/workspaces/${ui.workspace.id}/issues/${ui.issue.id}`;
+  let previews = 0;
+  let confirms = 0;
+  const calls: [string, string | undefined, unknown][] = [];
+  function connect() {
+    const read = ui.request.getMockImplementation()!;
+    ui.request.mockImplementation(async (...args) => {
+      const [path, method, , body] = args;
+      if (!path.startsWith(base)) return read(...args);
+      calls.push([path.slice(base.length), method, body]);
+      if (path === base + '/preview') {
+        const operation = ++previews === 1 ? oldKey : newKey;
+        return { operation, preview: { workspace: ui.workspace.id, issue: ui.issue.id,
+          revision: ui.issue.revision, draft: body, queue: [] } };
+      }
+      if (path === base + '/receipt/' + oldKey) throw new AuthError('missing', { status: 404, body: { error: 'no_receipt' } });
+      if (path === base + '/confirm/' + oldKey) {
+        if (++confirms === 1) throw new AuthError('network');
+        if (confirms === 2) throw new AuthError('forbidden', { status: 403, body: { error: 'member_required' } });
+        throw new AuthError('conflict', { status: 409, body: { error: reason } });
+      }
+      if (path === base + '/confirm/' + newKey) return { operation: newKey, kind: 'comment', id: 'sent', content, parent,
+        issue: ui.issue.id, workspace: ui.workspace.id, actor: 'viewer', revision: ui.issue.revision + 1 };
+      throw new Error(path);
+    });
+  }
+  connect();
+  await ui.press(other);
+  fireEvent.changeText(await ui.app.findByLabelText('评论内容'), 'Other editor');
+  await ui.press('关闭预览');
+  await ui.press(opener);
+  expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue('');
+  fireEvent.changeText(ui.app.getByLabelText('评论内容'), content);
+  await ui.press('查看预览');
+  await ui.press('确认发送');
+  await ui.app.findByText('发送结果待核对。请在讨论中查询回执。');
+
+  const persisted = ui.snapshot();
+  ui.app.unmount();
+  ui = setup('member', 'local', undefined, persisted);
+  connect();
+  await ui.press('核对评论回执');
+  await ui.press('再次确认原操作');
+  expect(ui.journal()).toMatchObject([{ key: oldKey, content, parentId: parent }]);
+  await ui.press(opener);
+  expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue(content);
+  expect(ui.app.getByRole('button', { name: '查看预览' })).toBeDisabled();
+  await ui.press('关闭预览');
+  if (reason === 'preview_changed') ui.issue.revision++;
+  await ui.press('再次确认原操作');
+  await ui.app.findByText(reason === 'preview_changed' ? '议题已更新。可打开草稿重新预览，再确认发送。'
+    : '原操作已过期。可打开草稿重新预览，再确认发送。');
+  expect(ui.journal()).toEqual([]);
+  await ui.press(opener);
+  expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue(content);
+  await ui.press('查看预览');
+  expect(calls.filter(([path]) => path.includes(newKey))).toEqual([]);
+  await ui.press('确认发送');
+  expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue('');
+  await ui.press('关闭预览');
+  await ui.press(other);
+  expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue('Other editor');
+  const preview = ['/preview', 'POST', { kind: 'comment', content, parent }];
+  expect(calls).toEqual([preview, ['/confirm/' + oldKey, 'POST', undefined], ['/receipt/' + oldKey, 'GET', undefined],
+    ['/confirm/' + oldKey, 'POST', undefined], ['/confirm/' + oldKey, 'POST', undefined], preview,
+    ['/confirm/' + newKey, 'POST', undefined]]);
 });

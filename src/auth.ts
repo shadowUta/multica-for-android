@@ -1,4 +1,4 @@
-import { isLocalCommentOrigin } from './commentDeployment.ts';
+import { allowsLocalCommentRequest, isLocalCommentOrigin } from './commentDeployment.ts';
 
 export type User = { id: string; name: string; email: string };
 type Method = 'GET' | 'POST' | 'PUT';
@@ -218,6 +218,10 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       if (!/^[a-zA-Z0-9_-]+$/.test(options.slug)) throw new AuthError('protocol');
       headers['X-Workspace-Slug'] = options.slug;
     }
+    const localComment = path.startsWith('/v1/');
+    if (localComment && (!options.token || !options.slug || !allowsLocalCommentRequest(origin, path, method, options.body))) {
+      throw new AuthError('forbidden');
+    }
     const commentPost = method === 'POST' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments$/.test(path);
     const commentReceipt = method === 'GET' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\/idempotent(?:\?parent_id=[A-Za-z0-9_-]+)?$/.test(path);
     // The pinned OSS write route does not enforce the Android member policy.
@@ -246,7 +250,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
         if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') ||
-             threadNotFound || commentReceipt || chatSubmission) &&
+             threadNotFound || commentReceipt || localComment || chatSubmission) &&
             status >= 400 && status < 500) {
           let body: unknown;
           try {
