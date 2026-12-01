@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+import android_attachments
 
 from service import (
     Failure, Handler, ensure_transition_invalidation, initialize, insert_comment, issue_session, password_hash, route,
@@ -230,7 +231,7 @@ def read_workspace(db, path, query, headers, transitions):
     raise Failure(404, "route_unavailable")
 
 
-def android_route(db, method, url, auth, body, actor, slug, deliveries, response_headers, transitions, length):
+def android_route(db, method, url, auth, body, actor, slug, deliveries, response_headers, transitions, attachments, length):
     path = url.path
     if method == "POST" and path == "/auth/send-code":
         return send_code(db, body, deliveries)
@@ -245,7 +246,7 @@ def android_route(db, method, url, auth, body, actor, slug, deliveries, response
         db.execute("UPDATE session SET expires=? WHERE digest=?", (time.time() + 3600, digest))
         return 200, {"renewed": False, "check_again_in_seconds": 1800}
 
-    member = db.execute("SELECT 1 FROM member WHERE workspace=? AND actor=?", (WORKSPACE, actor)).fetchone()
+    member = db.execute("SELECT role FROM member WHERE workspace=? AND actor=?", (WORKSPACE, actor)).fetchone()
     if method == "GET" and path == "/api/workspaces":
         return 200, [{"id": WORKSPACE, "slug": SLUG, "name": "Android Local Lab"}] if member else []
     if not member:
@@ -253,6 +254,10 @@ def android_route(db, method, url, auth, body, actor, slug, deliveries, response
     # The app can read the membership directory by workspace ID without a slug.
     if slug != SLUG and not (slug is None and method == "GET" and path == MEMBERS):
         raise Failure(403, "workspace_required")
+    if attachments:
+        result = android_attachments.route(db, method, url, actor, member["role"], body, WORKSPACE, ISSUE)
+        if result is not None:
+            return result
     if path.startswith(TRANSITIONS):
         action = CONTRACT_PATH.fullmatch(path[len(TRANSITIONS):])
         if not transitions or not action or url.query:
@@ -307,7 +312,7 @@ class AndroidHandler(Handler):
             try:
                 status, result = android_route(db, self.command, url, auth, body, actor,
                                                self.headers.get("X-Workspace-Slug"), deliveries, self.response_headers,
-                                               self.server.transitions, length)
+                                               self.server.transitions, self.server.attachments, length)
             except Failure as error:
                 db.execute("ROLLBACK TO request")
                 status, result = error.status, {"error": error.reason}
@@ -339,6 +344,17 @@ class AndroidHandler(Handler):
                     None if self.fault == "drop-before" else status, error, self.fault, length, digest, parent))
 
     def deliver(self, status, result):
+        if isinstance(result, android_attachments.Download):
+            self.send_response(status)
+            self.send_header("Content-Type", result.mime)
+            self.send_header("Content-Length", str(len(result.data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(result.data)
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True
+            return
         if self.fault:
             if self.fault == "timeout-after":
                 time.sleep(self.server.fault_delay)
@@ -358,18 +374,36 @@ class AndroidHandler(Handler):
     def do_PUT(self):
         self.dispatch()
 
+    def do_POST(self):
+        if self.path != "/api/upload-file":
+            return self.dispatch()
+        if not self.server.attachments:
+            return self.deliver(404, {"error": "route_unavailable"})
+        try:
+            upload = android_attachments.read_upload(self.headers, self.rfile)
+            status, result = self.process(upload, int(self.headers["Content-Length"]))
+        except Failure as error:
+            status, result = error.status, {"error": error.reason}
+        except (ValueError, UnicodeError):
+            status, result = 400, {"error": "invalid_upload"}
+        except sqlite3.Error:
+            status, result = 503, {"error": "database_unavailable"}
+        self.deliver(status, result)
+
 
 def print_code(email, code):
     print(f"One-time local code for {email}: {code}", flush=True)
 
 
 def android_server(database, cert, key, *, port=PORT, deliver_code=print_code, fault_delay=TIMEOUT_DELAY,
-                   transitions=False):
+                   transitions=False, attachments=False):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert, key)
-    with closing(connect(database, read_only=not transitions)) as db, db:
+    with closing(connect(database, read_only=not (transitions or attachments))) as db, db:
         db.execute("SELECT 1 FROM http_event LIMIT 1")
+        if attachments:
+            android_attachments.configure(db, WORKSPACE)
         if transitions:
             ensure_transition_invalidation(db)
             db.executemany("INSERT OR IGNORE INTO workflow VALUES (?,?,1,?,?)",
@@ -384,6 +418,7 @@ def android_server(database, cert, key, *, port=PORT, deliver_code=print_code, f
     http.deliver_code = deliver_code
     http.fault_delay = fault_delay
     http.transitions = transitions
+    http.attachments = attachments
     return http
 
 
@@ -393,10 +428,11 @@ def main():
     parser.add_argument("--cert", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--transitions", action="store_true", help="enable isolated status transition endpoints")
+    parser.add_argument("--attachments", action="store_true", help="enable local issue and private chat files")
     args = parser.parse_args()
     if not args.db.exists():
         initialize_android(args.db)
-    with android_server(args.db, args.cert, args.key, transitions=args.transitions) as http:
+    with android_server(args.db, args.cert, args.key, transitions=args.transitions, attachments=args.attachments) as http:
         print(f"Android fixture at https://127.0.0.1:{http.server_port}, parent {PARENT}", flush=True)
         try:
             http.serve_forever()
