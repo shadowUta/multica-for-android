@@ -1,5 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <application>
+    <service android:name="io.github.shadowuta.multica.preview.focus.WorkspaceNoticeService"
+      android:exported="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="User-enabled private self-hosted workspace inbox notifications over an authenticated connection where no push gateway is available" />
+    </service>
     <provider
       android:name="io.github.shadowuta.multica.preview.focus.AttachmentFileProvider"
       android:authorities="${applicationId}.attachment-files"

@@ -32,6 +32,7 @@ class AttachmentViewerModule : Module() {
   private val transfers = ConcurrentHashMap<String, Transfer>()
   private data class Export(val file: File, val destination: Uri)
   private val exports = ConcurrentHashMap<String, Export>()
+  private val officePages = ConcurrentHashMap<String, List<OfficePage>>()
   private val client = OkHttpClient.Builder()
     .followRedirects(false)
     .followSslRedirects(false)
@@ -54,6 +55,7 @@ class AttachmentViewerModule : Module() {
       destroyed = true
       transfers.keys.forEach(::close)
       exports.clear()
+      officePages.clear()
       if (cache.isInitialized()) cache.value.close(owner)
     }
   }
@@ -138,6 +140,20 @@ class AttachmentViewerModule : Module() {
 
     Function("close") { id: String -> close(id) }
     Function("localUri") { id: String -> Uri.fromFile(activeCache().stagedFile(owner, id)).toString() }
+    AsyncFunction("documentPage") { id: String, format: String, page: Int ->
+      val file = activeCache().stagedFile(owner, id)
+      if (format == "pdf") renderPdf(file, page)
+      else {
+        val pages = officePages[id] ?: OfficePreview.read(file, format).also {
+          synchronized(lifecycle) {
+            activeCache().stagedFile(owner, id)
+            officePages[id] = it
+          }
+        }
+        val current = pages[page]
+        mapOf("total" to pages.size, "title" to current.title, "text" to current.text)
+      }
+    }
     Function("beginExport") { id: String, destination: String ->
       val uri = Uri.parse(destination)
       require(uri.scheme == "content")
@@ -191,7 +207,10 @@ class AttachmentViewerModule : Module() {
     }
     Function("discard") { id: String ->
       require(UUID.fromString(id).toString() == id)
-      if (cache.isInitialized()) cache.value.discard(owner, id)
+      synchronized(lifecycle) {
+        officePages.remove(id)
+        if (cache.isInitialized()) cache.value.discard(owner, id)
+      }
     }
 
     AsyncFunction("clearViewed") {

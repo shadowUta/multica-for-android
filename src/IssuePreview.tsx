@@ -3,7 +3,7 @@ import { AccessibilityInfo, AppState, Keyboard, Modal, ScrollView, TextInput, Vi
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthError } from './auth';
-import { ExpiredCommentPreview, previewLocalComment, sameCommentDraft, sendComment, usesLocalContract, type CommentAttempt, type CommentDelivery } from './commentDelivery';
+import { ExpiredCommentPreview, previewLocalComment, sameCommentDraft, sendComment, usesLocalContract, verifyCommentMember, type CommentAttempt, type CommentDelivery } from './commentDelivery';
 import { readCommentDraft, saveCommentDraft } from './commentJournal';
 import type { DiscussionComment } from './comments';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -13,6 +13,7 @@ import { isAccessError, isRetryableReadError, useRead } from './useRead';
 import { markdownSummary, readMarkdown } from './reading';
 import { restoreScreenReaderFocus } from './sidebarFocus';
 import { LocalStatusPreview } from './LocalStatusPreview';
+import { ConfirmStatusChange } from './IssueEditor';
 import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
@@ -22,7 +23,7 @@ export type PreviewAction = { kind: 'status' } | {
 
 type Preview = { revision: number; target: string } & (
   { kind: 'status'; value: Awaited<ReturnType<typeof previewStatus>> } |
-  { kind: 'comment'; content: string; parentId: string | null; operation?: string; value: Awaited<ReturnType<typeof previewComment>> }
+  { kind: 'comment'; content: string; parentId: string | null; parent?: DiscussionComment; operation?: string; value: Awaited<ReturnType<typeof previewComment>> }
 );
 
 function canPreview(role?: string) {
@@ -71,14 +72,14 @@ export function IssuePreview(props: IssuePreviewProps) {
 }
 
 function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion,
-  delivery, attempts, onDelivery, openerRef }: IssuePreviewProps) {
+  delivery, attempts, onDelivery, openerRef, onStatusChanged }: IssuePreviewProps) {
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
   const local = usesLocalContract(delivery);
   const canSend = local || !!delivery?.submit;
   const [status, setStatus] = useState('');
   const parentId = action.kind === 'comment' ? action.parentId : undefined;
-  const draftScope = local && action.kind === 'comment' ? delivery : undefined;
+  const draftScope = canSend && action.kind === 'comment' ? delivery : undefined;
   const draftVersion = useRef<string>(undefined);
   const editor = useRef<object | null>(null);
   const [draftState, setDraftState] = useState<'loading' | 'ready' | 'saving' | 'loadError' | 'saveError'>(
@@ -148,11 +149,11 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
       setError('');
     }
     if (accessLost) {
-      if (!local) updateDraft('');
+      if (!draftScope) updateDraft('');
       setDeliveryNotice('');
       setStatus('');
     }
-  }, [allowed, paused, accessLost, local]);
+  }, [allowed, paused, accessLost, draftScope]);
 
   function updateDraft(value: string) {
     draftValue.current = value;
@@ -194,9 +195,11 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
     }
     try {
       await verify();
+      let checkedParent: DiscussionComment | undefined;
       if (parentId) {
         const checked = await options.refresh();
         if (request.current !== ticket || !checked || 'error' in checked || checked.data?.parent?.id !== parentId) return;
+        checkedParent = checked.data.parent;
       }
       const data: Preview = action.kind === 'status'
         ? { kind: 'status', revision, target: status, value: await previewStatus(connection, workspace, issue, status) }
@@ -204,7 +207,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
           ? { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null,
             operation: await previewLocalComment(delivery, { content: draft, parentId: parentId ?? null }, revision),
             value: { agents: [], blocked: 0 } }
-          : { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null,
+          : { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null, parent: checkedParent,
             value: await previewComment(connection, workspace, issue.id, draft, parentId) };
       await verify();
       setResult(data);
@@ -212,7 +215,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
       if (request.current === ticket) {
         setError(previewError(failure));
         if (action.kind === 'comment' && failure instanceof AuthError) {
-          if (!local && failure.kind === 'forbidden') updateDraft('');
+          if (!draftScope && failure.kind === 'forbidden') updateDraft('');
           if (failure.kind === 'missing' || failure.kind === 'forbidden') scope.onRetry();
         }
       }
@@ -250,10 +253,17 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
         if (!member || 'error' in member) throw new AuthError(member && 'error' in member ? member.error : 'protocol');
         if (!canPreview(member.data?.member.role)) throw new AuthError('forbidden');
         if (parentId && member.data?.parent?.id !== parentId) throw new AuthError('missing');
+        const currentParent = member.data?.parent;
+        if (confirmed.parent && (currentParent?.content !== confirmed.parent.content ||
+            currentParent.authorId !== confirmed.parent.authorId || currentParent.authorType !== confirmed.parent.authorType ||
+            currentParent.parentId !== confirmed.parent.parentId)) {
+          throw new AuthError('conflict');
+        }
         const latest = await previewComment(connection, workspace, issue.id, confirmed.content, parentId);
         if (!sameCommentPreview(confirmed.value, latest)) throw new AuthError('conflict');
         await verifyIssue();
-      }, current, confirmed.operation ? { operation: confirmed.operation, revision: confirmed.revision, draftVersion: confirmedVersion } : undefined);
+        await verifyCommentMember(delivery);
+      }, current, { operation: confirmed.operation, revision: confirmed.revision, draftVersion: confirmedVersion });
       // Foreground is required before transmission. A verified response may
       // arrive while hidden, and still belongs to this mounted composer.
       if (request.current !== ticket) return;
@@ -271,10 +281,10 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
       if (current()) {
         setResult(undefined);
         const kind = failure instanceof AuthError ? failure.kind : 'protocol';
-        setError(local && kind === 'forbidden' ? '服务拒绝发送。当前账号没有评论权限，草稿已保留。' : kind === 'storage' ? '无法保存本机发送记录，请重新核对后再试。' :
+        setError(draftScope && kind === 'forbidden' ? '服务拒绝发送。当前账号没有评论权限，草稿已保留。' : kind === 'storage' ? '无法保存本机发送记录，请重新核对后再试。' :
           '发送前核对未通过。' + previewError(failure));
         if (local) onDelivery?.('pending');
-        if (!local && kind === 'forbidden') updateDraft('');
+        if (!draftScope && kind === 'forbidden') updateDraft('');
       }
     } finally {
       if (request.current === ticket) {
@@ -313,7 +323,8 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
         <View style={styles.actions}><Button title={draftState === 'saveError' ? '放弃未保存的修改并关闭' : '关闭预览'} secondary disabled={closingDisabled} ref={closeButton} onPress={close} /></View>
         <Text accessibilityRole="header" style={styles.name}>{title}</Text>
         <Text style={styles.body}>{canSend
-          ? '先查看预览，再确认发送。' : '此版本仅提供预览。'}</Text>
+          ? local ? '先查看预览，再确认发送。' : '确认前会重新核对权限和预计唤起的智能体。服务按发送时的工作流执行。'
+          : '此版本仅提供预览。'}</Text>
         {delivery && !canSend && <Text style={styles.body}>
           当前服务提交时无法保证成员权限。可查询已有发送记录的回执。
         </Text>}
@@ -357,7 +368,8 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
             {local && draftPending && <Text style={styles.notice}>此草稿已有待核对记录。请在讨论中按原编号核对。</Text>}
           </>}
           {deliveryNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{deliveryNotice}</Text>}
-          <Button title={busy ? '正在读取预览…' : '查看预览'} disabled={!ready || (local && draftPending)} onPress={() => void runPreview()} />
+          <Button title={busy ? '正在读取预览…' : '查看预览'} secondary={!!result && !stale}
+            disabled={!ready || (local && draftPending)} onPress={() => void runPreview()} />
           {(error || stale) && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
             {error || '议题已更新，请核对后重新预览。'}
           </Text>}
@@ -370,6 +382,8 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
                 : '指派保持不变。'}</Text>
               <Text style={styles.body}>当前服务未在同一工作流快照中返回运行信息，预计运行暂不可用。</Text>
               {result.value.previousRuns > 0 && <Text style={styles.body}>原接手者有 {result.value.previousRuns} 条活动运行。</Text>}
+              {onStatusChanged && <ConfirmStatusChange key={result.target + ':' + result.revision} scope={scope} issue={issue}
+                target={result.target} handoff={result.value} disabled={!ready} onChanged={onStatusChanged} />}
             </> : <>
               <Text style={styles.label}>{result.value.agents.length ? '可能唤起的智能体' : '预计不会唤起智能体。'}</Text>
               {result.value.agents.map((agent) => <Text key={agent.id} style={styles.body}>{agent.name}</Text>)}

@@ -33,6 +33,12 @@ export function requiredString(value: unknown): string {
   return value;
 }
 
+export function pathId(value: unknown) {
+  const id = requiredString(value);
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new AuthError('protocol');
+  return id;
+}
+
 export function textField(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
@@ -67,7 +73,7 @@ export function readRuntime(row: Record<string, unknown>, workspace: Workspace, 
   };
 }
 
-export function readAgent(row: Record<string, unknown>, workspace: Workspace, userId: string): Agent {
+export function readAgent(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string): Agent {
   if (row.workspace_id) assertWorkspace(row, workspace);
   const callable = row.workspace_id === workspace.id && !row.archived_at && (
     row.owner_id === userId || (row.permission_mode === 'public_to' &&

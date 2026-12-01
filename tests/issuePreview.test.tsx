@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react';
 import { AppState, Keyboard, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthError } from '../src/auth';
+import { workspaceCommentSubmit } from '../src/commentDelivery';
 import { IssueScreen } from '../src/IssueScreen';
 import type { WorkspaceConnection } from '../src/workspaces';
 
@@ -15,17 +16,14 @@ const firstReplyPage = '/api/issues/issue/comments?thread=' + olderReplyId + '&t
   encodeURIComponent('2026-11-26T08:00:01.000Z') + '&before_id=00000000-0000-0000-0000-000000000000&summary=true';
 const parentPath = '/api/issues/issue/comments?thread=parent&tail=0&summary=true';
 
-function setup(role = 'member', delivery?: 'synthetic' | 'readonly' | 'local', legacy?: { content: string; parentId: string | null }, savedJournal?: string) {
+function setup(role = 'member', delivery?: 'synthetic' | 'readonly' | 'local' | 'workspace', legacy?: { content: string; parentId: string | null }, savedJournal?: string) {
   const local = delivery === 'local';
-  const origin = local ? 'https://127.0.0.1:19893' : 'https://127.0.0.1:19483';
+  const origin = delivery === 'workspace' ? 'https://workspace.example.test' :
+    local ? 'https://127.0.0.1:19893' : 'https://127.0.0.1:19483';
   if (local) process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS = '1';
   const scopeKey = 'test-comment-journal';
   const legacyKey = '12345678-0000-4000-8000-000000000070';
   const workspace = { id: local ? '93000000-0000-4000-8000-000000000001' : delivery ? '12345678-0000-4000-8000-000000000040' : 'workspace', slug: 'fixture', name: 'Fixture' };
-  if (delivery && !local) {
-    process.env.EXPO_PUBLIC_AETHERA35_COMMENT_ORIGIN = origin;
-    process.env.EXPO_PUBLIC_AETHERA35_COMMENT_WORKSPACE = workspace.id;
-  }
   let journal = savedJournal ?? (legacy ? JSON.stringify({ ...legacy, scope: scopeKey, key: legacyKey }) : 'null');
   const sendGate: { beforeResponse?: () => Promise<void> } = {};
   const writes: { content: string; parentId: string | null; key: string }[] = [];
@@ -81,7 +79,7 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly' | 'local', l
     storageKey: 'fixture', devicesFresh: true, setDispatching: jest.fn(),
     openCommentStorage: delivery ? () => ({
       origin, key: scopeKey, storage: { read: async () => journal, write: async (value: string) => { journal = value; } },
-      submit: delivery === 'synthetic' ? async (draft, key) => {
+      submit: delivery === 'workspace' ? workspaceCommentSubmit(connection, workspace, issue.id) : delivery === 'synthetic' ? async (draft, key) => {
         writes.push({ ...draft, key });
         await sendGate.beforeResponse?.();
         issue.revision++;
@@ -107,7 +105,8 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly' | 'local', l
     await act(async () => { fireEvent.press(button); });
   }
   return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection, parentRow,
-    writes, sendGate, snapshot: () => journal, journal: () => JSON.parse(journal)?.attempts ?? JSON.parse(journal), legacyKey };
+    writes, sendGate, commentOpener: delivery && delivery !== 'readonly' ? '写评论' : '预览评论',
+    snapshot: () => journal, journal: () => JSON.parse(journal)?.attempts ?? JSON.parse(journal), legacyKey };
 }
 
 const initialAppState = AppState.currentState;
@@ -270,7 +269,7 @@ test('a denied receipt hides stored transition details while a new membership ch
 });
 
 async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = true) {
-  if (open) await ui.press('预览评论');
+  if (open) await ui.press(ui.commentOpener);
   fireEvent.changeText(await ui.app.findByLabelText('评论内容'), text);
   await ui.press('查看预览');
   await ui.app.findByText('可能唤起的智能体');
@@ -319,12 +318,12 @@ test('long discussion actions wrap together and issue actions retain their own s
   const group = app.getByTestId('issue-actions');
   expect(group).toHaveStyle({ flexDirection: 'row', flexWrap: 'wrap' });
   expect(within(group).getAllByRole('button').map(button => button.props.accessibilityLabel))
-    .toEqual(['预览状态流转', '附件与关联']);
+    .toEqual(['更改议题状态', '附件与关联']);
   await press('附件与关联');
   expect(resources.toggle).toHaveBeenCalledTimes(1);
   await act(async () => rerender({ resources: { ...resources, disabled: true } }));
   expect(within(group).getByLabelText('附件与关联')).toBeDisabled();
-  expect(within(group).getByLabelText('预览状态流转')).toBeEnabled();
+  expect(within(group).getByLabelText('更改议题状态')).toBeEnabled();
   await act(async () => rerender({ resources: undefined }));
   expect(within(group).getAllByRole('button')).toHaveLength(1);
   await act(async () => rerender({ projectError: 'forbidden' }));
@@ -350,7 +349,8 @@ test.each(['', 'A later draft'])('background acknowledgement reconciles the subm
 
   expect(ui.app.getByLabelText('评论内容').props.value).toBe(later);
   expect(ui.app.queryByRole('button', { name: '确认发送' })).toBeNull();
-  await waitFor(() => expect(ui.journal()).toBeNull());
+  await waitFor(() => expect(ui.journal()).toEqual(later ? [] : null));
+  if (later) expect(JSON.parse(ui.snapshot()).drafts).toEqual([expect.objectContaining({ content: later, parentId: null })]);
   expect(ui.writes).toHaveLength(1);
 });
 
@@ -380,11 +380,57 @@ test('the bound receipt-only deployment previews a fresh draft without exposing 
   expect(ui.journal()).toMatchObject({ key: ui.legacyKey, parentId: 'parent' });
 });
 
+test.each([null, olderReplyId])('ordinary workspace sends a reviewed comment to its exact direct parent %s', async (parent) => {
+  AppState.currentState = 'active';
+  const ui = setup('member', 'workspace');
+  const read = ui.request.getMockImplementation()!;
+  ui.request.mockImplementation(async (...args) => {
+    const [path, method, slug, body, , key] = args;
+    if (path === '/api/issues/issue/comments' && method === 'POST') {
+      expect(slug).toBe('fixture');
+      expect(key).toMatch(/^[0-9a-f-]{36}$/);
+      expect(body).toEqual({ content: 'Reviewed text', parent_id: parent });
+      return { id: 'saved', issue_id: 'issue', workspace_id: ui.workspace.id, author_id: 'viewer',
+        author_type: 'member', type: 'comment', parent_id: parent, content: 'Reviewed text' };
+    }
+    return read(...args);
+  });
+  if (parent) await ui.press('回复 · Older nested reply');
+  await draftPreview(ui, 'Reviewed text', !parent);
+  await ui.press('确认发送');
+  await ui.app.findAllByText('已核对服务端评论。');
+  expect(ui.request.mock.calls.filter(([path]) => path.endsWith('/comments'))).toHaveLength(1);
+  expect(ui.journal()).toBeNull();
+});
+
+test('ordinary workspace rechecks a role downgrade before sending and retains the original draft', async () => {
+  AppState.currentState = 'active';
+  const ui = setup('member', 'workspace');
+  await draftPreview(ui, 'Keep my draft');
+  ui.service.role = 'guest';
+  await ui.press('确认发送');
+  await ui.app.findByText('访客可阅读获分享项目的讨论，此账号无法使用预览。');
+  expect(ui.request.mock.calls.filter(([path]) => path.endsWith('/comments'))).toHaveLength(0);
+  expect(JSON.parse(ui.snapshot()).drafts).toEqual([expect.objectContaining({ content: 'Keep my draft', parentId: null })]);
+});
+
+test('an edited direct parent at the same issue revision requires another review', async () => {
+  AppState.currentState = 'active';
+  const ui = setup('member', 'workspace');
+  await ui.press('回复 · Selected discussion');
+  await draftPreview(ui, 'Referring to the old wording', false);
+  ui.service.parentText = 'Updated discussion text';
+  await ui.press('确认发送');
+  await ui.app.findByText('发送前核对未通过。议题已更新，请核对后重新预览。');
+  expect(ui.request.mock.calls.filter(([path]) => path.endsWith('/comments'))).toHaveLength(0);
+  expect(ui.app.getByLabelText('评论内容')).toHaveDisplayValue('Referring to the old wording');
+});
+
 test('a workflow change at the same issue revision cannot combine a handoff with an independent trigger preview', async () => {
   const { app, request, press, outcomes, handoff, issue } = setup();
   outcomes.handoff = jest.fn<typeof outcomes.handoff>().mockResolvedValueOnce(handoff)
     .mockResolvedValue({ ...handoff, handler_id: 'new-handler' });
-  await press('预览状态流转');
+  await press('更改议题状态');
   await press('独立复核');
   await press('查看预览');
   await app.findByText('接手者 Review agent');
@@ -405,7 +451,7 @@ test('cross-project movement during handoff discards the result', async () => {
   const { app, request, issue, outcomes, handoff, press } = setup();
   let release: (value: typeof handoff) => void = () => {};
   outcomes.handoff = () => new Promise((resolve) => { release = resolve; });
-  await press('预览状态流转');
+  await press('更改议题状态');
   await press('独立复核');
   await press('查看预览');
   issue.project_id = 'other-project';
@@ -653,7 +699,7 @@ test.each([null, 'parent'])('local confirmation retains the exact draft after de
   let denied = true;
   const operations = ['12345678-0000-4000-8000-000000000001', '12345678-0000-4000-8000-000000000002'];
   const content = '  keep this draft  ';
-  const opener = parent ? '预览回复 · Selected discussion' : '预览评论';
+  const opener = parent ? '回复 · Selected discussion' : '写评论';
   let previews = 0;
   request.mockImplementation(async (...args) => {
     const [path, method, , body] = args;
@@ -703,8 +749,8 @@ test.each([
 ] satisfies [string | null, string][])('cold-started %s draft survives no receipt and needs a new confirmation after %s', async (parent, reason) => {
   AppState.currentState = 'active';
   const content = '  First line\n' + '原稿正文'.repeat(70) + '  ';
-  const opener = parent ? '预览回复 · Selected discussion' : '预览评论';
-  const other = parent ? '预览评论' : '预览回复 · Selected discussion';
+  const opener = parent ? '回复 · Selected discussion' : '写评论';
+  const other = parent ? '写评论' : '回复 · Selected discussion';
   const oldKey = '12345678-0000-4000-8000-000000000001';
   const newKey = '12345678-0000-4000-8000-000000000002';
   let ui = setup('member', 'local');

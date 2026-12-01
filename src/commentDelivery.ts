@@ -20,9 +20,13 @@ export type CommentDelivery = {
   issueProjectId: string | null;
   key: string;
   storage: SessionStorage;
-  // Only a service that enforces membership on the write itself may supply this.
   submit?: (draft: Draft, key: string) => Promise<unknown>;
 };
+
+export function workspaceCommentSubmit(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {
+  return (draft: Draft, key: string) => connection.request(issuePath(issueId) + '/comments', 'POST',
+    workspace.slug, { content: draft.content, parent_id: draft.parentId }, undefined, key);
+}
 
 const inFlight = new Set<string>();
 const absentReceipt = 'no comment has been posted with this Idempotency-Key';
@@ -98,20 +102,20 @@ function verifiedOutcome(scope: CommentDelivery, attempt: CommentAttempt, id: st
 
 export function sendComment(
   scope: CommentDelivery, draft: Draft, makeKey: () => string, prepare: () => Promise<void>, current: () => boolean,
-  preview?: { operation: string; revision: number; draftVersion?: string },
+  preview?: { operation?: string; revision: number; draftVersion?: string },
 ) {
   return locked(scope, async () => {
     const local = usesLocalContract(scope);
     const submit = scope.submit;
-    if (local ? !preview : !submit) throw new AuthError('forbidden');
+    if (local ? !preview?.operation : !submit) throw new AuthError('forbidden');
     const attempts = await readCommentAttempts(scope);
     if (attempts.some((entry) => !entry.denied && sameCommentDraft(entry, draft))) return { kind: 'pending' } as const;
     if (!validDraft(draft)) throw new AuthError('request');
-    await prepare();
     if (!current()) throw new AuthError('sessionChange');
     const attempt: CommentAttempt = { content: draft.content, parentId: draft.parentId, scope: scope.key,
-      key: local && preview ? preview.operation : makeKey() };
+      key: local && preview?.operation ? preview.operation : makeKey() };
     if (!operationId.test(attempt.key) || attempts.some((entry) => entry.key === attempt.key)) throw new AuthError('protocol');
+    if (preview?.draftVersion) attempt.draftVersion = preview.draftVersion;
     if (local && preview) {
       attempt.previewRevision = preview.revision;
       attempt.draftVersion = preview.draftVersion ?? attempt.key;
@@ -125,6 +129,8 @@ export function sendComment(
             object(error.http?.body).error !== absentReceipt) throw error;
       }
     }
+    if (!current()) throw new AuthError('sessionChange');
+    await prepare();
     if (!current()) throw new AuthError('sessionChange');
     // A fresh explicit confirmation can replace a definitively rejected first send.
     const retained = attempts.filter((entry) => !entry.denied || !sameCommentDraft(entry, draft));
@@ -141,6 +147,17 @@ export function sendComment(
       // view or killed process can still recover it through the original key.
       return { kind: 'sent', ...verifiedOutcome(scope, attempt, id) } as const;
     } catch (error) {
+      if (!local && error instanceof AuthError && error.http) {
+        const { status, body } = error.http;
+        const reason = body && typeof body === 'object' && 'error' in body ? body.error : undefined;
+        // These responses originate before the upstream insert. Keep the editor
+        // draft and allow a new preview after the user regains access.
+        if ((status === 404 && reason === 'issue not found') || (status === 400 && reason === 'invalid parent comment') ||
+            (status === 403 && reason === 'guests cannot mention agents, squads or everyone')) {
+          await replaceCommentAttempts(scope, attempts);
+          throw error;
+        }
+      }
       // Only a recognized first-confirm rejection proves this attempt did not commit.
       if (local && error instanceof AuthError && error.http) {
         const body = error.http.body;
@@ -214,6 +231,7 @@ export function recoverComment(
     if (!replayed) throw new AuthError('protocol');
     const id = readReceipt(response, scope, attempt);
     await verifyIssue();
+    await verifyCommentMember(scope);
     if (!current()) throw new AuthError('sessionChange');
     return verifiedOutcome(scope, attempt, id);
   });

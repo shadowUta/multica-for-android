@@ -1,5 +1,5 @@
-import { AuthError, object } from './auth.ts';
-import { allowsCommentReceipts, allowsLocalCommentContract, operationId } from './commentDeployment.ts';
+import { AuthError, httpsOrigin, object } from './auth.ts';
+import { allowsLocalCommentContract, operationId } from './commentDeployment.ts';
 import type { CommentDelivery } from './commentDelivery.ts';
 
 export type Draft = { content: string; parentId: string | null };
@@ -14,7 +14,10 @@ export function usesLocalContract(scope?: CommentDelivery) {
 }
 
 export function assertAllowed(scope: CommentDelivery) {
-  if (!usesLocalContract(scope) && !allowsCommentReceipts(scope.origin, scope.workspace.id)) throw new AuthError('forbidden');
+  if (httpsOrigin(scope.origin) !== scope.origin || !scope.key ||
+      ![scope.userId, scope.issueId, scope.workspace.id, scope.workspace.slug].every((id) => /^[A-Za-z0-9_-]+$/.test(id))) {
+    throw new AuthError('forbidden');
+  }
 }
 
 function validEditorText(draft: Draft) {
@@ -39,16 +42,16 @@ function readAttempt(scope: CommentDelivery, value: unknown): CommentAttempt {
   if (usesLocalContract(scope)) {
     if (!Number.isSafeInteger(item.previewRevision) || Number(item.previewRevision) < 0) throw new AuthError('storage');
     attempt.previewRevision = Number(item.previewRevision);
-    if (item.draftVersion !== undefined) {
-      if (typeof item.draftVersion !== 'string' || !operationId.test(item.draftVersion)) throw new AuthError('storage');
-      attempt.draftVersion = item.draftVersion;
-    }
     if (item.denied !== undefined) {
       if (item.denied !== true) throw new AuthError('storage');
       attempt.denied = true;
     }
-  } else if (item.previewRevision !== undefined || item.draftVersion !== undefined || item.denied !== undefined) {
+  } else if (item.previewRevision !== undefined || item.denied !== undefined) {
     throw new AuthError('storage');
+  }
+  if (item.draftVersion !== undefined) {
+    if (typeof item.draftVersion !== 'string' || !operationId.test(item.draftVersion)) throw new AuthError('storage');
+    attempt.draftVersion = item.draftVersion;
   }
   return attempt;
 }
@@ -70,7 +73,7 @@ async function load(scope: CommentDelivery): Promise<Journal> {
     const journal = !Array.isArray(value) ? object(value) : undefined;
     const local = usesLocalContract(scope);
     const hasDrafts = journal && 'drafts' in journal;
-    if (hasDrafts && (!local || journal.scope !== scope.key || !Array.isArray(journal.drafts) ||
+    if (hasDrafts && (journal.scope !== scope.key || !Array.isArray(journal.drafts) ||
         !Array.isArray(journal.attempts))) throw new AuthError('storage');
     // Older releases stored an array of attempts, or a single attempt in 0.4.17.
     const rows: unknown[] = hasDrafts ? journal.attempts as unknown[] : Array.isArray(value) ? value : [value];
@@ -100,7 +103,7 @@ function change(scope: CommentDelivery, edit: (journal: Journal) => void) {
   const write = (changes.get(scope.key) ?? Promise.resolve()).then(async () => {
     const journal = await load(scope);
     edit(journal);
-    const value = usesLocalContract(scope) && (journal.drafts.length || journal.attempts.length)
+    const value = journal.drafts.length || (usesLocalContract(scope) && journal.attempts.length)
       ? { scope: scope.key, ...journal } : journal.attempts.length ? journal.attempts : null;
     try {
       await scope.storage.write(JSON.stringify(value));
@@ -120,13 +123,12 @@ export async function readCommentAttempts(scope: CommentDelivery) {
 }
 
 export async function readCommentDraft(scope: CommentDelivery, parentId: string | null) {
-  if (!usesLocalContract(scope)) throw new AuthError('forbidden');
+  assertAllowed(scope);
   await changes.get(scope.key);
   return (await load(scope)).drafts.find((draft) => draft.parentId === parentId);
 }
 
 export async function saveCommentDraft(scope: CommentDelivery, draft: SavedCommentDraft) {
-  if (!usesLocalContract(scope)) throw new AuthError('forbidden');
   readDraft(draft);
   return change(scope, (journal) => {
     journal.drafts = journal.drafts.filter((entry) => entry.parentId !== draft.parentId);
@@ -138,9 +140,8 @@ export function replaceCommentAttempts(scope: CommentDelivery, attempts: Comment
   options: { sending?: CommentAttempt; acknowledged?: CommentAttempt } = {}) {
   return change(scope, (journal) => {
     journal.attempts = attempts;
-    if (!usesLocalContract(scope)) return;
     const { sending, acknowledged } = options;
-    if (sending) {
+    if (sending && (sending.draftVersion || usesLocalContract(scope))) {
       const draft = journal.drafts.find((entry) => entry.parentId === sending.parentId);
       const version = sending.draftVersion ?? sending.key;
       if (draft && (!sameCommentDraft(draft, sending) || draft.version !== version)) throw new AuthError('conflict');

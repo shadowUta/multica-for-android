@@ -1,7 +1,6 @@
 import { AuthError, object, type PickedAttachment } from './auth.ts';
-import { allowsAttachmentLabChat, attachmentLabSession } from './attachmentPolicy.ts';
 import { dispatchKey } from './dispatch.ts';
-import { readChatPage, readChatSession } from './personal.ts';
+import { readChatPage, readChatSession, type ChatCursor } from './personal.ts';
 import type { SessionStorage } from './session.ts';
 import type { WorkspaceConnection, WorkspaceScope } from './workspaces.ts';
 
@@ -10,13 +9,10 @@ const digest = /^[0-9a-f]{64}$/;
 const receiptExists = 'submission_id was already accepted with a different payload';
 const inFlight = new Set<string>();
 export const chatMessageLimit = 8_000;
+export class ChatFileAccessUnconfirmed extends Error {}
 
-export function allowsChatDelivery(origin: string, workspaceId: string, sessionId?: string) {
-  if (allowsAttachmentLabChat(origin, workspaceId)) return sessionId === attachmentLabSession;
-  // A default APK has no approved write target.
-  return /^https:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) && uuid.test(workspaceId) &&
-    origin === process.env.EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN &&
-    workspaceId === process.env.EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE;
+export function allowsChatDelivery(workspaceId: string, sessionId: string) {
+  return uuid.test(workspaceId) && uuid.test(sessionId);
 }
 
 type ViewDenial = 'forbidden' | 'missing';
@@ -29,16 +25,20 @@ type ChatScope = {
   storageFor: (key: string) => SessionStorage;
   onViewDenied?: (kind: ViewDenial) => void;
 };
-export type ChatAttempt = { id: string; fingerprint?: string; receiptMissing: boolean; attachmentIds?: string[] };
+export type ChatAttempt = { id: string; fingerprint?: string; receiptMissing: boolean; attachmentIds?: string[]; attachmentNames?: string[]; draftVersion?: string };
+type ClearDraft = (version: string) => Promise<void>;
 export type ChatDeliveryResult = 'ready' | 'pending' | 'sent' | 'rejected' | 'receiptMissing' |
-  'receiptDenied' | 'invocationDenied' | 'sameText' | 'legacyPending' | 'attachmentsUnverified' | 'attachmentsMissing';
+  'receiptDenied' | 'invocationDenied' | 'sameText' | 'retryMismatch' | 'legacyPending' | 'attachmentsUnverified' | 'attachmentsMissing';
 type Submission = {
   content: string;
   attachmentIds?: string[];
+  attachmentNames?: string[];
   createId: () => string;
   fingerprint: (id: string, content: string) => Promise<string>;
   isCurrent: () => boolean;
   newMessage: boolean;
+  draftVersion?: string;
+  clearDraft?: ClearDraft;
 };
 
 function fileReference(file: { id: string; name: string }) {
@@ -47,19 +47,25 @@ function fileReference(file: { id: string; name: string }) {
 }
 
 export function messageWithFile(draft: string, file: { id: string; name: string }) {
-  if (!uuid.test(file.id)) throw new AuthError('protocol');
-  return [draft.trim(), fileReference(file)].filter(Boolean).join('\n\n');
+  return messageWithFiles(draft, [file]);
+}
+
+export function messageWithFiles(draft: string, files: { id: string; name: string }[]) {
+  if (!validIds(files.map(file => file.id))) throw new AuthError('protocol');
+  return [draft.trim(), ...files.map(fileReference)].filter(Boolean).join('\n\n');
 }
 
 export function displayChatBody(message: { role: string; kind: string; content: string; attachments: { id: string; name: string }[] }) {
   if (message.kind === 'wakeup') return '定时唤起';
   if (message.kind === 'no_response') return message.content || '未收到回复';
-  const file = message.attachments[0];
-  if (message.role === 'user' && file && message.attachments.length === 1 && uuid.test(file.id)) {
-    const link = fileReference(file);
-    if (message.content === link) return '';
-    const suffix = '\n\n' + link;
-    if (message.content.endsWith(suffix)) return message.content.slice(0, -suffix.length);
+  if (message.role !== 'user' || !message.attachments.length) return message.content;
+  const links = new Set(message.attachments.filter(file => uuid.test(file.id)).map(fileReference));
+  const parts = message.content.split('\n\n');
+  const tail = parts.slice(-links.size);
+  // The server may return attachments in a different order from the submitted message.
+  if (links.size === message.attachments.length && tail.length === links.size &&
+      new Set(tail).size === links.size && tail.every(part => links.has(part))) {
+    return parts.slice(0, -links.size).join('\n\n');
   }
   return message.content;
 }
@@ -80,7 +86,7 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
   const target = { kind: 'chat' as const, id: sessionId };
 
   function assertAllowed() {
-    if (!allowsChatDelivery(origin, workspace.id, sessionId) || !uuid.test(sessionId)) throw new AuthError('forbidden');
+    if (!allowsChatDelivery(workspace.id, sessionId)) throw new AuthError('forbidden');
   }
 
   async function load(): Promise<ChatAttempt[]> {
@@ -95,13 +101,16 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
       if (typeof row.id === 'string' && uuid.test(row.id)) return [{ id: row.id, receiptMissing: false }];
       if (!Array.isArray(row.attempts)) throw new AuthError('storage');
       const attempts = row.attempts.map((value: unknown) => {
-        const { id, fingerprint, receiptMissing, attachmentIds } = object(value);
+        const { id, fingerprint, receiptMissing, attachmentIds, attachmentNames, draftVersion } = object(value);
         if (typeof id !== 'string' || !uuid.test(id) || typeof receiptMissing !== 'boolean' ||
             (fingerprint !== undefined && (typeof fingerprint !== 'string' || !digest.test(fingerprint))) ||
-            (attachmentIds !== undefined && (!validIds(attachmentIds) || !attachmentIds.length))) {
+            (draftVersion !== undefined && (typeof draftVersion !== 'string' || !uuid.test(draftVersion))) ||
+            (attachmentIds !== undefined && (!validIds(attachmentIds) || !attachmentIds.length)) ||
+            (attachmentNames !== undefined && (!Array.isArray(attachmentNames) || !Array.isArray(attachmentIds) ||
+              attachmentIds.length !== attachmentNames.length || !attachmentNames.every(name => typeof name === 'string' && name.length > 0)))) {
           throw new AuthError('storage');
         }
-        return { id, fingerprint, receiptMissing, ...(attachmentIds ? { attachmentIds } : {}) };
+        return { id, fingerprint, receiptMissing, ...(draftVersion ? { draftVersion } : {}), ...(attachmentIds ? { attachmentIds } : {}), ...(attachmentNames ? { attachmentNames: attachmentNames as string[] } : {}) };
       });
       if (new Set(attempts.map(({ id }) => id)).size === attempts.length) return attempts;
     } catch {
@@ -131,15 +140,16 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
 
   const canAttach = !!connection.uploadAttachment && !!connection.canUploadAttachment?.(workspace, target);
 
-  async function upload(file: PickedAttachment, signal: AbortSignal, current: () => boolean) {
+  async function upload(file: PickedAttachment, signal: AbortSignal, current: () => boolean, allowWorkspaceFiles = false) {
     assertAllowed();
     if (!canAttach || !connection.uploadAttachment) throw new AuthError('forbidden');
     const session = await readChatSession(connection, workspace, userId, sessionId);
     if (!session.active || !current() || signal.aborted) throw new AuthError('sessionChange');
+    if (!session.privateFiles && !allowWorkspaceFiles) throw new ChatFileAccessUnconfirmed();
     return connection.uploadAttachment(workspace, target, file, signal);
   }
 
-  async function submit({ content, attachmentIds, createId, fingerprint, isCurrent, newMessage }: Submission) {
+  async function submit({ content, attachmentIds, attachmentNames, createId, fingerprint, isCurrent, newMessage, draftVersion, clearDraft }: Submission) {
     return locked(async () => {
       const attempts = await load();
       if (attempts.some((attempt) => !attempt.fingerprint)) return 'legacyPending';
@@ -162,12 +172,37 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
       const contentFingerprint = await fingerprint(id, payload);
       if (!digest.test(contentFingerprint)) throw new AuthError('storage');
       if (!isCurrent()) return 'ready';
-      const files = attachmentIds ? { attachmentIds } : {};
-      await save([...attempts, { id, fingerprint: contentFingerprint, receiptMissing: false, ...files }]);
+      if (attachmentNames && (!attachmentIds || attachmentNames.length !== attachmentIds.length ||
+          attachmentNames.some(name => !name))) throw new AuthError('request');
+      const files = attachmentIds ? { attachmentIds, ...(attachmentNames ? { attachmentNames } : {}) } : {};
+      await save([...attempts, { id, fingerprint: contentFingerprint, receiptMissing: false, ...files, ...(draftVersion ? {draftVersion} : {}) }]);
       if (!isCurrent()) {
         await save(attempts);
         return 'ready';
       }
+      return sendRecorded(id, content, attachmentIds, attempts, false, draftVersion, clearDraft);
+    });
+  }
+
+  async function retry(id: string, draft: string, fingerprint: Submission['fingerprint'], isCurrent: () => boolean, clearDraft?: ClearDraft) {
+    return locked(async () => {
+      const attempts = await load();
+      const attempt = attempts.find(entry => entry.id === id);
+      if (!attempt?.receiptMissing || !attempt.fingerprint || !isCurrent()) return 'pending';
+      if (attempt.attachmentIds && !attempt.attachmentNames) return 'legacyPending';
+      const files = (attempt.attachmentIds ?? []).map((id, i) => ({ id, name: attempt.attachmentNames![i] }));
+      const content = messageWithFiles(draft, files);
+      if (await fingerprint(id, fingerprintBody(content, attempt.attachmentIds)) !== attempt.fingerprint) return 'retryMismatch';
+      const session = await readChatSession(connection, workspace, userId, sessionId);
+      if (!session.active || !isCurrent()) return 'pending';
+      await save(attempts.map(entry => entry === attempt ? { ...entry, receiptMissing: false } : entry));
+      if (!isCurrent()) { await save(attempts); return 'pending'; }
+      return sendRecorded(id, content, attempt.attachmentIds, attempts.filter(entry => entry !== attempt), true, attempt.draftVersion, clearDraft);
+    });
+  }
+
+  async function sendRecorded(id: string, content: string, attachmentIds: string[] | undefined,
+    remaining: ChatAttempt[], retrying: boolean, draftVersion?: string, clearDraft?: ClearDraft): Promise<ChatDeliveryResult> {
       try {
         const receipt = object(await connection.request(path, 'POST', workspace.slug, { content, submission_id: id,
           ...(attachmentIds && { attachment_ids: attachmentIds }) }));
@@ -178,7 +213,8 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
           const bound = receipt.attachment_ids;
           if (!validIds(bound) || bound.some(id => !attachmentIds.includes(id))) return 'pending';
           if (bound.length !== attachmentIds.length) {
-            await save(attempts);
+            if (draftVersion) await clearDraft?.(draftVersion);
+            await save(remaining);
             return 'attachmentsMissing';
           }
         }
@@ -186,15 +222,16 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
         const access = chatAccessDenial(cause);
         if (access === 'forbidden' || access === 'missing') onViewDenied?.(access);
         if (!access && !chatSendRejected(cause)) return 'pending';
-        await save(attempts);
+        if (retrying) return access ? 'receiptDenied' : 'pending';
+        await save(remaining);
         return access === 'invocationDenied' ? access : 'rejected';
       }
-      await save(attempts);
+      if (draftVersion) await clearDraft?.(draftVersion);
+      await save(remaining);
       return 'sent';
-    });
   }
 
-  async function reconcile(id: string, isCurrent: () => boolean, fingerprint?: Submission['fingerprint']) {
+  async function reconcile(id: string, isCurrent: () => boolean, fingerprint?: Submission['fingerprint'], clearDraft?: ClearDraft) {
     return locked(async () => {
       const attempts = await load();
       const attempt = attempts.find((entry) => entry.id === id);
@@ -211,23 +248,34 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
           if (attempt.attachmentIds) {
             // A conflicting empty probe proves that the message was accepted, but not which files were bound.
             // Only an authorized transcript row matching the original body and file IDs proves the binding.
-            const page = await readChatPage(connection, workspace, userId, sessionId).catch((cause: unknown) => {
-              if (cause instanceof AuthError && (cause.kind === 'forbidden' || cause.kind === 'missing')) onViewDenied?.(cause.kind);
-              throw cause;
-            });
-            if (!isCurrent()) return 'pending';
             result = 'attachmentsUnverified';
-            for (const message of page.messages) {
-              const payload = fingerprintBody(message.content, attempt.attachmentIds);
-              if (message.role !== 'user' || !fingerprint || await fingerprint(id, payload) !== attempt.fingerprint) continue;
-              const bound = message.attachments.map(file => file.id);
-              if (attempt.attachmentIds.every(fileId => bound.includes(fileId))) result = 'sent';
-            }
+            let cursor: ChatCursor | undefined;
+            const visited = new Set<string>();
+            do {
+              const page = await readChatPage(connection, workspace, userId, sessionId, cursor).catch((cause: unknown) => {
+                if (cause instanceof AuthError && (cause.kind === 'forbidden' || cause.kind === 'missing')) onViewDenied?.(cause.kind);
+                throw cause;
+              });
+              if (!isCurrent()) return 'pending';
+              for (const message of page.messages) {
+                const payload = fingerprintBody(message.content, attempt.attachmentIds);
+                if (message.role !== 'user' || !fingerprint || await fingerprint(id, payload) !== attempt.fingerprint) continue;
+                const bound = message.attachments.map(file => file.id);
+                result = attempt.attachmentIds.every(fileId => bound.includes(fileId)) ? 'sent' : 'attachmentsMissing';
+                break;
+              }
+              cursor = page.next;
+              if (cursor && visited.has(cursor.id)) throw new AuthError('protocol');
+              if (cursor) visited.add(cursor.id);
+            } while (result === 'attachmentsUnverified' && cursor && isCurrent());
+            if (result === 'attachmentsUnverified') return result;
           }
+          if (attempt.draftVersion) await clearDraft?.(attempt.draftVersion);
           await save(attempts.filter((entry) => entry.id !== id));
           return result;
         }
         if (error?.status === 400 && error.message === 'content is required') {
+          if (attempt.draftVersion) await clearDraft?.(attempt.draftVersion);
           if (!attempt.receiptMissing) {
             await save(attempts.map((entry) => entry.id === id ? { ...entry, receiptMissing: true } : entry));
           }
@@ -241,7 +289,7 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
     });
   }
 
-  return { load, submit, reconcile, canAttach, upload };
+  return { load, submit, reconcile, retry, canAttach, upload };
 }
 
 function chatAccessDenial(cause: unknown): ViewDenial | 'invocationDenied' | undefined {

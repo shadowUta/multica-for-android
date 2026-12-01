@@ -4,11 +4,13 @@ import Send from 'lucide-react-native/icons/send';
 import Paperclip from 'lucide-react-native/icons/paperclip';
 import { Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { AuthError, type PickedAttachment } from './auth';
-import { pickAttachment, discardAttachment } from './attachmentSelection';
+import { pickAttachments, discardAttachment } from './attachmentSelection';
 import {
-  chatMessageLimit, messageWithFile, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
+  ChatFileAccessUnconfirmed, chatMessageLimit, messageWithFiles, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
 } from './chatDelivery';
 import { Button, Text, ThemeContext, UiIcon } from './controls';
+import { useWorkspaceForm } from './useWorkspaceForm';
+import type { SessionStorage } from './session';
 
 const messages: Partial<Record<ChatDeliveryResult, string>> = {
   receiptDenied: '当前无法核对此发送的回执，请检查会话权限。',
@@ -16,26 +18,33 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   invocationDenied: '当前无权调用此智能体，消息未送达。',
   sent: '消息已发送。',
   sameText: '请撰写不同的新消息。原发送仍待核对。',
+  retryMismatch: '正文与原消息不一致，请核对后重试。',
   attachmentsMissing: '消息已发送，服务未将所选附件关联到消息。',
   attachmentsUnverified: '消息已发送，暂时无法从会话记录核对附件。',
 };
 
-type FileDraft = { file: { id: string; name: string; mime: string; size: number }; uploaded: boolean };
+type FileDraft = { key: string; file: PickedAttachment; uploaded: boolean };
 const fingerprint = (id: string, body: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, id + ':' + body);
 
-export function ChatComposer({ delivery, active, archived, shortKeyboard, canSend, afterSent, afterReconcile }: {
+export function ChatComposer({ scope, delivery, active, archived, privateFiles = false, shortKeyboard, canSend, afterSent, afterReconcile }: {
+  scope: { origin: string; userId: string; workspace: {id:string}; sessionId: string; storageFor: (key:string) => SessionStorage };
   delivery: ReturnType<typeof makeChatDelivery>;
   active: boolean;
   archived: boolean;
+  privateFiles?: boolean;
   shortKeyboard: boolean;
   canSend: boolean;
   afterSent: () => void;
   afterReconcile: () => void;
 }) {
   const { colors, styles } = useContext(ThemeContext);
-  const [draft, setDraft] = useState('');
+  const form = useWorkspaceForm(scope, 'chat.compose/' + scope.sessionId, { text: '' });
+  const draft = form.value.text;
   const [focused, setFocused] = useState(false);
   const [newMessage, setNewMessage] = useState(false);
+  const [retryId, setRetryId] = useState('');
+  const [retryDraft, setRetryDraft] = useState('');
+  const [reviewFiles, setReviewFiles] = useState(false);
   const [attempts, setAttempts] = useState<ChatAttempt[]>();
   const [result, setResult] = useState<ChatDeliveryResult>();
   const [busy, setBusy] = useState(false);
@@ -45,45 +54,45 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
   const current = useRef(false);
   const allowed = useRef(false);
   const running = useRef(false);
-  const selection = useRef<FileDraft>(undefined);
-  const [attachment, setAttachment] = useState<FileDraft>();
+  const selection = useRef<FileDraft[]>([]);
+  const [attachments, setAttachments] = useState<FileDraft[]>([]);
   const [fileNotice, setFileNotice] = useState('');
   const transfer = useRef<AbortController>(undefined);
   const activeDelivery = useRef(delivery);
 
-  function replaceFile(next?: FileDraft) {
-    const old = selection.current;
+  function replaceFiles(next: FileDraft[]) {
+    for (const old of selection.current) {
+      if (!old.uploaded && !next.includes(old)) discardAttachment(old.file);
+    }
     selection.current = next;
-    if (old && !old.uploaded) discardAttachment(old.file);
-    setAttachment(next);
+    setAttachments(next);
   }
 
   useLayoutEffect(() => {
     activeDelivery.current = delivery;
     return () => {
       transfer.current?.abort();
-      const old = selection.current;
-      if (old && !old.uploaded) discardAttachment(old.file);
-      selection.current = undefined;
+      for (const old of selection.current) if (!old.uploaded) discardAttachment(old.file);
+      selection.current = [];
     };
   }, [delivery]);
 
   async function chooseFile() {
-    if (!delivery.canAttach || running.current || !allowed.current || selection.current) return;
+    if (!delivery.canAttach || running.current || !allowed.current) return;
     running.current = true;
     setBusy(true);
     setFileNotice('');
     const controller = new AbortController();
     transfer.current = controller;
-    let selected: PickedAttachment | null = null;
     try {
-      selected = await pickAttachment(controller.signal);
-      if (!selected) return;
-      if (!current.current || activeDelivery.current !== delivery || !allowed.current) {
-        discardAttachment(selected);
+      const selected = await pickAttachments(controller.signal);
+      if (!selected.length) return;
+      if (!current.current || activeDelivery.current !== delivery || !allowed.current || selection.current.length + selected.length > 16) {
+        selected.forEach(discardAttachment);
+        if (current.current && activeDelivery.current === delivery && allowed.current) setFileNotice('每条消息最多可选择 16 个附件。');
         return;
       }
-      replaceFile({ file: selected, uploaded: false });
+      replaceFiles([...selection.current, ...selected.map(file => ({ key: file.id, file, uploaded: false }))]);
     } catch {
       if (current.current) setFileNotice('无法读取所选文件。请重新选择。');
     } finally {
@@ -116,8 +125,14 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
   const canStartNew = !!attempts?.length && attempts.every((attempt) => attempt.receiptMissing && attempt.fingerprint);
   const composing = !!attempts && (!attempts.length || (canStartNew && newMessage));
 
-  async function act(id?: string) {
-    if (running.current || (!id && (!allowed.current || !composing || (!draft.trim() && !selection.current)))) return;
+  async function act(id?: string, resubmit = false, allowWorkspaceFiles = false) {
+    if (running.current || (!id && (!allowed.current || !composing || !form.ready || !!form.error || (!draft.trim() && !selection.current.length)))) return;
+    if (!id && selection.current.length && !privateFiles && !allowWorkspaceFiles) {
+      Keyboard.dismiss();
+      setReviewFiles(true);
+      return;
+    }
+    setReviewFiles(false);
     running.current = true;
     setBusy(true);
     setReadError(false);
@@ -127,48 +142,58 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
     try {
       const sameView = () => current.current && activeDelivery.current === delivery;
       const isCurrent = () => sameView() && allowed.current;
-      let file = selection.current;
-      if (!id && file && !file.uploaded) {
+      const sent = id ? undefined : await form.flush();
+      if (!sameView()) return;
+      for (const file of id ? [] : selection.current.filter(entry => !entry.uploaded)) {
+        if (!isCurrent()) return;
         const controller = new AbortController();
         transfer.current = controller;
         try {
-          const uploaded = await delivery.upload(file.file, controller.signal, isCurrent);
-          if (!sameView() || selection.current !== file) return;
-          file = { file: uploaded, uploaded: true };
-          replaceFile(file);
+          const uploaded = await delivery.upload(file.file, controller.signal, isCurrent, allowWorkspaceFiles);
+          if (!sameView() || !selection.current.includes(file)) return;
+          replaceFiles(selection.current.map(entry => entry === file ? { ...file, file: uploaded, uploaded: true } : entry));
           if (!allowed.current) return;
-        } catch {
-          if (sameView() && selection.current === file) {
-            replaceFile();
-            setFileNotice('附件上传未确认，消息尚未提交。请核对后重新选择文件。');
+        } catch (error) {
+          if (sameView() && selection.current.includes(file)) {
+            if (error instanceof ChatFileAccessUnconfirmed) { setReviewFiles(true); return; }
+            replaceFiles(selection.current.filter(entry => entry !== file));
+            setFileNotice(selection.current.length ? file.file.name + ' 上传未确认，消息尚未提交。其他附件已保留，可核对后重新选择此文件。' :
+              '附件上传未确认，消息尚未提交。请核对后重新选择文件。');
           }
           return;
         } finally {
           transfer.current = undefined;
         }
       }
-      const content = file ? messageWithFile(draft, file.file) : draft.trim();
+      const files = id ? [] : selection.current.map(entry => entry.file);
+      const content = messageWithFiles(draft, files);
       if (!id && content.length > chatMessageLimit) {
         setFileNotice('正文和附件链接超出消息长度，请缩短正文。');
         return;
       }
-      const outcome = id ? await delivery.reconcile(id, () => current.current && activeDelivery.current === delivery, fingerprint) :
-        await delivery.submit({
-          content, attachmentIds: file ? [file.file.id] : undefined, createId: randomUUID, newMessage, fingerprint, isCurrent,
+      let began = false;
+      const outcome = id ? resubmit ? await delivery.retry(id, retryDraft, fingerprint, isCurrent, form.clearVersion) :
+        await delivery.reconcile(id, sameView, fingerprint, form.clearVersion) : await delivery.submit({
+          content, ...(files.length ? { attachmentIds: files.map(file => file.id), attachmentNames: files.map(file => file.name) } : {}),
+          createId: () => { began = true; return randomUUID(); }, newMessage, fingerprint, isCurrent,
+          draftVersion: sent?.version, clearDraft: form.clearVersion,
         });
-      if (!current.current) return;
       const accepted = outcome === 'sent' || outcome === 'attachmentsMissing' || outcome === 'attachmentsUnverified';
+      const consumed = !id && (accepted || (began && outcome === 'pending'));
+      if (began && outcome === 'pending') await form.clear(sent);
+      if (!sameView()) return;
       if (accepted) {
         if (id) afterReconcile();
         else afterSent();
       }
       const entries = await delivery.load();
-      if (!current.current) return;
+      if (!sameView()) return;
       setAttempts(entries);
       setResult(outcome);
-      if (!id && (accepted || outcome === 'pending')) {
-        replaceFile();
-        setDraft('');
+      if (resubmit && outcome !== 'retryMismatch') setRetryId('');
+      if (consumed) {
+        if (outcome === 'pending') setRetryDraft(draft);
+        replaceFiles([]);
         setNewMessage(false);
       }
     } catch (cause) {
@@ -184,13 +209,14 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
     }
   }
 
-  const sendDisabled = busy || !canSend || (!draft.trim() && !attachment);
+  const sendDisabled = busy || !canSend || !form.ready || !!form.error || (!draft.trim() && !attachments.length);
   return <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
     borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}
     contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: shortKeyboard ? 0 : 6, gap: 5 }}>
     {result && messages[result] && <Text accessibilityLiveRegion="polite" style={styles.body}>{messages[result]}</Text>}
     {!!fileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{fileNotice}</Text>}
     {readError && <Text accessibilityRole="alert" style={styles.notice}>无法确认会话状态，消息未提交。</Text>}
+    {!!form.error && <Button title={form.error + ' 重试'} secondary onPress={form.retry} />}
     {storageError ? <>
       <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存本机发送记录。</Text>
       <Button title="重新读取发送记录" secondary onPress={() => { setAttempts(undefined); setReload(reload + 1); }} />
@@ -203,27 +229,44 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
         <Button title="核对发送结果" secondary disabled={busy}
           accessibilityLabel={attempts.length > 1 ? '核对发送结果 ' + attempt.id.slice(-8) : undefined}
           onPress={() => void act(attempt.id)} />
+        {active && attempt.receiptMissing && attempt.fingerprint && (!attempt.attachmentIds || attempt.attachmentNames) &&
+          (retryId === attempt.id ? <>
+            {attempt.attachmentNames?.map((name, index) => <Text key={attempt.attachmentIds![index]} style={styles.rowCaption}>{name}</Text>)}
+            <TextInput accessibilityLabel="原消息正文" placeholder="原消息正文" multiline value={retryDraft}
+              maxLength={chatMessageLimit} editable={!busy} style={styles.input} onChangeText={setRetryDraft} />
+            <Button title="确认重试原消息" disabled={busy || !canSend || (!retryDraft.trim() && !attempt.attachmentIds)}
+              onPress={() => void act(attempt.id, true)} />
+            <Button title="取消重试" secondary disabled={busy} onPress={() => setRetryId('')} />
+          </> : <Button title="重试原消息" secondary disabled={busy || !canSend} onPress={() => { setRetryId(attempt.id); setResult(undefined); }} />)}
       </View>)}
       {active && canStartNew && !composing && <Button title="撰写新消息" secondary disabled={busy || !canSend}
-        onPress={() => { setNewMessage(true); setDraft(''); setResult(undefined); }} />}
+        onPress={() => { setNewMessage(true); setResult(undefined); }} />}
       {active && composing && <>
         {!!attempts?.length && <Text style={styles.rowCaption}>请输入不同的新消息。原发送仍可核对。</Text>}
-        {attachment && <View style={styles.rowMeta}>
-          <Text style={styles.rowCaption}>{attachment.file.name}</Text>
-          <Button secondary title="移除附件" disabled={busy} onPress={() => { replaceFile(); setFileNotice(''); }} />
+        {attachments.map(entry => <View key={entry.key} style={styles.rowMeta}>
+          <Text style={styles.rowCaption}>{entry.file.name}</Text>
+          <Button secondary title="移除附件" accessibilityLabel={attachments.length === 1 ? '移除附件' : '移除附件 ' + entry.file.name}
+            disabled={busy} onPress={() => { replaceFiles(selection.current.filter(file => file !== entry)); setFileNotice(''); }} />
+        </View>)}
+        {reviewFiles && !!attachments.length && <View style={styles.field}>
+          <Text accessibilityRole="alert" style={styles.body}>此服务尚未确认私聊文件的访问权限。其他工作区成员可能读取这些附件。请只发送可在工作区内共享的文件。</Text>
+          <View style={styles.actions}>
+            <Button title="确认发送这些文件" disabled={sendDisabled} onPress={() => void act(undefined, false, true)} />
+            <Button title="返回检查文件" secondary onPress={() => setReviewFiles(false)} />
+          </View>
         </View>}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-          {delivery.canAttach && !attachment && <Pressable accessibilityRole="button" accessibilityLabel="选择聊天附件"
+          {delivery.canAttach && attachments.length < 16 && <Pressable accessibilityRole="button" accessibilityLabel="选择聊天附件"
             accessibilityState={{ disabled: busy || !canSend }} disabled={busy || !canSend}
             style={[styles.iconButton, styles.buttonSecondary]} onPress={() => void chooseFile()}>
             <UiIcon icon={Paperclip} color={colors.text} />
           </Pressable>}
           <TextInput accessibilityLabel="聊天消息" placeholder="聊天消息" placeholderTextColor={colors.muted}
-            value={draft} editable={!busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
+            value={draft} editable={form.ready && !busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
             selectionColor={colors.focus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             style={[styles.input, focused && styles.inputFocused, { flex: 1, minHeight: 48, maxHeight: 104 },
               shortKeyboard && { height: 48, paddingVertical: 0, includeFontPadding: false }]}
-            onChangeText={(text) => setDraft(text.replaceAll('\0', ''))} />
+            onChangeText={(text) => form.change({text:text.replaceAll('\0', '')})} />
           <Pressable accessibilityRole="button" accessibilityLabel={busy ? '正在处理…' : '发送消息'}
             accessibilityState={{ disabled: sendDisabled, busy }} disabled={sendDisabled} onPress={() => void act()}
             style={({ pressed }) => [styles.button, { width: 48, paddingHorizontal: 0, borderRadius: 12 },

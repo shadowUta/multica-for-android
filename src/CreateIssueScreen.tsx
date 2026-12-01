@@ -9,6 +9,7 @@ import {
 } from './createIssue';
 import type { Issue } from './issues';
 import { useRead } from './useRead';
+import { IssueFieldPicker, type FieldLabels } from './IssueFieldPicker';
 
 function notice(error: unknown) {
   if (error instanceof AuthError) {
@@ -26,13 +27,15 @@ function notice(error: unknown) {
   return '无法完成操作，请检查服务并重试。';
 }
 
-export function CreateIssueScreen({ scope, onCreated, onBusy }: {
+export function CreateIssueScreen({ scope, onCreated, onBusy, initialProject }: {
+  initialProject?: { id: string; title: string };
   scope: Parameters<typeof submitIssue>[0]; onCreated: (issue: Issue) => void; onBusy: (busy: boolean) => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const titleStyle = useWorkspaceTextStyle(styles.input);
   const descriptionStyle = useWorkspaceTextStyle([styles.input, styles.descriptionInput]);
-  const [draft, setDraft] = useState<IssueDraft>({ title: '', description: '' });
+  const [draft, setDraft] = useState<IssueDraft>({ title: '', description: '', ...(initialProject && { projectId: initialProject.id }) });
+  const [labels, setLabels] = useState<FieldLabels>(initialProject ? { projectId: initialProject.title } : {});
   const [review, setReview] = useState<IssueDraft>();
   const [pending, setPending] = useState<CreationAttempt | null>();
   const [search, setSearch] = useState<Awaited<ReturnType<typeof findCreationCandidates>>>();
@@ -137,6 +140,7 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
       if (issue) onCreated(issue);
       else {
         setDraft({ title: '', description: '' });
+        setLabels({});
         setIdentifier('');
         setPending(null);
       }
@@ -204,7 +208,13 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
               onPress={() => void permission.refresh()} />}
             {role === 'member' && (review ? <View style={styles.confirmation}>
               <Text accessibilityRole="header" style={styles.name}>确认新建议题</Text>
-              <Text style={styles.body}>{scope.workspace.name} · 无项目</Text>
+              <Text style={styles.body}>{scope.workspace.name} · {labels.projectId || '无项目'}</Text>
+              {!!labels.status && <Text style={styles.body}>状态 · {labels.status}</Text>}
+              {!!labels.priority && <Text style={styles.body}>优先级 · {labels.priority}</Text>}
+              {!!labels.assignee && <Text style={styles.body}>负责人 · {labels.assignee}</Text>}
+              {(!!review.projectId || !!review.status || !!review.assignee) && <Text style={styles.notice}>
+                服务会应用项目和工作区规则，可能自动指派负责人或启动智能体运行。
+              </Text>}
               <Text style={styles.detailTitle}>{review.title}</Text>
               {!!review.description && <Text style={styles.body}>{review.description}</Text>}
               <Button title={busy ? '正在创建…' : '确认并创建'} disabled={busy || !allowed} onPress={confirm} />
@@ -220,7 +230,8 @@ export function CreateIssueScreen({ scope, onCreated, onBusy }: {
                 <TextInput accessibilityLabel="议题描述" multiline {...descriptionStyle}
                   value={draft.description} onChangeText={(description) => setDraft({ ...draft, description })} />
               </View>
-              <Text style={styles.body}>此版本支持无项目创建。</Text>
+              <IssueFieldPicker scope={scope} fields={draft} labels={labels}
+                onChange={(change, display) => { setDraft({ ...draft, ...change }); setLabels({ ...labels, ...display }); }} />
               <Button title="继续" disabled={!allowed || !draft.title.trim()} onPress={preview} />
             </View>)}
           </>}

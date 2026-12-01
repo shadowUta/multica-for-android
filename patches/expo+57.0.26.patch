@@ -1,34 +1,38 @@
 diff --git a/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRequest.kt b/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRequest.kt
 --- a/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRequest.kt
 +++ b/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRequest.kt
-@@ -14,2 +14,3 @@
+@@ -12,22 +12,40 @@
+ import okhttp3.Request
+ import okhttp3.RequestBody
  import okhttp3.RequestBody.Companion.toRequestBody
 +import okio.BufferedSink
  import java.net.URL
-@@ -19,1 +20,7 @@
+
+ private data class RequestHolder(var request: Request?)
+
  internal val METHODS_REQUIRING_BODY = arrayOf("POST", "PUT", "PATCH")
-+private val ISSUE_DETAIL_PATH = Regex("/api/issues/[A-Za-z0-9_-]+")
-+private val ISSUE_COMMENTS_PATH = Regex("/api/issues/[A-Za-z0-9_-]+/comments")
-+private val CHAT_MESSAGES_PATH = Regex("/api/chat/sessions/[a-f0-9-]+/messages")
 +private val LOCAL_CONFIRM_PATH = Regex(
 +  "/v1/workspaces/[A-Za-z0-9_-]+/issues/[A-Za-z0-9_-]+/(?:transitions/)?confirm/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 +)
-@@ -21,3 +28,12 @@
+
 -internal fun buildRequestBody(method: String, requestBody: ByteArray?, mediaType: MediaType?): RequestBody? {
 -  return requestBody?.toRequestBody(mediaType) ?: run {
-+internal fun requiresSingleTransmission(method: String, path: String): Boolean = when (method) {
-+  "POST" -> path == "/api/issues" || ISSUE_COMMENTS_PATH.matches(path) ||
-+    CHAT_MESSAGES_PATH.matches(path) || LOCAL_CONFIRM_PATH.matches(path)
-+  "PUT" -> ISSUE_DETAIL_PATH.matches(path)
-+  else -> false
-+}
++internal fun requiresSingleTransmission(method: String, path: String): Boolean =
++  (path.startsWith("/api/") && method in setOf("POST", "PUT", "PATCH", "DELETE")) ||
++    (method == "POST" && LOCAL_CONFIRM_PATH.matches(path))
 +
 +internal fun buildRequestBody(
 +  method: String, requestBody: ByteArray?, mediaType: MediaType?, singleTransmission: Boolean = false
 +): RequestBody? {
 +  val body = requestBody?.toRequestBody(mediaType) ?: run {
      // OkHttp requires a non-null body for POST/PATCH/PUT, unlike WinterTC fetch. Provide an empty
-@@ -30,2 +46,10 @@
+     // (zero-length) body to match it, not `byteArrayOf(0)`, which sends a single 0x00 byte.
+     // Ref: https://github.com/expo/expo/issues/46668
+-    if (method in METHODS_REQUIRING_BODY) {
++    if (method in METHODS_REQUIRING_BODY || (singleTransmission && method == "DELETE")) {
+       ByteArray(0).toRequestBody(mediaType)
+     } else {
+       null
      }
 +  }
 +  if (!singleTransmission || body == null) return body
@@ -39,23 +43,44 @@ diff --git a/node_modules/expo/android/src/main/java/expo/modules/fetch/NativeRe
 +    override fun isOneShot() = true
 +    override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
    }
-@@ -40,2 +64,6 @@
+ }
+
+@@ -38,6 +56,10 @@
+
+   fun start(client: OkHttpClient, url: URL, requestInit: NativeRequestInit, requestBody: ByteArray?) {
      val clientBuilder = client.newBuilder()
 +    val singleTransmission = requiresSingleTransmission(requestInit.method, url.path)
 +    if (singleTransmission) {
 +      clientBuilder.retryOnConnectionFailure(false)
 +    }
      if (requestInit.credentials != NativeRequestCredentials.INCLUDE) {
-@@ -53,3 +81,3 @@
+       clientBuilder.cookieJar(CookieJar.NO_COOKIES)
+     }
+@@ -51,7 +73,7 @@
+
+     val headers = requestInit.headers.toHeaders()
      val mediaType = headers["Content-Type"]?.toMediaTypeOrNull()
 -    val reqBody = buildRequestBody(requestInit.method, requestBody, mediaType)
 +    val reqBody = buildRequestBody(requestInit.method, requestBody, mediaType, singleTransmission)
      val request = Request.Builder()
+       .headers(headers)
+       .method(requestInit.method, reqBody)
 diff --git a/node_modules/expo/android/src/test/java/expo/modules/fetch/NativeRequestTest.kt b/node_modules/expo/android/src/test/java/expo/modules/fetch/NativeRequestTest.kt
 --- a/node_modules/expo/android/src/test/java/expo/modules/fetch/NativeRequestTest.kt
 +++ b/node_modules/expo/android/src/test/java/expo/modules/fetch/NativeRequestTest.kt
-@@ -10,1 +10,16 @@
+@@ -8,6 +8,30 @@
+
+ class NativeRequestTest {
    private val jsonMediaType = "application/json".toMediaTypeOrNull()
++
++  @Test
++  fun `ordinary workspace writes including empty deletes are never replayed`() {
++    for (method in listOf("POST", "PUT", "PATCH", "DELETE")) {
++      assertThat(requiresSingleTransmission(method, "/api/docs/one")).isTrue()
++      assertThat(buildRequestBody(method, null, null, true)?.isOneShot()).isTrue()
++    }
++    assertThat(requiresSingleTransmission("GET", "/api/docs/one")).isFalse()
++  }
 +
 +  @Test
 +  fun `both local confirm routes use a non-replayable empty POST body`() {
@@ -71,3 +96,6 @@ diff --git a/node_modules/expo/android/src/test/java/expo/modules/fetch/NativeRe
 +      assertThat(requiresSingleTransmission("POST", "$prefix/preview")).isFalse()
 +    }
 +  }
+
+   @Test
+   fun `null body on a method requiring a body produces an empty body, not a null byte`() {

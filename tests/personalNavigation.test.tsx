@@ -5,6 +5,7 @@ import { WorkspaceChatAccess } from '../src/chatAccess';
 import { AuthError } from '../src/auth';
 import { ChatScreen, InboxScreen } from '../src/PersonalScreens';
 import { WorkspaceScreen } from '../src/WorkspaceScreen';
+import * as notifications from '../src/WorkspaceNotifications';
 import type { WorkspaceConnection } from '../src/workspaces';
 
 const workspace = { id: 'alpha', slug: 'alpha', name: 'Alpha' };
@@ -21,6 +22,39 @@ function connection(request: WorkspaceConnection['request']): WorkspaceConnectio
     downloadAttachmentFile: async () => { throw new Error('Unexpected download'); },
   };
 }
+
+test('tapping a system inbox notification while reading an issue from the inbox returns to the notification list', async () => {
+  let openInbox: (() => void) | undefined;
+  const hook = jest.spyOn(notifications, 'useWorkspaceNotifications').mockImplementation((_connection, _origin, _workspace, _userId, open) => {
+    openInbox = open;
+    return { available: false, enabled: false, busy: false, notice: '', settings: false, toggle: async () => {} };
+  });
+  const notice = { workspace_id: workspace.id, recipient_id: userId, recipient_type: 'member', id: 'notification', title: 'Follow up',
+    issue_id: 'issue', issue_identifier: 'TEAM-1', read: false, archived: false, created_at: when };
+  const request: WorkspaceConnection['request'] = async path => {
+    if (path === '/api/workspaces') return [workspace];
+    if (path === '/api/inbox') return [notice];
+    if (path === '/api/inbox/unread-count') return { count: 1 };
+    if (path === '/api/issues/issue') throw new AuthError('missing');
+    return [];
+  };
+  try {
+    const app = render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 800 },
+      insets: { top: 0, right: 0, bottom: 0, left: 0 } }}>
+      <WorkspaceScreen connection={connection(request)} userId={userId} origin="https://example.test"
+        storageFor={() => ({ read: async () => null, write: async () => {} })} />
+    </SafeAreaProvider>);
+    for (const item of [workspace.name, '打开导航', '收件箱', 'Follow up']) {
+      const target = item === 'Follow up' ? await app.findByText(item) : await app.findByRole('button', { name: item });
+      await act(async () => fireEvent.press(target));
+    }
+    await app.findByRole('button', { name: '返回收件箱' });
+    await act(async () => openInbox?.());
+    await app.findByText('Follow up');
+    expect(app.queryByRole('button', { name: '返回收件箱' })).toBeNull();
+    app.unmount();
+  } finally { hook.mockRestore(); }
+});
 
 test('a denied chat is hidden through a late directory 200, a 503, and a directory-only recovery', async () => {
   let allowed = false;
