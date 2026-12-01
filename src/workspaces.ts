@@ -33,6 +33,12 @@ export function requiredString(value: unknown): string {
   return value;
 }
 
+export function pathId(value: unknown) {
+  const id = requiredString(value);
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new AuthError('protocol');
+  return id;
+}
+
 export function textField(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }

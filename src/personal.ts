@@ -107,9 +107,13 @@ export async function readChatSession(
   connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string, sessionId: string,
 ) {
   const path = `/api/chat/sessions/${resourceId(sessionId)}`;
-  const session = readSession(object(await connection.request(path, 'GET', workspace.slug)), workspace, userId);
+  let privateFiles = false;
+  const response = await connection.request(path, 'GET', workspace.slug, undefined, headers => {
+    privateFiles = headers?.get('X-Multica-Chat-File-Access') === 'session-v1';
+  });
+  const session = readSession(object(response), workspace, userId);
   if (session.id !== sessionId) throw new AuthError('protocol');
-  return session;
+  return { ...session, privateFiles };
 }
 
 export async function readChatPage(

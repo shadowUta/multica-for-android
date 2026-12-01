@@ -105,7 +105,8 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly' | 'local' | 
     await act(async () => { fireEvent.press(button); });
   }
   return { app, request, outcomes, handoff, issue, press, service, rerender, workspace, connection, parentRow,
-    writes, sendGate, snapshot: () => journal, journal: () => JSON.parse(journal)?.attempts ?? JSON.parse(journal), legacyKey };
+    writes, sendGate, commentOpener: delivery && delivery !== 'readonly' ? '写评论' : '预览评论',
+    snapshot: () => journal, journal: () => JSON.parse(journal)?.attempts ?? JSON.parse(journal), legacyKey };
 }
 
 const initialAppState = AppState.currentState;
@@ -268,7 +269,7 @@ test('a denied receipt hides stored transition details while a new membership ch
 });
 
 async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = true) {
-  if (open) await ui.press('预览评论');
+  if (open) await ui.press(ui.commentOpener);
   fireEvent.changeText(await ui.app.findByLabelText('评论内容'), text);
   await ui.press('查看预览');
   await ui.app.findByText('可能唤起的智能体');
@@ -317,12 +318,12 @@ test('long discussion actions wrap together and issue actions retain their own s
   const group = app.getByTestId('issue-actions');
   expect(group).toHaveStyle({ flexDirection: 'row', flexWrap: 'wrap' });
   expect(within(group).getAllByRole('button').map(button => button.props.accessibilityLabel))
-    .toEqual(['预览状态流转', '附件与关联']);
+    .toEqual(['更改议题状态', '附件与关联']);
   await press('附件与关联');
   expect(resources.toggle).toHaveBeenCalledTimes(1);
   await act(async () => rerender({ resources: { ...resources, disabled: true } }));
   expect(within(group).getByLabelText('附件与关联')).toBeDisabled();
-  expect(within(group).getByLabelText('预览状态流转')).toBeEnabled();
+  expect(within(group).getByLabelText('更改议题状态')).toBeEnabled();
   await act(async () => rerender({ resources: undefined }));
   expect(within(group).getAllByRole('button')).toHaveLength(1);
   await act(async () => rerender({ projectError: 'forbidden' }));
@@ -394,7 +395,7 @@ test.each([null, olderReplyId])('ordinary workspace sends a reviewed comment to 
     }
     return read(...args);
   });
-  if (parent) await ui.press('预览回复 · Older nested reply');
+  if (parent) await ui.press('回复 · Older nested reply');
   await draftPreview(ui, 'Reviewed text', !parent);
   await ui.press('确认发送');
   await ui.app.findAllByText('已核对服务端评论。');
@@ -416,7 +417,7 @@ test('ordinary workspace rechecks a role downgrade before sending and retains th
 test('an edited direct parent at the same issue revision requires another review', async () => {
   AppState.currentState = 'active';
   const ui = setup('member', 'workspace');
-  await ui.press('预览回复 · Selected discussion');
+  await ui.press('回复 · Selected discussion');
   await draftPreview(ui, 'Referring to the old wording', false);
   ui.service.parentText = 'Updated discussion text';
   await ui.press('确认发送');
@@ -429,7 +430,7 @@ test('a workflow change at the same issue revision cannot combine a handoff with
   const { app, request, press, outcomes, handoff, issue } = setup();
   outcomes.handoff = jest.fn<typeof outcomes.handoff>().mockResolvedValueOnce(handoff)
     .mockResolvedValue({ ...handoff, handler_id: 'new-handler' });
-  await press('预览状态流转');
+  await press('更改议题状态');
   await press('独立复核');
   await press('查看预览');
   await app.findByText('接手者 Review agent');
@@ -450,7 +451,7 @@ test('cross-project movement during handoff discards the result', async () => {
   const { app, request, issue, outcomes, handoff, press } = setup();
   let release: (value: typeof handoff) => void = () => {};
   outcomes.handoff = () => new Promise((resolve) => { release = resolve; });
-  await press('预览状态流转');
+  await press('更改议题状态');
   await press('独立复核');
   await press('查看预览');
   issue.project_id = 'other-project';
@@ -698,7 +699,7 @@ test.each([null, 'parent'])('local confirmation retains the exact draft after de
   let denied = true;
   const operations = ['12345678-0000-4000-8000-000000000001', '12345678-0000-4000-8000-000000000002'];
   const content = '  keep this draft  ';
-  const opener = parent ? '预览回复 · Selected discussion' : '预览评论';
+  const opener = parent ? '回复 · Selected discussion' : '写评论';
   let previews = 0;
   request.mockImplementation(async (...args) => {
     const [path, method, , body] = args;
@@ -748,8 +749,8 @@ test.each([
 ] satisfies [string | null, string][])('cold-started %s draft survives no receipt and needs a new confirmation after %s', async (parent, reason) => {
   AppState.currentState = 'active';
   const content = '  First line\n' + '原稿正文'.repeat(70) + '  ';
-  const opener = parent ? '预览回复 · Selected discussion' : '预览评论';
-  const other = parent ? '预览评论' : '预览回复 · Selected discussion';
+  const opener = parent ? '回复 · Selected discussion' : '写评论';
+  const other = parent ? '写评论' : '回复 · Selected discussion';
   const oldKey = '12345678-0000-4000-8000-000000000001';
   const newKey = '12345678-0000-4000-8000-000000000002';
   let ui = setup('member', 'local');

@@ -1,12 +1,12 @@
 import { AuthError, object } from './auth.ts';
-import { pathId } from './issueToolRequests.ts';
 import type { SessionStorage } from './session.ts';
-import { assertWorkspace, requiredString, rows, textField, type WorkspaceConnection, type WorkspaceScope } from './workspaces.ts';
+import { assertWorkspace, pathId, requiredString, rows, textField, type WorkspaceConnection, type WorkspaceScope } from './workspaces.ts';
 
 export type AutomationScope = { workspace: WorkspaceScope; connection: WorkspaceConnection };
 export type HistoryKind = 'runs' | 'deliveries';
 const root = '/api/autopilots';
 export const historyPageSize = 20;
+const activeRequests = new WeakMap<WorkspaceConnection, Set<string>>();
 
 function rule(row: Record<string, unknown>, workspace: WorkspaceScope) {
   assertWorkspace(row, workspace);
@@ -56,6 +56,18 @@ export async function editAutomation(scope: AutomationScope, base: Rule, fields:
 
 // One durable key per account, rule and source delivery survives an ambiguous network result.
 export async function triggerAutomation(scope: AutomationScope, id: string, delivery: string | undefined, storage: SessionStorage,
+  createId: () => string, current: () => boolean) {
+  const operation = [scope.workspace.id, pathId(id), delivery ? pathId(delivery) : ''].join('/');
+  const active = activeRequests.get(scope.connection) ?? new Set<string>();
+  if (active.has(operation)) throw new AuthError('conflict');
+  active.add(operation);
+  activeRequests.set(scope.connection, active);
+  try {
+    return await transmitAutomation(scope, id, delivery, storage, createId, current);
+  } finally { active.delete(operation); }
+}
+
+async function transmitAutomation(scope: AutomationScope, id: string, delivery: string | undefined, storage: SessionStorage,
   createId: () => string, current: () => boolean) {
   const fresh = await automationDetail(scope, id);
   if (!fresh.writable) throw new AuthError('forbidden');

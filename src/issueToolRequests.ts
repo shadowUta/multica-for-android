@@ -1,13 +1,7 @@
 import { AuthError, object } from './auth.ts';
-import { assertWorkspace, requiredString, rows, textField, type WorkspaceConnection, type WorkspaceScope } from './workspaces.ts';
+import { assertWorkspace, pathId, requiredString, rows, textField, type WorkspaceConnection, type WorkspaceScope } from './workspaces.ts';
 
 export type IssueToolsScope = { workspace: WorkspaceScope; connection: WorkspaceConnection; issueId: string; userId: string };
-
-export function pathId(value: unknown) {
-  const id = requiredString(value);
-  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new AuthError('protocol');
-  return id;
-}
 
 export function issueToolsPath(scope: IssueToolsScope) {
   return '/api/issues/' + pathId(scope.issueId);
@@ -54,9 +48,10 @@ export async function runQuickAction(scope: IssueToolsScope, id: string, approve
   if (!current()) throw new AuthError('sessionChange');
   const path = issueToolsPath(scope) + '/quick-actions/' + pathId(id);
   const receipt = object(await scope.connection.request(path + '/run', 'POST', scope.workspace.slug));
+  pathId(receipt.id);
   if (receipt.issue_id !== scope.issueId || receipt.quick_action_id !== id || receipt.author_type !== 'member' ||
-      receipt.author_id !== scope.userId || !pathId(receipt.id)) throw new AuthError('protocol');
-  return rows(receipt.trigger_outcomes ?? []).map(row => textField(row.outcome) || textField(row.status)).filter(Boolean);
+      receipt.author_id !== scope.userId) throw new AuthError('protocol');
+  return rows(receipt.trigger_outcomes ?? []).map(row => requiredString(row.status));
 }
 
 export async function issueWakeups(scope: IssueToolsScope) {

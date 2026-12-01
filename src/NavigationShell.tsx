@@ -19,12 +19,13 @@ import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
 import BookOpen from 'lucide-react-native/icons/book-open';
 import Workflow from 'lucide-react-native/icons/workflow';
+import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
 import Users from 'lucide-react-native/icons/users';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
 import { handOffSidebarFocus, restoreScreenReaderFocus } from './sidebarFocus';
 
-export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'docs' | 'automations';
+export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'docs' | 'automations' | 'administration';
 export const sidebarWidth = 240;
 
 export function useSidebarLayout(usableWidth: number, splitWidth: number) {
@@ -45,6 +46,7 @@ const collaborationLinks = [
   { tab: 'chat', title: '聊天', icon: MessageSquare },
   { tab: 'devices', title: '团队', icon: Users },
   { tab: 'automations', title: '自动化', icon: Workflow },
+  { tab: 'administration', title: '工作区管理', icon: SlidersHorizontal },
 ] as const;
 
 function NavigationRow({ title, icon, selected, disabled, onPress }: {

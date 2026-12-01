@@ -2,23 +2,13 @@ import { useCallback, useContext, useState } from 'react';
 import { Linking, TextInput, View } from 'react-native';
 import { AuthError, object } from './auth';
 import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
-import { issueToolsPath, issueWakeups, linkedPullRequests, pathId, quickActions, renderQuickAction, runQuickAction,
+import { issueToolsPath, issueWakeups, linkedPullRequests, quickActions, renderQuickAction, runQuickAction,
   verifyWakeup, wakeupRuns, type IssueToolsScope, type Wakeup } from './issueToolRequests';
 import { ReadingBody } from './ReadingBody';
 import { useRead } from './useRead';
 import { useWorkspaceWrite, WriteNotice } from './WorkspaceWrite';
-import type { Agent } from './workspaces';
-
-const labels: Record<string, string> = { open: '开放', closed: '已关闭', draft: '草稿', merged: '已合并',
-  success: '通过', failure: '失败', error: '出错', pending: '等待中', expected: '等待上报', none: '暂无检查',
-  unavailable: '尚无检查数据', completed: '已完成', running: '运行中', failed: '失败', queued: '已排队',
-  coalesced: '已并入排队任务', deferred: '已延后', blocked: '调度受阻', at: '定时', interval: '间隔',
-  event: '事件', cron: '计划' };
-export function stateLabel(state: string) { return labels[state] ?? state; }
-export function readableDate(raw: string) {
-  const date = new Date(raw);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
-}
+import { pathId, type Agent } from './workspaces';
+import { readableDate, stateLabel } from './workflowDisplay';
 type Props = IssueToolsScope & { invalidation: number; verify: () => Promise<void>; agents?: Agent[]; invalidate: () => void };
 type Panel = 'pr' | 'quick' | 'wakeup';
 const sections: [Panel, string][] = [['pr', '关联 PR'], ['quick', '快捷操作'], ['wakeup', '议题唤醒']];

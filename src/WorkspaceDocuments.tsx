@@ -3,23 +3,31 @@ import { AppState, ScrollView, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { joinDocumentLive, type LiveState } from './documentLive';
+import { DocumentEdits } from './DocumentEdits';
+import { documentDrafts, type BodyDraft as Draft, type DocJournal, type ReplacementDraft } from './documentDrafts';
+import type { SessionStorage } from './session';
 import { createDocumentItem, loadDocumentTree, readDocument, saveDocument, type DocScope, type DocumentBody } from './documents';
 import { ReadingBody } from './ReadingBody';
 import { isAccessError, useRead } from './useRead';
 import { writeErrorMessage } from './WorkspaceWrite';
 
 export type DocumentNavigation = { back: () => boolean };
-type Props = DocScope & { origin: string; userId: string; invalidation: number; ref?: Ref<DocumentNavigation> };
-type Draft = { base: DocumentBody; title: string; content: string };
+type Props = DocScope & { origin: string; userId: string; invalidation: number; ref?: Ref<DocumentNavigation>;
+  storageFor?: (key: string) => SessionStorage };
 const fresh = (base: DocumentBody): Draft => ({ base, title: base.title, content: base.content });
 const dirty = (draft: Draft) => draft.title !== draft.base.title || draft.content !== draft.base.content;
 
-export function WorkspaceDocuments({ connection, workspace, userId, origin, invalidation, ref }: Props) {
+export function WorkspaceDocuments(props: Props) {
+  return <DocumentBrowser key={JSON.stringify([props.origin, props.userId, props.workspace.id, props.workspace.slug])} {...props} />;
+}
+function DocumentBrowser({ connection, workspace, userId, origin, invalidation, ref, storageFor }: Props) {
   const scope = useMemo(() => ({ workspace, connection }), [workspace, connection]);
   const { styles } = useContext(ThemeContext);
   const input = useWorkspaceTextStyle(styles.input);
   const [folder, setFolder] = useState<string | null>(null);
   const [doc, setDoc] = useState('');
+  const journal = useMemo(() => doc && storageFor ? documentDrafts(storageFor, origin, userId, workspace.id, doc) : undefined,
+    [storageFor, origin, userId, workspace.id, doc]);
   const [create, setCreate] = useState<'doc' | 'folder'>();
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,11 +70,16 @@ export function WorkspaceDocuments({ connection, workspace, userId, origin, inva
     keyboardShouldPersistTaps="handled">
     {doc ? <>
       <Button title="返回文档目录" secondary onPress={back} />
+      {!!notice && <Text style={styles.notice}>{notice}</Text>}
       {discard && <View style={styles.field}><Text style={styles.notice}>当前编辑有未保存的内容。</Text>
         <Button secondary title="继续编辑文档" onPress={() => setDiscard(false)} />
-        <Button title="放弃修改并返回" onPress={() => { edited.current = false; setDiscard(false); setDoc(''); }} /></View>}
+        <Button title="放弃修改并返回" onPress={() => {
+          void (journal?.write(null) ?? Promise.resolve()).then(() => {
+            if (live.current) { edited.current = false; setDiscard(false); setDoc(''); }
+          }, () => { if (live.current) setNotice('无法清除本机草稿，请重试。'); });
+        }} /></View>}
       {!isAccessError(tree.error) && <DocumentDetail key={doc} scope={scope} origin={origin} userId={userId} id={doc}
-        invalidation={invalidation} edited={edited} afterSave={tree.refresh} />}
+        invalidation={invalidation} edited={edited} journal={journal} afterSave={tree.refresh} />}
       {isAccessError(tree.error) && <ReadStatus {...tree} onRefresh={() => void tree.refresh()} />}
     </> : <>
       <ReadStatus {...tree} heading={group?.title ?? '工作区文档'} label="文档目录" onRefresh={() => void tree.refresh()} />
@@ -93,20 +106,20 @@ export function WorkspaceDocuments({ connection, workspace, userId, origin, inva
   </ScrollView>;
 }
 
-function DocumentDetail({ scope, origin, userId, id, invalidation, edited, afterSave }: {
+function DocumentDetail({ scope, origin, userId, id, invalidation, edited, afterSave, journal }: {
   scope: DocScope; origin: string; userId: string; id: string; invalidation: number; edited: { current: boolean };
-  afterSave: () => Promise<unknown>;
+  afterSave: () => Promise<unknown>; journal?: DocJournal;
 }) {
   const load = useCallback(() => readDocument(scope, id), [scope, id]);
   const snapshot = useRead(load, 30_000, invalidation);
   return <><ReadStatus {...snapshot} label="文档" onRefresh={() => void snapshot.refresh()} />
     {snapshot.data && <DocumentEditor scope={scope} origin={origin} userId={userId} doc={snapshot.data}
-      refresh={snapshot.refresh} edited={edited} afterSave={afterSave} />}</>;
+      refresh={snapshot.refresh} edited={edited} journal={journal} afterSave={afterSave} />}</>;
 }
 
-function DocumentEditor({ scope, origin, userId, doc, refresh, afterSave, edited }: {
+function DocumentEditor({ scope, origin, userId, doc, refresh, afterSave, edited, journal }: {
   scope: DocScope; origin: string; userId: string; doc: DocumentBody; afterSave: () => Promise<unknown>;
-  refresh: () => Promise<{ data: DocumentBody } | { error: string } | undefined>; edited: { current: boolean };
+  refresh: () => Promise<{ data: DocumentBody } | { error: string } | undefined>; edited: { current: boolean }; journal?: DocJournal;
 }) {
   const { styles } = useContext(ThemeContext);
   const titleInput = useWorkspaceTextStyle(styles.input);
@@ -120,13 +133,56 @@ function DocumentEditor({ scope, origin, userId, doc, refresh, afterSave, edited
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
   const [session, setSession] = useState(0);
+  const [partial, setPartial] = useState(false);
+  const [replacement, setReplacement] = useState<ReplacementDraft>();
+  const [loaded, setLoaded] = useState(!journal);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [localError, setLocalError] = useState('');
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const live = useRef(false);
   const working = useRef(false);
+  const localRecord = useRef<Parameters<DocJournal['write']>[0]>(null);
   const current = useRef(draft);
   const shown = useRef(doc);
   if (doc.revision >= shown.current.revision) shown.current = doc;
-  function change(value?: Draft) { current.current = value; setDraft(value); edited.current = !!value && dirty(value); }
+  function persist(value: Parameters<DocJournal['write']>[0]) {
+    localRecord.current = value;
+    if (!journal) return;
+    void journal.write(value).then(() => { if (live.current) setLocalError(''); },
+      () => { if (live.current) setLocalError('本机草稿保存失败，请重新保存。'); });
+  }
+  function change(value?: Draft) {
+    current.current = value; setDraft(value); edited.current = !!value && dirty(value);
+    persist(value && dirty(value) ? { kind: 'body', draft: value } : null);
+  }
+  function changeMerge(value: Draft) {
+    if (current.current) persist({ kind: 'body', draft: current.current, merge: value });
+    setMerge(value);
+  }
+  useEffect(() => {
+    if (!journal) return;
+    let active = true;
+    setLoaded(false);
+    void journal.read().then((saved) => {
+      if (!active) return;
+      if (saved?.kind === 'body') {
+        const remote = shown.current;
+        if (remote.title === saved.draft.title.trim() && remote.content === saved.draft.content) persist(null);
+        else {
+          current.current = saved.draft; setDraft(saved.draft); edited.current = true;
+          if (remote.revision !== saved.draft.base.revision || saved.merge) {
+            setConflict(remote);
+            if (saved.merge) setMerge(saved.merge);
+          }
+          setPaused(true); setNotice('已恢复此文档的本机草稿。');
+        }
+      } else if (saved?.kind === 'replace') {
+        setReplacement(saved); setPartial(true); edited.current = true;
+      }
+      setLocalError(''); setLoaded(true);
+    }, () => { if (active) setLocalError('本机草稿读取失败。'); });
+    return () => { active = false; };
+  }, [journal, loadAttempt]);
   useLayoutEffect(() => {
     live.current = true;
     const sub = AppState.addEventListener('change', (value) => setForeground(value === 'active'));
@@ -182,20 +238,25 @@ function DocumentEditor({ scope, origin, userId, doc, refresh, afterSave, edited
       state === 'disabled' ? '此服务使用按修订保存' : '实时协作已断开，可手动保存'} · 修订 {shown.current.revision}</Text>
     {!!peers.length && <Text style={styles.body}>协作者 · {peers.join('、')}</Text>}
     {state === 'offline' && <Button secondary title="重连实时协作" onPress={() => setSession(session + 1)} />}
-    {!draft ? <>
+    {!!localError && <Text style={styles.notice}>{localError}</Text>}
+    {loaded && !!localError && <Button secondary title="重存本机草稿" onPress={() => persist(localRecord.current)} />}
+    {!loaded ? <Button secondary title="重新读取本机草稿" onPress={() => setLoadAttempt(loadAttempt + 1)} /> : !draft ? <>
       {shown.current.content ? <ReadingBody label="文档正文" source={shown.current.content} item={'doc:' + doc.id} /> :
         <Text style={styles.body}>暂无正文。</Text>}
-      <Button secondary title="编辑文档" onPress={() => { change(fresh(shown.current)); setNotice(''); }} />
+      {!partial && <Button secondary title="编辑文档" onPress={() => { change(fresh(shown.current)); setNotice(''); }} />}
+      <DocumentEdits scope={scope} doc={shown.current} recovered={replacement} onDraft={persist}
+        onDirty={(value) => { setPartial(value); if (!value) setReplacement(undefined); edited.current = value; }}
+        onRefresh={() => { void refresh(); }} onUpdate={(value) => { shown.current = value; void refresh(); void afterSave(); }} />
     </> : conflict ? <>
       <Text style={styles.notice}>服务器已有其他修改。你的草稿已保留，请对照后合并。</Text>
       <Text style={styles.label}>我的草稿 · {draft.title}</Text><Text selectable style={styles.body}>{draft.content}</Text>
       <Text style={styles.label}>服务器修订 {conflict.revision} · {conflict.title}</Text>
       <Text selectable style={styles.body}>{conflict.content}</Text>
       {merge ? <>
-        <TextInput accessibilityLabel="合并后的标题" {...titleInput} value={merge.title} onChangeText={(title) => setMerge({ ...merge, title })} />
-        <TextInput accessibilityLabel="合并后的正文" {...bodyInput} multiline value={merge.content} onChangeText={(content) => setMerge({ ...merge, content })} />
+        <TextInput accessibilityLabel="合并后的标题" {...titleInput} value={merge.title} onChangeText={(title) => changeMerge({ ...merge, title })} />
+        <TextInput accessibilityLabel="合并后的正文" {...bodyInput} multiline value={merge.content} onChangeText={(content) => changeMerge({ ...merge, content })} />
         <Button title="采用已核对的合并稿" onPress={() => { change(merge); setMerge(undefined); setConflict(undefined); setPaused(true); }} />
-      </> : <Button title="对照并合并" secondary onPress={() => setMerge(fresh(conflict))} />}
+      </> : <Button title="对照并合并" secondary onPress={() => changeMerge(fresh(conflict))} />}
     </> : <>
       <TextInput accessibilityLabel="文档标题" {...titleInput} value={draft.title} onChangeText={(title) => change({ ...draft, title })} />
       <TextInput accessibilityLabel="文档正文" {...bodyInput} multiline value={draft.content} onChangeText={(content) => change({ ...draft, content })} />

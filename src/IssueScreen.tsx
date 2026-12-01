@@ -283,7 +283,7 @@ export function IssueScreen({
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {discussionAnchor && discussion}
       {canOpenPreview && <View style={styles.actions} testID="issue-actions">
-        {previewScope && <Button title={statusDelivery ? '更改议题状态' : '预览状态流转'} secondary icon={GitBranch} ref={statusOpener} onPress={() => setStatusPreview(previewView)} />}
+        {previewScope && <Button title="更改议题状态" secondary icon={GitBranch} ref={statusOpener} onPress={() => setStatusPreview(previewView)} />}
         {resources && <Button title={resources.open ? '收起附件与关联' : '附件与关联'} secondary icon={Paperclip}
           expanded={resources.open} disabled={resources.disabled} onPress={resources.toggle} />}
       </View>}

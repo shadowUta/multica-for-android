@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Keyboard, Pressable, View } from 'react-native';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import { ReadingBody } from './ReadingBody';
@@ -42,8 +42,8 @@ function PageButtons({ page, next, loading, onPage }: {
   </View>;
 }
 
-export function InboxScreen({ connection, workspace, userId, invalidation, fontScale, visible, onIssue }: Scope & {
-  visible: boolean; onIssue: (notification: InboxNotification) => void;
+export function InboxScreen({ connection, workspace, userId, invalidation, fontScale, visible, onIssue, notificationSetting }: Scope & {
+  visible: boolean; onIssue: (notification: InboxNotification) => void; notificationSetting?: ReactNode;
 }) {
   const { styles } = useContext(ThemeContext);
   const workspaceScope = usePersonalWorkspace(workspace);
@@ -140,6 +140,7 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
       summary={data && `服务端未读 ${data.unread} 条`} />
     {data && !snapshot.error && <InboxBulkRead connection={connection} workspace={workspaceScope}
       unread={data.unread} refresh={refresh} disabled={snapshot.loading} />}
+    {notificationSetting}
     {all?.length === 0 && <EmptyState>收件箱暂无通知。</EmptyState>}
     {!!items?.length && <View style={styles.rowGroup}>{items.map((item) => {
       const active = expanded === item.id;
@@ -417,7 +418,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
     {newest && !shortKeyboard && (cursor || !nearEnd) ? <View style={{ alignSelf: 'center' }}>
       <Button icon={ArrowDown} title="回到最新" secondary onPress={toLatest} />
     </View> : null}
-    {newest && (delivery ? <ChatComposer delivery={delivery} active={newest.session.active} archived={newest.session.archived}
+    {newest && (delivery ? <ChatComposer delivery={delivery} active={newest.session.active} archived={newest.session.archived} privateFiles={newest.session.privateFiles}
       shortKeyboard={shortKeyboard} canSend={!error} afterSent={toLatest} afterReconcile={() => void latest.refresh()} /> :
       <Text style={[styles.rowCaption, { paddingHorizontal: 16, paddingVertical: 8 }]}>聊天发送暂不可用。</Text>)}
   </View>;

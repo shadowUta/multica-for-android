@@ -74,6 +74,12 @@ export async function createDocumentItem(scope: DocScope, kind: 'folder' | 'doc'
   if (row.title !== value || (kind === 'doc' ? row.folder_id : row.parent_id) !== folder) throw new AuthError('protocol');
   return id(row.id);
 }
+export async function replaceDocumentText(scope: DocScope, ref: string, original: string, replacement: string, all = false) {
+  if (!original || original === replacement || /\0/.test(original + replacement)) throw new AuthError('request');
+  const response = await scope.connection.request('/api/docs/' + id(ref) + '/edits', 'POST', scope.workspace.slug,
+    { edits: [{ old_text: original, new_text: replacement, ...(all && { replace_all: true }) }] });
+  return readBody(scope, response, ref);
+}
 export async function docTicket(scope: DocScope, docId: string) {
   const row = object(await scope.connection.request('/api/docs/' + id(docId) + '/collab-ticket', 'POST', scope.workspace.slug));
   if (row.enabled === false) return null;

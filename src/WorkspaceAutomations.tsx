@@ -4,9 +4,9 @@ import { randomUUID } from 'expo-crypto';
 import { AuthError, object } from './auth';
 import { automationDetail, automationHistory, createAutomation, editAutomation, historyPageSize, loadAutomations,
   triggerAutomation, type AutomationScope, type HistoryKind } from './autopilots';
-import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { ActionPressable, Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { dispatchKey } from './dispatch';
-import { readableDate, stateLabel } from './IssueTools';
+import { readableDate, stateLabel as label } from './workflowDisplay';
 import { ReadingBody } from './ReadingBody';
 import type { SessionStorage } from './session';
 import { useRead } from './useRead';
@@ -16,9 +16,6 @@ import type { Agent } from './workspaces';
 type Props = AutomationScope & { origin: string; userId: string; invalidation: number; agents?: Agent[];
   storageFor: (key: string) => SessionStorage; ref?: Ref<{ back: () => boolean }> };
 type Detail = Awaited<ReturnType<typeof automationDetail>>;
-const statuses: Record<string, string> = { active: '启用中', paused: '已暂停', archived: '已归档', skipped: '已跳过',
-  processed: '已处理', accepted: '已接受', rejected: '已拒绝', manual: '手动', schedule: '定时', webhook: 'Webhook' };
-const label = (value: string) => statuses[value] ?? stateLabel(value);
 
 export function WorkspaceAutomations({ ref, ...props }: Props) {
   const { styles } = useContext(ThemeContext);
@@ -41,10 +38,11 @@ export function WorkspaceAutomations({ ref, ...props }: Props) {
         {!read.error && read.data && <>
           <Button title="新建自动化" secondary onPress={() => setCreate(true)} />
           {!read.data.length && <Text style={styles.body}>工作区暂无可见的自动化规则。</Text>}
-          {read.data.map(rule => <View style={styles.discussionEntry} key={rule.id}>
-            <Button title={rule.title} secondary onPress={() => setSelected(rule.id)} />
+          {read.data.map(rule => <ActionPressable style={styles.listRow} key={rule.id} accessibilityRole="button"
+            accessibilityLabel={rule.title + ' · ' + label(rule.status)} onPress={() => setSelected(rule.id)}>
+            <Text style={styles.rowTitle}>{rule.title}</Text>
             <Text style={styles.rowCaption}>{label(rule.status)}{rule.next && ' · 下次 ' + readableDate(rule.next)}</Text>
-          </View>)}
+          </ActionPressable>)}
         </>}
       </>}
   </ScrollView>;

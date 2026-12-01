@@ -9,6 +9,7 @@ const digest = /^[0-9a-f]{64}$/;
 const receiptExists = 'submission_id was already accepted with a different payload';
 const inFlight = new Set<string>();
 export const chatMessageLimit = 8_000;
+export class ChatFileAccessUnconfirmed extends Error {}
 
 export function allowsChatDelivery(workspaceId: string, sessionId: string) {
   return uuid.test(workspaceId) && uuid.test(sessionId);
@@ -135,11 +136,12 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
 
   const canAttach = !!connection.uploadAttachment && !!connection.canUploadAttachment?.(workspace, target);
 
-  async function upload(file: PickedAttachment, signal: AbortSignal, current: () => boolean) {
+  async function upload(file: PickedAttachment, signal: AbortSignal, current: () => boolean, allowWorkspaceFiles = false) {
     assertAllowed();
     if (!canAttach || !connection.uploadAttachment) throw new AuthError('forbidden');
     const session = await readChatSession(connection, workspace, userId, sessionId);
     if (!session.active || !current() || signal.aborted) throw new AuthError('sessionChange');
+    if (!session.privateFiles && !allowWorkspaceFiles) throw new ChatFileAccessUnconfirmed();
     return connection.uploadAttachment(workspace, target, file, signal);
   }
 
