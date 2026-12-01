@@ -102,6 +102,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
     // A change in page membership invalidates the previous parent check.
   }, [compose, anchor, parentOutsidePage, connection, workspace, issueId, refreshDiscussion, refreshIssue, expectedProject]);
   const canPreview = !!previewScope && !!comments && !snapshot.error && !scopeUnavailable;
+  const canSend = !!delivery?.submit || usesLocalContract(delivery);
+  const replyLabel = canSend ? '回复' : '预览回复';
   const discussionDenied = isAccessError(snapshot.error) || snapshot.error === 'signedOut' || snapshot.error === 'sessionChange';
   const receiptEnabled = !!delivery && canPreview && !hideDiscussion;
   const loadPending = useCallback(async () => {
@@ -224,7 +226,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         setAllDiscussions(true);
       }} />}
       {canPreview && <View style={styles.actions}>
-        <Button title="预览评论" secondary disabled={checking} ref={anchor ? undefined : previewOpener}
+        <Button title={canSend ? '写评论' : '预览评论'} secondary disabled={checking} ref={anchor ? undefined : previewOpener}
           onPress={() => { if (!recovery.current) setCompose({ view: previewView }); }} />
       </View>}
       {comments?.length === 0 && <Text style={styles.body}>
@@ -242,9 +244,9 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
             label={comment.parentId ? '回复' : '评论'} target={comment.id === thread}
             anchorRef={comment.id === thread ? setTargetNode : undefined}
             onLayout={comment.id === thread ? focusTarget : undefined}
-            renderFooterAction={canPreview ? (summary) => <Button title="预览回复" icon={Reply} secondary disabled={checking}
+            renderFooterAction={canPreview ? (summary) => <Button title={replyLabel} icon={Reply} secondary disabled={checking}
               ref={anchor?.id === comment.id ? previewOpener : undefined}
-              accessibilityLabel={`预览回复 · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
+              accessibilityLabel={`${replyLabel} · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
               onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} /> : undefined} />}
         </View>;
       })}

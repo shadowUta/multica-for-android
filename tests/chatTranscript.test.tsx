@@ -75,7 +75,7 @@ test.each([true, false])('a temporary read error during upload keeps the verifie
   const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>(), retry: jest.fn<Delivery['retry']>() };
   const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValue([{ ...file, id: 'native-stage' }]);
   const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
-  const view = (canSend: boolean) => <ChatComposer delivery={delivery} canSend={canSend}
+  const view = (canSend: boolean) => <ChatComposer delivery={delivery} canSend={canSend} privateFiles
     active archived={false} shortKeyboard={false} afterSent={() => {}} afterReconcile={() => {}} />;
   try {
     const app = render(view(true));
@@ -116,11 +116,15 @@ test('a multi-file retry keeps successful uploads and submits only one message',
     fireEvent.press(await app.findByRole('button', { name: '选择聊天附件' }));
     await app.findByText('1.txt');
     fireEvent.press(app.getByRole('button', { name: '发送消息' }));
+    await app.findByText(/其他工作区成员可能读取/);
+    expect(upload).not.toHaveBeenCalled();
+    fireEvent.press(app.getByRole('button', { name: '确认发送这些文件' }));
     await app.findByText(/1.txt 上传未确认/);
     expect(submit).not.toHaveBeenCalled();
     fireEvent.press(app.getByRole('button', { name: '选择聊天附件' }));
     await app.findByText('1.txt');
     fireEvent.press(app.getByRole('button', { name: '发送消息' }));
+    fireEvent.press(await app.findByRole('button', { name: '确认发送这些文件' }));
     await app.findByText('消息已发送。');
     expect(upload.mock.calls.map(([file]) => file.id)).toEqual(['local-0', 'local-1', 'local-1']);
     expect(submit).toHaveBeenCalledTimes(1);
@@ -139,6 +143,8 @@ test('selecting a chat file leaves it local until send, binds the uploaded ID on
     expect(upload).not.toHaveBeenCalled();
     const send = app.getByRole('button', { name: '发送消息' });
     await act(async () => { fireEvent.press(send); fireEvent.press(send); });
+    expect(upload).not.toHaveBeenCalled();
+    await press('确认发送这些文件');
     await app.findByText('消息已发送。');
     expect(upload).toHaveBeenCalledTimes(1);
     expect(discard).toHaveBeenCalledTimes(1);

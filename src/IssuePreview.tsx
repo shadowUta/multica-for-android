@@ -368,7 +368,8 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
             {local && draftPending && <Text style={styles.notice}>此草稿已有待核对记录。请在讨论中按原编号核对。</Text>}
           </>}
           {deliveryNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{deliveryNotice}</Text>}
-          <Button title={busy ? '正在读取预览…' : '查看预览'} disabled={!ready || (local && draftPending)} onPress={() => void runPreview()} />
+          <Button title={busy ? '正在读取预览…' : '查看预览'} secondary={!!result && !stale}
+            disabled={!ready || (local && draftPending)} onPress={() => void runPreview()} />
           {(error || stale) && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
             {error || '议题已更新，请核对后重新预览。'}
           </Text>}

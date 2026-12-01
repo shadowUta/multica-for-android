@@ -12,6 +12,7 @@ import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, Them
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
 import { WorkspaceDocuments, type DocumentNavigation } from './WorkspaceDocuments';
 import { WorkspaceAutomations } from './WorkspaceAutomations';
+import { WorkspaceAdministration, type AdministrationHandle } from './WorkspaceAdministration';
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { workspaceCommentSubmit } from './commentDelivery';
 import { dispatchKey } from './dispatch';
@@ -25,6 +26,7 @@ import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
 import { getProject } from './projects';
 import { useWorkspaceRealtime } from './realtime';
+import { useWorkspaceNotifications, WorkspaceNotificationSetting } from './WorkspaceNotifications';
 import type { SessionStorage } from './session';
 import { TeamScreen, type TeamPage, type TeamVisit } from './TeamScreen';
 import { isAccessError, useRead } from './useRead';
@@ -89,11 +91,12 @@ type WorkspaceActions = {
 
 function WorkspaceHub({
   workspace, origin, connection, userId, storageFor, chatAccess, navigation, scope, showingWorkspace, ref, onHeader,
-  fontScale, contentWidth, splitWidth, invalidation, onInvalidate,
+  fontScale, contentWidth, splitWidth, invalidation, onInvalidate, notificationSetting,
 }: {
   workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
   navigation?: WorkspaceNavigation; scope: string; showingWorkspace: boolean; chatAccess: WorkspaceChatAccess;
   ref: Ref<WorkspaceActions>; onHeader: (header: WorkspaceHeader) => void;
+  notificationSetting: ReactNode;
   fontScale: number; contentWidth: number; splitWidth: number; invalidation: number; onInvalidate: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -102,6 +105,7 @@ function WorkspaceHub({
   const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
   const documentNavigation = useRef<DocumentNavigation>(null);
   const automationNavigation = useRef<{ back: () => boolean }>(null);
+  const adminNavigation = useRef<AdministrationHandle>(null);
   const [personalVisited, setPersonalVisited] = useState(() => ({ inbox: tab === 'inbox', chat: tab === 'chat' }));
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
@@ -223,6 +227,7 @@ function WorkspaceHub({
     if (dispatching || createBusy) return true;
     if (tab === 'docs' && documentNavigation.current?.back()) return true;
     if (tab === 'automations' && automationNavigation.current?.back()) return true;
+    if (tab === 'administration' && adminNavigation.current?.back()) return true;
     if (creating) {
       Keyboard.dismiss();
       setCreating(false);
@@ -394,7 +399,8 @@ function WorkspaceHub({
     teamPage?.kind === 'agent' ? 'agent:' + teamPage.scope.agentId :
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const chat = tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
-  const pageTitle = creating ? '新建议题' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' : tab === 'projects' ? '项目' :
+  const pageTitle = creating ? '新建议题' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
+    tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
     tab === 'chat' ? chatSession ? chat?.title ?? '会话消息' : '聊天' :
@@ -430,9 +436,11 @@ function WorkspaceHub({
         accessibilityElementsHidden={!showingWorkspace || creating}
         importantForAccessibility={!showingWorkspace || creating ? 'no-hide-descendants' : 'auto'}>
         {tab === 'docs' && <WorkspaceDocuments ref={documentNavigation} workspace={workspace} connection={connection} userId={userId}
-          origin={origin} invalidation={invalidation} />}
+            origin={origin} invalidation={invalidation} storageFor={storageFor} />}
         {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
           origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
+        {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
+          userId={userId} origin={origin} invalidation={invalidation} />}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
           invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
@@ -507,7 +515,7 @@ function WorkspaceHub({
         {split && !issueId && projectAvailable && <View style={styles.emptyDetail}>
           <Text style={styles.body}>选择议题以查看详情</Text>
         </View>}
-        {personalVisited.inbox && <InboxScreen workspace={workspace} connection={connection} userId={userId}
+        {personalVisited.inbox && <InboxScreen workspace={workspace} connection={connection} userId={userId} notificationSetting={notificationSetting}
           invalidation={invalidation} fontScale={fontScale} visible={tab === 'inbox' && !issueId} onIssue={(notification) => {
             if (!notification.issueId) return;
             openIssue(notification.issueId, notification.projectId);
@@ -575,6 +583,11 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   [selectedId, selectedSlug, selectedName]);
   const onInvalidate = useCallback(() => setInvalidation((value) => value + 1), []);
   useWorkspaceRealtime(connection, origin, activeWorkspace?.slug ?? '', onInvalidate);
+  const notifications = useWorkspaceNotifications(connection, origin, activeWorkspace, userId, () => {
+    resumeWorkspace();
+    workspaceActions.current?.navigate('inbox');
+    onInvalidate();
+  });
 
   useEffect(() => {
     if (navigation?.selected !== undefined) return;
@@ -725,7 +738,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
           </>}>
           {pageContent}
           {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope}
-            showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader}
+            showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader} notificationSetting={<WorkspaceNotificationSetting state={notifications} />}
             workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
             storageFor={storageFor} chatAccess={chatAccess(activeWorkspace.id)} navigation={navigation} fontScale={fontScale}
             contentWidth={usableWidth - (layout.docked ? sidebarWidth : 0)} splitWidth={splitWidth}

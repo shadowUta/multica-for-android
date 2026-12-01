@@ -1,0 +1,408 @@
+{
+  "upstream": "0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f",
+  "build": "Go 1.26.11 windows/amd64, -tags oss, main HTTP listener bound to 127.0.0.1",
+  "serverSHA256": "c3a84d3f7138f008a9885c672b78a3f569254908369e2090548093942e8b37f9",
+  "database": "PostgreSQL 17.12, fresh authenticated cluster",
+  "origin": "http://127.0.0.1:19647",
+  "requests": [
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/auth/send-code",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/auth/verify-code",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/workspaces",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/pull-requests",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/quick-actions",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/quick-actions",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/quick-actions/:id/render",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/quick-actions/:id/render",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/quick-actions/:id/run",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/quick-actions",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/quick-actions",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/quick-actions/:id/render",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/quick-actions/:id/render",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/quick-actions/:id/run",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/wakeups",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "PATCH",
+      "path": "/api/issues/:id/wakeups/:id/instruction",
+      "status": 204
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/wakeups/:id/disable",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/wakeups/:id/enable",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/issues/:id/wakeups/:id/trigger",
+      "status": 204
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups/:id/runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/wakeups",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/autopilots",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "PATCH",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "PATCH",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/autopilots/:id/trigger",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/autopilots/:id/trigger",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id/runs?limit=20&offset=0",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/autopilots/:id/triggers",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks/autopilots/[redacted]",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id/deliveries?limit=20&offset=0",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/autopilots/:id/deliveries/:id/replay",
+      "status": 202
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/autopilots/:id/deliveries/:id/replay",
+      "status": 202
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/autopilots/:id/deliveries?limit=20&offset=0",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/doc-folders",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/docs",
+      "status": 201
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/docs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/docs/:id?flush=true",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "PATCH",
+      "path": "/api/docs/:id",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "PATCH",
+      "path": "/api/docs/:id",
+      "status": 409
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/docs/:id/edits",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/docs/:id?flush=true",
+      "status": 200
+    }
+  ],
+  "checks": {
+    "linkedPR": {
+      "passed": true,
+      "linked": 2,
+      "currentGitLabChecks": "failed",
+      "githubSnapshot": "unavailable"
+    },
+    "plainQuickAction": {
+      "passed": true,
+      "commentDelta": 1,
+      "taskDelta": 0,
+      "outcomes": []
+    },
+    "targetQuickAction": {
+      "passed": true,
+      "commentDelta": 1,
+      "taskDelta": 1,
+      "outcomes": [
+        "queued"
+      ]
+    },
+    "issueWakeup": {
+      "passed": true,
+      "edited": true,
+      "disabled": true,
+      "reenabled": true,
+      "manualTrigger": 204,
+      "history": [
+        "queued"
+      ],
+      "taskDelta": 1
+    },
+    "autopilot": {
+      "passed": true,
+      "manual": "running",
+      "manualHistory": 1,
+      "replay": "dispatched",
+      "deliveries": 2,
+      "repeatedManualAndReplayKeys": true,
+      "immediateTaskDelta": 3
+    },
+    "documents": {
+      "passed": true,
+      "tree": true,
+      "revisionGuard": 409,
+      "wholeRevision": 2,
+      "targetedRevision": 3
+    }
+  },
+  "counts": {
+    "queue": 5
+  }
+}

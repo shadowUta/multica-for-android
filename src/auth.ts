@@ -263,7 +263,8 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         const kind = httpFailure(status);
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
-        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') ||
+        const taskCommand = method === 'POST' && /^\/api\/tasks\/[A-Za-z0-9_-]+\/(cancel|rerun)$/.test(path);
+        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || taskCommand ||
              threadNotFound || commentReceipt || commentPost || keyedAutopilot || localIssueRequest || chatSubmission) &&
             status >= 400 && status < 500) {
           let body: unknown;
