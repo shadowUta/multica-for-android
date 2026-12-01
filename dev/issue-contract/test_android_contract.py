@@ -150,6 +150,24 @@ class AndroidContractTest(AndroidFixtureCase):
         self.assertEqual(self.admin("ledger")["totals"],
                          {"seed_comments": 1, "submitted_comments": 0, "receipts": 0, "queue": 0, "issue_revision": 1})
 
+    def test_read_then_bodyless_confirm_reuse_one_tls_connection(self):
+        self.enable_transitions()
+        operation = self.post(TRANSITIONS + "preview", {"kind": "transition", "target": "review"})[1]["operation"]
+        headers = {"X-Workspace-Slug": SLUG, "Authorization": "Bearer " + self.token}
+        conn = http.client.HTTPSConnection("127.0.0.1", self.server.server_port, context=self.context, timeout=3)
+        self.addCleanup(conn.close)
+        conn.request("GET", ISSUE_API + "/comments?recent=1", headers=headers)
+        reply = conn.getresponse()
+        self.assertEqual((reply.version, reply.status), (11, 200))
+        reply.read()
+        live_socket = conn.sock
+        self.assertIsNotNone(live_socket)
+        conn.request("POST", TRANSITIONS + "confirm/" + operation, headers=headers)
+        confirmed = conn.getresponse()
+        self.assertIs(conn.sock, live_socket)
+        self.assertIsNone(confirmed.getheader("X-Multica-Next-Before"))
+        self.assertEqual((confirmed.status, json.load(confirmed)["operation"]), (201, operation))
+
     def test_transitions_readback_replay_and_queue_intent(self):
         self.enable_transitions()
         statuses = self.get("/api/issue-statuses")[1]["statuses"]

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { AuthError } from '../src/auth.ts';
-import { makeChatDelivery, messageWithFile } from '../src/chatDelivery.ts';
+import { displayChatBody, makeChatDelivery, messageWithFile } from '../src/chatDelivery.ts';
 import type { WorkspaceConnection } from '../src/workspaces.ts';
 
 const origin = 'https://127.0.0.1:19485';
@@ -71,6 +71,11 @@ test('file-only sends require a nonempty safe Markdown reference and honor the a
   const content = messageWithFile('', file);
   assert.equal(content, `[report \\[final\\].txt](/api/attachments/${second}/download)`);
   assert.equal(messageWithFile('  Delivery  ', file), 'Delivery\n\n' + content);
+  const message = { role: 'user', kind: '', attachments: [file], content };
+  assert.equal(displayChatBody(message), '');
+  assert.equal(displayChatBody({ ...message, content: 'Delivery\n\n' + content }), 'Delivery');
+  assert.equal(displayChatBody({ ...message, attachments: [] }), content);
+  assert.equal(displayChatBody({ ...message, content: 'Read ' + content }), 'Read ' + content);
   setAnswer(() => ({ ...accepted, attachment_ids: [] }));
   assert.equal(await make().submit({ ...submission(content), attachmentIds: [second] }), 'attachmentsMissing');
   assert.deepEqual(posted, [{ content, submission_id: first, attachment_ids: [second] }]);

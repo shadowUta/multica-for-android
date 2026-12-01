@@ -234,16 +234,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         try:
+            if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                raise Failure(400, "unsupported_transfer_encoding")
             length = int(self.headers.get("Content-Length", 0))
             if length < 0 or length > 65536:
+                self.close_connection = True
                 raise Failure(413, "body_too_large")
-            body = json.loads(self.rfile.read(length)) if length else {}
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                self.close_connection = True
+                raise Failure(400, "incomplete_body")
+            body = json.loads(raw) if raw else {}
             if not isinstance(body, dict):
                 raise Failure(400, "json_object_required")
             status, result = self.process(body, length)
         except Failure as error:
             status, result = error.status, {"error": error.reason}
         except (ValueError, UnicodeError, RecursionError):
+            self.close_connection = True
             status, result = 400, {"error": "invalid_body"}
         except sqlite3.Error:
             status, result = 503, {"error": "database_unavailable"}

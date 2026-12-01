@@ -7,7 +7,7 @@ import { AuthError } from './auth';
 import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
 import { ChatComposer } from './ChatComposer';
 import { AttachmentActions } from './AttachmentActions';
-import { allowsChatDelivery, makeChatDelivery } from './chatDelivery';
+import { allowsChatDelivery, displayChatBody, makeChatDelivery } from './chatDelivery';
 import type { SessionStorage } from './session';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { IssueDetailScroll, ReadingRow, type ReadingPlace } from './IssueDetailScroll';
@@ -382,10 +382,10 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
       {data.messages.map((message) => {
         const own = message.role === 'user';
         const role = own ? '你' : message.role === 'assistant' ? '智能体' : message.role;
+        const body = displayChatBody(message);
         return <ReadingRow key={message.id} id={message.id} style={[styles.chatEntry, own && styles.chatOwnEntry]}>
           <MessageMetadata author={role} createdAt={message.createdAt} />
-          <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息"
-            source={message.kind === 'wakeup' ? '定时唤起' : message.kind === 'no_response' ? message.content || '未收到回复' : message.content} />
+          {!!body && <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息" source={body} />}
           {message.attachments.map(file => <AttachmentActions key={file.id} file={file} connection={connection}
             workspace={workspace} disabled={!!error} onAccessLost={refresh} verify={async () => {
               const checked = await readPage(cursor);

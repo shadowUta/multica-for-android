@@ -19,7 +19,8 @@ function setup(pending = false, files = false) {
   const file = { id: '93000000-0000-4000-8000-000000000006', name: 'labels.txt', mime: 'text/plain', size: 3 };
   let fileVisible = true;
   const message = (i: number) => ({ id: 'm' + i, chat_session_id: sessionId,
-    role: 'assistant', content: '展签 ' + i, created_at: stamp,
+    role: files && i === 20 ? 'user' : 'assistant',
+    content: files && i === 20 ? `[labels.txt](/api/attachments/${file.id}/download)` : '展签 ' + i, created_at: stamp,
     attachments: files && fileVisible && i === 20 ? [{ id: file.id, workspace_id: workspace.id, chat_session_id: sessionId,
       chat_message_id: 'm20', filename: file.name, content_type: file.mime, size_bytes: file.size }] : [] });
   let firstLatestMessage = 1;
@@ -81,6 +82,7 @@ test('selecting a chat file leaves it local until send, binds the uploaded ID on
     expect(posts).toHaveLength(1);
     expect(posts[0][3]).toMatchObject({ content: `[labels.txt](/api/attachments/${file.id}/download)`, attachment_ids: [file.id] });
     await app.findByRole('button', { name: '下载附件 labels.txt' });
+    expect(app.queryByText(new RegExp('/api/attachments/' + file.id + '/download'))).toBeNull();
     hideFile();
     await press('打开附件 labels.txt');
     await waitFor(() => expect(app.queryByRole('button', { name: '打开附件 labels.txt' })).toBeNull());

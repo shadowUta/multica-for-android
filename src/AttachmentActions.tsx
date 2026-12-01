@@ -1,5 +1,5 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Image, Modal, ScrollView, View } from 'react-native';
+import { Alert, Image, Modal, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type StagedAttachment } from './auth';
 import { clearViewedAttachmentCache } from './attachmentFileTransport';
@@ -32,6 +32,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   disabled?: boolean; onAccessLost?: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
+  const { height } = useWindowDimensions();
   const [preview, setPreview] = useState<Preview>();
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
@@ -153,8 +154,12 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
           <View style={styles.actions}><Button title="关闭附件预览" secondary onPress={closePreview} /></View>
           <Text accessibilityRole="header" style={styles.detailTitle}>附件预览 · {file.name}</Text>
           {'text' in preview ? <Text selectable style={styles.prose}>{preview.text || '空文件'}</Text> :
-            <Image accessibilityLabel={file.name} resizeMode="contain" source={{ uri: preview.image }}
-              style={{ width: '100%', aspectRatio: preview.ratio, maxHeight: 760 }} />}
+            <Image accessibilityLabel={file.name} resizeMethod="resize" resizeMode="contain" source={{ uri: preview.image }}
+              style={{ width: '100%', aspectRatio: preview.ratio, maxHeight: Math.min(760, height * 0.72) }}
+              onError={() => {
+                closePreview();
+                setError('图片无法解码。可下载文件后查看。');
+              }} />}
         </ScrollView>
       </SafeAreaView>
     </Modal>}
