@@ -274,7 +274,7 @@ export function IssueScreen({
           当前指派 {devices?.agents.find((agent) => agent.id === issue.assigneeId)?.name || issue.assigneeId}
         </Text>}
         {!runId && !!issue.description && <View style={styles.detailBody}>
-          <ReadingBody source={issue.description} />
+            <ReadingBody source={issue.description} item={`description:${issue.id}`} label="议题正文" />
         </View>}
       </View>}
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
@@ -448,8 +448,7 @@ function IssueRuns({
 
   return (
     <View style={runId ? styles.field : styles.detailSection}>
-      {!runId && <Text accessibilityRole="header" style={styles.name}>运行历史</Text>}
-      <ReadStatus {...snapshot} label="运行历史" onRefresh={() => void snapshot.refresh()} />
+      <ReadStatus {...snapshot} heading={runId ? undefined : '运行历史'} label="运行历史" onRefresh={() => void snapshot.refresh()} />
       {runId ? run ? (
         <RunDetails key={run.id} run={run} selectedRuntimeId={
           candidate?.run.id === run.id ? candidate.selectedRuntimeId ?? null : undefined

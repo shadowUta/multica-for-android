@@ -309,7 +309,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
     else close();
   }}>
     <SafeAreaView style={styles.root} accessibilityViewIsModal>
-      <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled">
         <View style={styles.actions}><Button title={draftState === 'saveError' ? '放弃未保存的修改并关闭' : '关闭预览'} secondary disabled={closingDisabled} ref={closeButton} onPress={close} /></View>
         <Text accessibilityRole="header" style={styles.name}>{title}</Text>
         <Text style={styles.body}>{canSend
