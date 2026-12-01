@@ -38,13 +38,13 @@ function errorMessage(error: unknown) {
   return '无法打开或保存此文件。请检查目标位置或可用的查看应用。';
 }
 
-export function AttachmentActions({ file, connection, workspace, verify, disabled, onAccessLost }: {
+export function AttachmentActions({ file, connection, workspace, verify, disabled, onAccessLost, fontScale }: {
   file: IssueAttachment; connection: WorkspaceConnection; workspace: WorkspaceScope; verify: () => Promise<void>;
-  disabled?: boolean; onAccessLost?: () => void;
+  disabled?: boolean; onAccessLost?: () => void; fontScale?: number;
 }) {
   const { styles } = useContext(ThemeContext);
-  const { height, width, fontScale } = useWindowDimensions();
-  const stacked = width / Math.max(1, fontScale) < 270;
+  const { height, width, fontScale: windowScale } = useWindowDimensions();
+  const stacked = width / Math.max(1, fontScale ?? windowScale) < 270;
   const [preview, setPreview] = useState<Preview>();
   const [result, setResult] = useState('');
   const [error, setError] = useState('');

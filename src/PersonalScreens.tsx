@@ -386,7 +386,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
         return <ReadingRow key={message.id} id={message.id} style={[styles.chatEntry, own && styles.chatOwnEntry]}>
           <MessageMetadata author={role} createdAt={message.createdAt} />
           {!!body && <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息" source={body} />}
-          {message.attachments.map(file => <AttachmentActions key={file.id} file={file} connection={connection}
+          {message.attachments.map(file => <AttachmentActions key={file.id} file={file} connection={connection} fontScale={fontScale}
             workspace={workspace} disabled={!!error} onAccessLost={refresh} verify={async () => {
               const checked = await readPage(cursor);
               const permissionNow = access.snapshot().get(sessionId);

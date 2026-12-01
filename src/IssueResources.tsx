@@ -10,7 +10,7 @@ import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 type Props = {
-  workspace: Workspace; connection: WorkspaceConnection; invalidation: number; issue: Issue; disabled: boolean; userId?: string;
+  workspace: Workspace; connection: WorkspaceConnection; invalidation: number; issue: Issue; disabled: boolean; userId?: string; fontScale?: number;
   refreshIssue: () => Promise<Issue>; onIssue: (id: string, projectId: string | null) => void;
 };
 
@@ -18,7 +18,7 @@ function sameAttachment(a: IssueAttachment, b: IssueAttachment) {
   return a.id === b.id && a.size === b.size && a.name === b.name && a.mime === b.mime;
 }
 
-export function IssueResources({ workspace, connection, invalidation, issue, disabled, refreshIssue, onIssue, userId }: Props) {
+export function IssueResources({ workspace, connection, invalidation, issue, disabled, refreshIssue, onIssue, userId, fontScale }: Props) {
   const { styles } = useContext(ThemeContext);
   const { id, projectId } = issue;
   const scope = useRef({ mounted: false, disabled });
@@ -98,7 +98,7 @@ export function IssueResources({ workspace, connection, invalidation, issue, dis
       {userId && !attachments.error && connection.canUploadAttachment?.(workspace, { kind: 'issue', id }) &&
         <IssueAttachmentUpload connection={connection} workspace={workspace} userId={userId} issueId={id}
           identifier={issue.identifier} verify={verifyIssue} refresh={attachments.refresh} disabled={disabled} />}
-      {!attachments.error && attachments.data?.map(file => <AttachmentActions key={file.id} file={file}
+      {!attachments.error && attachments.data?.map(file => <AttachmentActions key={file.id} file={file} fontScale={fontScale}
         connection={connection} workspace={workspace} verify={() => verifyFile(file)}
         onAccessLost={() => { setResult('当前账号无权打开，或资源已移除。'); void attachments.refresh(); }}
         disabled={disabled || busy} />)}
