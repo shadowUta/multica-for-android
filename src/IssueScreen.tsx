@@ -6,6 +6,7 @@ import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } f
 import { AppState, Keyboard, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import type { CommentDelivery } from './commentDelivery';
+import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
@@ -204,7 +205,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
-  openCommentStorage, getRunPlace,
+  openCommentStorage, statusDelivery, getRunPlace,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -279,12 +280,13 @@ export function IssueScreen({
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {discussionAnchor && discussion}
       {canOpenPreview && <View style={styles.actions} testID="issue-actions">
-        {previewScope && <Button title="预览状态流转" secondary icon={GitBranch} ref={statusOpener} onPress={() => setStatusPreview(previewView)} />}
+        {previewScope && <Button title={statusDelivery ? '更改议题状态' : '预览状态流转'} secondary icon={GitBranch} ref={statusOpener} onPress={() => setStatusPreview(previewView)} />}
         {resources && <Button title={resources.open ? '收起附件与关联' : '附件与关联'} secondary icon={Paperclip}
           expanded={resources.open} disabled={resources.disabled} onPress={resources.toggle} />}
       </View>}
       {canOpenPreview && previewScope && statusPreview === previewView && <IssuePreview action={{ kind: 'status' }}
-        scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)} />}
+        scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)}
+        statusDelivery={statusDelivery} onStatusChanged={onInvalidate} />}
       {canOpenPreview && issue && resources?.open && <IssueResources key={`${issue.id}:${issue.projectId ?? ''}`}
         workspace={workspace} connection={connection} invalidation={invalidation} issue={issue}
         disabled={resources.disabled} refreshIssue={readCurrentIssue} onIssue={resources.onIssue} />}
@@ -310,6 +312,7 @@ type IssueScreenProps = {
   projectId?: string | null; projectError?: AuthError['kind'];
   discussionAnchor?: string;
   openCommentStorage?: (projectId: string | null) => Pick<CommentDelivery, 'origin' | 'key' | 'storage' | 'submit'>;
+  statusDelivery?: StatusDelivery;
   resources?: {
     open: boolean; disabled: boolean; toggle: () => void;
     onIssue: (id: string, projectId: string | null) => void;

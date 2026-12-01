@@ -13,6 +13,7 @@ import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } fr
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { allowsCommentReceipts, allowsLocalCommentContract } from './commentDeployment';
 import { dispatchKey } from './dispatch';
+import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
 import { IssueDetailScroll, type ReadingPlace } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
@@ -137,6 +138,11 @@ function WorkspaceHub({
   const searchVisible = tab === 'search' && !issueId;
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
+  const statusDelivery = useMemo<StatusDelivery | undefined>(() => {
+    const key = 'transition.' + storageKey;
+    const delivery = { origin, workspace, connection, userId, issueId, key, storage: storageFor(key) };
+    return localStatusEnabled(delivery) ? delivery : undefined;
+  }, [origin, workspace, connection, userId, issueId, storageKey, storageFor]);
   const openCommentStorage = useCallback((projectId: string | null) => {
     const key = 'comment.' + dispatchKey(origin, userId, workspace.id, JSON.stringify([issueId, projectId]));
     return { origin, key, storage: storageFor(key) };
@@ -473,6 +479,7 @@ function WorkspaceHub({
               runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
               invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
+              statusDelivery={statusDelivery}
               openCommentStorage={allowsCommentReceipts(origin, workspace.id) || allowsLocalCommentContract(origin, workspace.id, issueId) ? openCommentStorage : undefined}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
               discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}
