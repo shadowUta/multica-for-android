@@ -329,7 +329,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
     return () => onHeader?.();
   }, [sessionId, title, status, error, refresh, onHeader]);
   const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => access.deny(sessionId, kind), [access, sessionId]);
-  const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id, sessionId)
+  const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(workspace.id, sessionId)
     ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }) : undefined,
   [origin, storageFor, workspace, userId, sessionId, connection, onViewDenied]);
   const next = data?.next;

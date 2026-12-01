@@ -2,7 +2,7 @@ import { allowsLocalIssueRequest, isLocalCommentOrigin } from './commentDeployme
 import { allowsAttachmentUpload, type AttachmentTarget } from './attachmentPolicy.ts';
 
 export type User = { id: string; name: string; email: string };
-type Method = 'GET' | 'POST' | 'PUT';
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 const chatMessagesPath = /^\/api\/chat\/sessions\/[a-f0-9-]+\/messages$/;
 type Options = {
   method: Method;
@@ -274,6 +274,10 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         throw new AuthError(kind);
       }
       if (chatSubmission && response.status !== 201) throw new AuthError('protocol');
+      if (response.status === 204) {
+        options.readHeaders?.(response.headers);
+        return null;
+      }
       let body: string;
       try {
         body = await response.text();
@@ -295,7 +299,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   return {
     async uploadAttachment(origin: string, token: string, workspace: { id: string; slug: string }, userId: string,
       target: AttachmentTarget, file: PickedAttachment, signal: AbortSignal) {
-      if (!uploadTransport || !allowsAttachmentUpload(origin, workspace.id, target)) throw new AuthError('forbidden');
+      if (!uploadTransport || !allowsAttachmentUpload(workspace.id, target)) throw new AuthError('forbidden');
       if (!/^[a-zA-Z0-9_-]+$/.test(workspace.slug) || !file.name.trim() || !Number.isSafeInteger(file.size) ||
           file.size < 0 || file.size > attachmentSizeLimit) throw new AuthError('request');
       if (signal.aborted) throw new AuthError('sessionChange');
