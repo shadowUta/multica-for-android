@@ -42,19 +42,25 @@ function fileReference(file: { id: string; name: string }) {
 }
 
 export function messageWithFile(draft: string, file: { id: string; name: string }) {
-  if (!uuid.test(file.id)) throw new AuthError('protocol');
-  return [draft.trim(), fileReference(file)].filter(Boolean).join('\n\n');
+  return messageWithFiles(draft, [file]);
+}
+
+export function messageWithFiles(draft: string, files: { id: string; name: string }[]) {
+  if (!validIds(files.map(file => file.id))) throw new AuthError('protocol');
+  return [draft.trim(), ...files.map(fileReference)].filter(Boolean).join('\n\n');
 }
 
 export function displayChatBody(message: { role: string; kind: string; content: string; attachments: { id: string; name: string }[] }) {
   if (message.kind === 'wakeup') return '定时唤起';
   if (message.kind === 'no_response') return message.content || '未收到回复';
-  const file = message.attachments[0];
-  if (message.role === 'user' && file && message.attachments.length === 1 && uuid.test(file.id)) {
-    const link = fileReference(file);
-    if (message.content === link) return '';
-    const suffix = '\n\n' + link;
-    if (message.content.endsWith(suffix)) return message.content.slice(0, -suffix.length);
+  if (message.role !== 'user' || !message.attachments.length) return message.content;
+  const links = new Set(message.attachments.filter(file => uuid.test(file.id)).map(fileReference));
+  const parts = message.content.split('\n\n');
+  const tail = parts.slice(-links.size);
+  // The server may return attachments in a different order from the submitted message.
+  if (links.size === message.attachments.length && tail.length === links.size &&
+      new Set(tail).size === links.size && tail.every(part => links.has(part))) {
+    return parts.slice(0, -links.size).join('\n\n');
   }
   return message.content;
 }

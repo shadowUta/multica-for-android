@@ -73,7 +73,7 @@ test.each([true, false])('a temporary read error during upload keeps the verifie
   }));
   const submit = jest.fn<Delivery['submit']>().mockResolvedValue('sent');
   const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>() };
-  const choose = jest.spyOn(picker, 'pickAttachment').mockResolvedValue({ ...file, id: 'native-stage' });
+  const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValue([{ ...file, id: 'native-stage' }]);
   const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
   const view = (canSend: boolean) => <ChatComposer delivery={delivery} canSend={canSend}
     active archived={false} shortKeyboard={false} afterSent={() => {}} afterReconcile={() => {}} />;
@@ -100,9 +100,37 @@ test.each([true, false])('a temporary read error during upload keeps the verifie
   } finally { choose.mockRestore(); discard.mockRestore(); }
 });
 
+test('a multi-file retry keeps successful uploads and submits only one message', async () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002'];
+  const files = ids.map((_, index) => ({ id: 'local-' + index, name: index + '.txt', mime: 'text/plain', size: 2 }));
+  type Delivery = ReturnType<typeof makeChatDelivery>;
+  const upload = jest.fn<Delivery['upload']>()
+    .mockResolvedValueOnce({ ...files[0], id: ids[0] }).mockRejectedValueOnce(new AuthError('network'))
+    .mockResolvedValueOnce({ ...files[1], id: ids[1] });
+  const submit = jest.fn<Delivery['submit']>().mockResolvedValue('sent');
+  const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>() };
+  const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValueOnce(files).mockResolvedValueOnce([files[1]]);
+  const app = render(<ChatComposer delivery={delivery} active archived={false} canSend shortKeyboard={false}
+    afterSent={() => {}} afterReconcile={() => {}} />);
+  try {
+    fireEvent.press(await app.findByRole('button', { name: '选择聊天附件' }));
+    await app.findByText('1.txt');
+    fireEvent.press(app.getByRole('button', { name: '发送消息' }));
+    await app.findByText(/1.txt 上传未确认/);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.press(app.getByRole('button', { name: '选择聊天附件' }));
+    await app.findByText('1.txt');
+    fireEvent.press(app.getByRole('button', { name: '发送消息' }));
+    await app.findByText('消息已发送。');
+    expect(upload.mock.calls.map(([file]) => file.id)).toEqual(['local-0', 'local-1', 'local-1']);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0][0].attachmentIds).toEqual(ids);
+  } finally { choose.mockRestore(); }
+});
+
 test('selecting a chat file leaves it local until send, binds the uploaded ID once, and checks incoming files against their message', async () => {
   const { app, press, request, file, upload, download, hideFile } = setup(false, true);
-  const choose = jest.spyOn(picker, 'pickAttachment').mockResolvedValue({ ...file, id: 'native-stage' });
+  const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValue([{ ...file, id: 'native-stage' }]);
   const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
   try {
     await app.findByRole('button', { name: '选择聊天附件' });

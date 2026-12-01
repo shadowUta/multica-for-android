@@ -1,7 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { attachmentSizeLimit, AuthError, type PickedAttachment } from './auth';
-import { discardAttachment, pickAttachment } from './attachmentSelection';
+import { discardAttachment, pickAttachments } from './attachmentSelection';
 import { fileSizeLabel } from './AttachmentActions';
 import { Button, Text, ThemeContext } from './controls';
 import { readPreviewMember } from './workflowPreviews';
@@ -19,19 +19,20 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
   }, [connection, workspace, userId]);
   const membership = useRead(readMember);
   const allowed = !disabled && !!membership.data && !membership.error;
-  const [selected, setSelected] = useState<PickedAttachment>();
+  const [selected, setSelected] = useState<PickedAttachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [needsReadback, setNeedsReadback] = useState(false);
-  const file = useRef<PickedAttachment | undefined>(undefined);
+  const files = useRef<PickedAttachment[]>([]);
   const task = useRef<AbortController | null>(null);
-  function clearFile() {
-    if (file.current) discardAttachment(file.current);
-    file.current = undefined;
+  function replaceFiles(next: PickedAttachment[]) {
+    for (const file of files.current) if (!next.includes(file)) discardAttachment(file);
+    files.current = next;
+    setSelected(next);
   }
   useLayoutEffect(() => {
-    setSelected(undefined); setBusy(false); setNotice(''); setNeedsReadback(false);
-    return () => { task.current?.abort(); task.current = null; clearFile(); };
+    setSelected([]); setBusy(false); setNotice(''); setNeedsReadback(false);
+    return () => { task.current?.abort(); task.current = null; files.current.forEach(discardAttachment); files.current = []; };
   }, [connection, workspace.id, userId, issueId, allowed]);
 
   async function chooseOrSend(mode: 'pick' | 'send') {
@@ -40,57 +41,64 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
     const current = () => task.current === operation && !operation.signal.aborted;
     task.current = operation;
     setBusy(true); setNotice(''); setNeedsReadback(false);
-    let transmitting = false;
+    let transmitting: PickedAttachment | undefined;
+    let sent = 0;
     try {
       if (mode === 'pick') {
-        const picked = await pickAttachment(operation.signal);
-        if (!picked) return;
-        if (!current() || picked.size > attachmentSizeLimit) {
-          discardAttachment(picked);
-          if (current()) setNotice('此文件超过 100 MiB。');
+        const picked = await pickAttachments(operation.signal);
+        if (!picked.length) return;
+        if (!current() || picked.some(file => file.size > attachmentSizeLimit) || files.current.length + picked.length > 16) {
+          picked.forEach(discardAttachment);
+          if (current()) setNotice('每次最多选择 16 个文件，单个文件不能超过 100 MiB。');
           return;
         }
-        clearFile(); file.current = picked; setSelected(picked);
+        replaceFiles([...files.current, ...picked]);
         return;
       }
-      const picked = file.current;
-      if (!picked) return;
-      await verify();
-      if (!await readMember()) throw new AuthError('forbidden');
-      if (!current()) return;
-      transmitting = true;
-      await connection.uploadAttachment(workspace, { kind: 'issue', id: issueId }, picked, operation.signal);
-      if (current()) {
-        clearFile(); setSelected(undefined); setNotice('附件已发送。');
-        void refresh().catch(() => {});
+      for (const file of files.current) {
+        await verify();
+        if (!await readMember()) throw new AuthError('forbidden');
+        if (!current()) return;
+        transmitting = file;
+        await connection.uploadAttachment(workspace, { kind: 'issue', id: issueId }, file, operation.signal);
+        if (!current()) return;
+        replaceFiles(files.current.filter(value => value !== file));
+        transmitting = undefined;
+        sent++;
       }
+      setNotice(sent === 1 ? '附件已发送。' : '已发送 ' + sent + ' 个附件。');
     } catch (failure) {
       if (!current()) return;
       if (failure instanceof AuthError && ['forbidden', 'missing', 'signedOut'].includes(failure.kind)) {
-        clearFile(); setSelected(undefined);
+        replaceFiles([]);
         setNotice('当前账号无权发送附件。'); void membership.refresh();
       } else if (transmitting) {
-        clearFile(); setSelected(undefined);
+        replaceFiles(files.current.filter(value => value !== transmitting));
         setNeedsReadback(true);
-        setNotice('暂时无法确认发送结果。请刷新附件列表，核对后再选择文件。');
-        void refresh().catch(() => {});
+        setNotice((sent ? '已发送 ' + sent + ' 个附件。' : '') + transmitting.name + ' 的发送结果待核对。剩余文件仍可发送。');
       } else {
-        setNotice(mode === 'pick' ? failure instanceof AuthError && failure.kind === 'request' ? '此文件超过 100 MiB。' :
+        setNotice(mode === 'pick' ? failure instanceof AuthError && failure.kind === 'request' ? '文件数量或大小超出可用额度。' :
           '无法读取所选文件，请检查文件或可用空间。' : '无法核对议题，恢复连接后请重试。');
       }
     } finally {
+      if (current() && (sent || transmitting)) void refresh().catch(() => {});
       if (task.current === operation) { task.current = null; setBusy(false); }
     }
   }
 
   if (!allowed) return null;
   return <View style={styles.field}>
-    {selected && <Text style={styles.body}>发送到 {identifier} · {selected.name}（{fileSizeLabel(selected.size)}）</Text>}
+    {selected.map(file => <View key={file.id} style={styles.rowMeta}>
+      <Text style={styles.body}>发送到 {identifier} · {file.name}（{fileSizeLabel(file.size)}）</Text>
+      {selected.length > 1 && <Button secondary title="移除" accessibilityLabel={'移除 ' + file.name} disabled={busy}
+        onPress={() => replaceFiles(files.current.filter(value => value !== file))} />}
+    </View>)}
     <View style={styles.actions}>
-      {selected ? <>
+      {!!selected.length && <>
         <Button title={busy ? '正在发送附件…' : '确认发送附件'} disabled={busy} onPress={() => void chooseOrSend('send')} />
-        <Button title="取消选择" secondary disabled={busy} onPress={() => { clearFile(); setSelected(undefined); }} />
-      </> : <Button title="选择附件" secondary disabled={busy} onPress={() => void chooseOrSend('pick')} />}
+        <Button title="取消选择" secondary disabled={busy} onPress={() => replaceFiles([])} />
+      </>}
+      {selected.length < 16 && <Button title={selected.length ? '继续选择附件' : '选择附件'} secondary disabled={busy} onPress={() => void chooseOrSend('pick')} />}
     </View>
     {!!notice && <Text style={styles.body} accessibilityLiveRegion="polite">{notice}</Text>}
     {needsReadback && <Button title="刷新附件列表" secondary onPress={() => void refresh().catch(() => {})} />}
