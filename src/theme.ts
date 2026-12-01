@@ -192,6 +192,8 @@ function makeTheme(colors: Palette) {
       rowMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
       attachmentRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
       attachmentName: { flexGrow: 1, flexShrink: 1, flexBasis: 160, minHeight: 48, justifyContent: 'center', gap: 4 },
+      attachmentStack: { alignItems: 'flex-start', gap: 4 },
+      stackedAttachmentName: { alignSelf: 'stretch', minHeight: 48, justifyContent: 'center', gap: 4 },
       rowCaption: { color: colors.muted, fontSize: 13, lineHeight: 18 },
       authorLabel: { color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '600', flexShrink: 1 },
       discussionEntry: {
