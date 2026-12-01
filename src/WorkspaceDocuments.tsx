@@ -30,6 +30,17 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
     [storageFor, origin, userId, workspace.id, doc]);
   const [create, setCreate] = useState<'doc' | 'folder'>();
   const [title, setTitle] = useState('');
+  const titleJournal = useMemo(() => create && storageFor
+    ? documentDrafts(storageFor, origin, userId, workspace.id, JSON.stringify(['create', create, folder])) : undefined,
+    [create, folder, origin, userId, workspace.id, storageFor]);
+  const [loadedTitle, setLoadedTitle] = useState<DocJournal>();
+  useEffect(() => {
+    let active = true;
+    if (titleJournal) void titleJournal.read().then(saved => {
+      if (active) { setTitle(saved?.kind === 'createTitle' ? saved.title : ''); setLoadedTitle(titleJournal); }
+    }, () => { if (active) setNotice('本机标题草稿读取失败，请重新打开。'); });
+    return () => { active = false; };
+  }, [titleJournal]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [discard, setDiscard] = useState(false);
@@ -56,6 +67,12 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
     writing.current = true; setBusy(true); setNotice('');
     try {
       const ref = await createDocumentItem(scope, create, title, folder);
+      if (titleJournal) {
+        try {
+          const saved = await titleJournal.read();
+          if (saved?.kind === 'createTitle' && saved.title === title) await titleJournal.write(null);
+        } catch { if (live.current) setNotice('创建成功，本机标题草稿清理失败。'); }
+      }
       if (!live.current) return;
       setCreate(undefined); setTitle('');
       await tree.refresh();
@@ -88,9 +105,18 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
       {tree.data && (!folder || group) && <>
         {create ? <View style={styles.field}>
           <Text style={styles.label}>{create === 'doc' ? '新文档标题' : '新文件夹名称'}</Text>
-          <TextInput accessibilityLabel="文档或文件夹名称" {...input} editable={!busy} value={title} onChangeText={setTitle} />
-          <Button title="确认创建" disabled={!title.trim() || busy} onPress={() => void add()} />
-          <Button secondary title="取消创建" disabled={busy} onPress={() => setCreate(undefined)} />
+          <TextInput accessibilityLabel="文档或文件夹名称" {...input} editable={!busy && (!titleJournal || titleJournal === loadedTitle)}
+            value={!titleJournal || titleJournal === loadedTitle ? title : ''} onChangeText={value => {
+              setTitle(value);
+              void titleJournal?.write(value ? { kind: 'createTitle', title: value } : null)
+                .catch(() => { if (live.current) setNotice('本机标题草稿保存失败。'); });
+            }} />
+          <Button title="确认创建" disabled={!title.trim() || busy || (!!titleJournal && titleJournal !== loadedTitle)} onPress={() => void add()} />
+          <Button secondary title="取消创建" disabled={busy} onPress={() => {
+            if (!titleJournal) { setCreate(undefined); return; }
+            void titleJournal.write(null).then(() => { if (live.current) setCreate(undefined); },
+              () => { if (live.current) setNotice('本机标题草稿清理失败。'); });
+          }} />
         </View> : <View style={styles.actions}>
           <Button secondary title="新建文档" onPress={() => { setTitle(''); setCreate('doc'); }} />
           <Button secondary title="新建文件夹" onPress={() => { setTitle(''); setCreate('folder'); }} />

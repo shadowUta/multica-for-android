@@ -88,3 +88,30 @@ test('restores body and replacement drafts after reopening only for the authoriz
   expect(view.getByLabelText('查找原文').props.value).toBe('Original');
   view.unmount();
 });
+
+test('restores new document and folder titles by directory and account after sidebar unmount', async () => {
+  const values = new Map<string, string>();
+  const storageFor = (key: string) => ({ read: async () => values.get(key) ?? null, write: async (v: string) => { values.set(key, v); } });
+  const folders = [{ id: 'parent', title: 'Parent', parent_id: null, workspace_id: 'space' }];
+  const connection = { request: async () => ({ docs: [], folders }) } as unknown as WorkspaceConnection;
+  const props = { workspace: { name: 'W', id: 'space', slug: 'w' }, connection, origin: 'https://fixture.test', userId: 'u', invalidation: 0, storageFor };
+  const enter = async (folder: boolean, kind: '文档' | '文件夹', userId = 'u') => {
+    const v = render(<WorkspaceDocuments {...props} userId={userId} />);
+    if (folder) fireEvent.press(await v.findByText('文件夹 · Parent'));
+    fireEvent.press(await v.findByText('新建' + kind));
+    await waitFor(() => expect(v.getByLabelText('文档或文件夹名称').props.editable).toBe(true));
+    return v;
+  };
+  let v = await enter(true, '文档');
+  fireEvent.changeText(v.getByLabelText('文档或文件夹名称'), 'Directory report'); v.unmount();
+  v = await enter(true, '文件夹');
+  expect(v.getByLabelText('文档或文件夹名称').props.value).toBe('');
+  fireEvent.changeText(v.getByLabelText('文档或文件夹名称'), 'Directory folder'); v.unmount();
+  for (const [parent, kind, user, title] of [
+    [false, '文档', 'u', ''], [true, '文档', 'other', ''],
+    [true, '文档', 'u', 'Directory report'], [true, '文件夹', 'u', 'Directory folder'],
+  ] as const) {
+    v = await enter(parent, kind, user);
+    expect(v.getByLabelText('文档或文件夹名称').props.value).toBe(title); v.unmount();
+  }
+});
