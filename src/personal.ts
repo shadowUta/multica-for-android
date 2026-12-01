@@ -104,10 +104,18 @@ export async function readChatPage(
   const messages = unique(rows(page.messages).map((row) => {
     if (row.chat_session_id !== sessionId || (row.workspace_id !== undefined && row.workspace_id !== workspace.id) ||
         typeof row.content !== 'string' || row.message_kind === 'onboarding_kickoff') throw new AuthError('protocol');
+    const attachments = unique(rows(row.attachments ?? []).map(file => {
+      assertWorkspace(file, workspace);
+      if (file.chat_message_id !== row.id || file.chat_session_id !== sessionId || file.issue_id != null ||
+          file.comment_id != null) throw new AuthError('protocol');
+      return { id: resourceId(file.id), name: requiredString(file.filename),
+        mime: requiredString(file.content_type), size: count(file.size_bytes) };
+    }));
     return {
       id: resourceId(row.id), role: requiredString(row.role),
       content: row.message_kind === 'wakeup' ? '' : row.content,
       kind: textField(row.message_kind), createdAt: requiredString(row.created_at),
+      attachments,
     };
   }));
   if (page.limit !== chatPageSize || typeof page.has_more !== 'boolean' || messages.length > chatPageSize ||

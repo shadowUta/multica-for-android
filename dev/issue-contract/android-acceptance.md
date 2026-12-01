@@ -73,6 +73,14 @@ python -B dev/issue-contract/android_admin.py --db $db ledger --operation $opera
 
 对于入库前断线，在操作仍有效时查回执得到 404 `no_receipt`。若议题修订或工作流已变，GET 返回 409 `preview_changed`，过期返回 409 `preview_expired`。两种结果都可以让用户重新预览并确认。已提交过的操作始终返回原回执，之后的流转和工作流编辑也可以与其区分。可复用上面的 `fault`、`role` 和 `ledger` 命令测试断线、重启与撤权。`issue_state` 显示当前状态、接手者与修订。每笔流转的 `queued_handlers` 从 SQLite 队列读取，可与原预览和成功回执对照。
 
+## 议题与私聊附件
+
+启动本地 HTTPS 服务时追加 `--attachments`。以 Alice 登录后，LOCAL-93 的「附件与关联」支持将选取的文件随 `file` 和 `issue_id` 发送至 `POST /api/upload-file`。查询 `GET /api/issues/{id}/attachments` 可以核对文件名、字节数和议题。`GET /api/attachments/{id}/download` 返回保存在 SQLite 的原始字节。夹具读取带 Content-Length 的 multipart，单文件上限为 100 MiB。该专项只允许成员上传。
+
+Alice 的私聊「附件联调」编号为 `93000000-0000-4000-8000-000000000004`，预置了一条带「回执.txt」的合成助手消息。私聊上传改用 `chat_session_id`，随后在消息提交时用 `attachment_ids` 绑定上传编号。可用 `messages/page` 检查文件与消息的关联，再通过 Android 系统文件选择器另存下载并比较 SHA-256。Bob 拥有同一工作区的成员身份，只能读取议题文件。聊天回执中的任务编号是夹具产生的合成值，测试服务没有运行时执行器。
+
+Android 服务测试覆盖非 ASCII 文件名、完整二进制与结尾换行、服务重启、访客写入限制、私聊隔离及多附件绑定回滚。接口字段以固定上游实现为依据。[文件处理](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/internal/handler/file.go) · [聊天消息](https://github.com/multica-ai/multica/blob/0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f/server/internal/handler/chat.go)
+
 ## 自动化验证
 
 ```powershell

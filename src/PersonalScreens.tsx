@@ -6,7 +6,8 @@ import { displayTime, MessageMetadata } from './MessageMetadata';
 import { AuthError } from './auth';
 import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
 import { ChatComposer } from './ChatComposer';
-import { allowsChatDelivery, makeChatDelivery } from './chatDelivery';
+import { AttachmentActions } from './AttachmentActions';
+import { allowsChatDelivery, displayChatBody, makeChatDelivery } from './chatDelivery';
 import type { SessionStorage } from './session';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { IssueDetailScroll, ReadingRow, type ReadingPlace } from './IssueDetailScroll';
@@ -328,7 +329,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
     return () => onHeader?.();
   }, [sessionId, title, status, error, refresh, onHeader]);
   const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => access.deny(sessionId, kind), [access, sessionId]);
-  const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id)
+  const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id, sessionId)
     ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }) : undefined,
   [origin, storageFor, workspace, userId, sessionId, connection, onViewDenied]);
   const next = data?.next;
@@ -381,10 +382,22 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
       {data.messages.map((message) => {
         const own = message.role === 'user';
         const role = own ? '你' : message.role === 'assistant' ? '智能体' : message.role;
+        const body = displayChatBody(message);
         return <ReadingRow key={message.id} id={message.id} style={[styles.chatEntry, own && styles.chatOwnEntry]}>
           <MessageMetadata author={role} createdAt={message.createdAt} />
-          <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息"
-            source={message.kind === 'wakeup' ? '定时唤起' : message.kind === 'no_response' ? message.content || '未收到回复' : message.content} />
+          {!!body && <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息" source={body} />}
+          {message.attachments.map(file => <AttachmentActions key={file.id} file={file} connection={connection} fontScale={fontScale}
+            workspace={workspace} disabled={!!error} onAccessLost={refresh} verify={async () => {
+              const checked = await readPage(cursor);
+              const permissionNow = access.snapshot().get(sessionId);
+              if (permissionNow?.denial || checked.version !== permissionNow?.version || checked.version !== snapshot.data?.version) {
+                throw new AuthError('forbidden');
+              }
+              const visible = checked.page.messages.find(row => row.id === message.id)?.attachments.find(item => item.id === file.id);
+              if (!visible || visible.name !== file.name || visible.mime !== file.mime || visible.size !== file.size) {
+                throw new AuthError('missing');
+              }
+            }} />)}
         </ReadingRow>;
       })}
       {cursor && <Button title="较新的消息" secondary onPress={() => changePage(pages.slice(0, -1))} />}
