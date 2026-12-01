@@ -86,6 +86,7 @@ type WorkspaceHeader = {
 type WorkspaceActions = {
   back: () => boolean;
   navigate: (tab: WorkspaceTab) => void;
+  openInbox: () => void;
   createIssue: () => void;
 };
 
@@ -295,7 +296,7 @@ function WorkspaceHub({
       setPersonalVisited({ ...personalVisited, [next]: true });
     }
     if (next === 'issues' && projectId) browseIssues('');
-    else if (next !== tab) {
+    else if (next !== tab || (next === 'inbox' && issueId)) {
       setTab(next);
       setFromSearch(false);
       setIssueScope(undefined);
@@ -419,6 +420,7 @@ function WorkspaceHub({
   useImperativeHandle(ref, () => ({
     back,
     navigate: (next) => { if (showingWorkspace || next !== tab) navigate(next); },
+    openInbox: () => navigate('inbox'),
     createIssue: () => { Keyboard.dismiss(); setCreating(true); },
   }));
   // The scoped pages can unmount as directory access changes. The shell and account form stay mounted.
@@ -440,7 +442,7 @@ function WorkspaceHub({
         {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
           origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
         {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
-          userId={userId} origin={origin} invalidation={invalidation} />}
+          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} />}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
           invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
@@ -564,6 +566,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const [workspaceVisited, setWorkspaceVisited] = useState(!accountOpen);
   const workspaceActions = useRef<WorkspaceActions>(null);
   const [workspaceHeader, setWorkspaceHeader] = useState<WorkspaceHeader>();
+  const [notificationDestination, setNotificationDestination] = useState('');
   const [selected, setSelected] = useState(navigation?.selected ?? '');
   const [invalidation, setInvalidation] = useState(0);
   const [storageError, setStorageError] = useState(false);
@@ -584,9 +587,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const onInvalidate = useCallback(() => setInvalidation((value) => value + 1), []);
   useWorkspaceRealtime(connection, origin, activeWorkspace?.slug ?? '', onInvalidate);
   const notifications = useWorkspaceNotifications(connection, origin, activeWorkspace, userId, () => {
-    resumeWorkspace();
-    workspaceActions.current?.navigate('inbox');
-    onInvalidate();
+    if (activeWorkspace) setNotificationDestination(dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug));
   });
 
   useEffect(() => {
@@ -681,6 +682,15 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
 
   const scope = activeWorkspace && dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug);
   const header = scope && workspaceHeader?.scope === scope ? workspaceHeader : undefined;
+  useEffect(() => {
+    if (!notificationDestination) return;
+    if (scope !== notificationDestination) { setNotificationDestination(''); return; }
+    if (!header || header.creating || header.dispatching || !workspaceActions.current) return;
+    resumeWorkspace();
+    workspaceActions.current.openInbox();
+    setNotificationDestination('');
+    onInvalidate();
+  }, [notificationDestination, scope, header, onInvalidate]);
   const shell = {
     layout, accountOpen, pickerOpen, onSwitch: openWorkspacePicker,
     onAccount: () => {
@@ -715,6 +725,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   return (
     <WorkspaceFontSizeContext.Provider value={resolveFontSize}>
       <View style={styles.workspaceFrame}>
+        {notificationDestination && header?.creating && <Text style={styles.body} accessibilityLiveRegion="polite">完成议题编辑后将打开收件箱提醒。</Text>}
         {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
         <NavigationShell navigation={shell} title={accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : header?.title ?? '工作区'}
           workspaceName={activeWorkspace?.name} projectName={showingWorkspace ? header?.projectName : undefined}
