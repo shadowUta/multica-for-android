@@ -1,4 +1,4 @@
-import { AuthError, httpsOrigin, type Api, type PickedAttachment, type StagedAttachment, type User } from './auth.ts';
+import { AuthError, httpsOrigin, type Api, type Method, type PickedAttachment, type StagedAttachment, type User } from './auth.ts';
 import { allowsAttachmentUpload, type AttachmentTarget } from './attachmentPolicy.ts';
 import type { WorkspaceScope } from './workspaces.ts';
 
@@ -138,13 +138,13 @@ export class PreviewSession {
       canUploadAttachment: (workspace: WorkspaceScope, target: AttachmentTarget) => {
         const session = this.saved;
         return !!session && generation === this.generation && this.current.phase === 'account' &&
-          allowsAttachmentUpload(session.origin, workspace.id, target);
+          allowsAttachmentUpload(workspace.id, target);
       },
       uploadAttachment: (workspace: WorkspaceScope, target: AttachmentTarget, file: PickedAttachment,
         signal: AbortSignal = new AbortController().signal) => withSession(({ origin, token, userId }) =>
         this.api.uploadAttachment(origin, token, workspace, userId, target, file, signal)),
       request: (
-        path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', slug?: string, body?: object,
+        path: string, method: Method = 'GET', slug?: string, body?: object,
         readHeaders?: Parameters<Api['workspaceRequest']>[6], idempotencyKey?: string,
       ) => withSession(({ origin, token }) => this.api.workspaceRequest(
         origin, token, path, method, slug, body, readHeaders, idempotencyKey,

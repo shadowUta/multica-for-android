@@ -5,7 +5,7 @@ import { AuthError } from '../src/auth.ts';
 import { displayChatBody, makeChatDelivery, messageWithFile } from '../src/chatDelivery.ts';
 import type { WorkspaceConnection } from '../src/workspaces.ts';
 
-const origin = 'https://127.0.0.1:19485';
+const origin = 'https://workspace.example.invalid';
 const workspace = { id: '42202611-2700-4000-8000-000000000042', slug: 'workspace' };
 const sessionId = '10000000-0000-4000-8000-000000000001';
 const first = '20000000-0000-4000-8000-000000000002';
@@ -25,8 +25,6 @@ const lost = new AuthError('network');
 const fail = (error: AuthError) => () => { throw error; };
 
 function testDelivery() {
-  process.env.EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN = origin;
-  process.env.EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE = workspace.id;
   const saved = new Map<string, string>();
   const posted: object[] = [];
   const denied: string[] = [];
@@ -119,7 +117,8 @@ test('writes the original scope and ID before posting once and never stores plai
   assert.deepEqual((await make().load()).map(({ id }) => id), [first]);
   assert.deepEqual(await make({ userId: 'guest' }).load(), []);
   assert.deepEqual(await make({ sessionId: second }).load(), []);
-  await assert.rejects(make({ workspace: { ...workspace, id: second } }).load(), new AuthError('forbidden'));
+  assert.deepEqual(await make({ workspace: { ...workspace, id: second } }).load(), []);
+  await assert.rejects(make({ workspace: { ...workspace, id: '../other' } }).load(), new AuthError('forbidden'));
 });
 
 test('persists the missing receipt and requires an explicit different draft with a new ID', async () => {

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makeApi, type AttachmentUploadTransport } from '../src/auth.ts';
 
-test('upload only sends to the bound lab and requires file metadata for the authenticated actor and target', async () => {
+test('upload uses the authenticated HTTPS workspace and requires file metadata for the actor and target', async () => {
   const before = process.env.EXPO_PUBLIC_LOCAL_ATTACHMENTS;
-  process.env.EXPO_PUBLIC_LOCAL_ATTACHMENTS = '1';
+  delete process.env.EXPO_PUBLIC_LOCAL_ATTACHMENTS;
   try {
-    const origin = 'https://127.0.0.1:19893';
+    const origin = 'https://workspace.example.invalid';
     const workspace = { id: '93000000-0000-4000-8000-000000000001', slug: 'lab' };
     const target = { kind: 'issue' as const, id: '93000000-0000-4000-8000-000000000002' };
     const file = { id: 'private-copy', name: '方案.txt', mime: 'text/plain', size: 72 };
@@ -25,7 +25,9 @@ test('upload only sends to the bound lab and requires file metadata for the auth
     const api = makeApi(async () => { throw new Error('unexpected HTTP transport'); }, '0.4.43', undefined, upload);
     const send = (address = origin, fileSize = file.size) => api.uploadAttachment(address, 'fixture', workspace, 'alice',
       target, { ...file, size: fileSize }, new AbortController().signal);
-    await assert.rejects(send('https://example.test'), { kind: 'forbidden' });
+    await assert.rejects(send('http://example.test'), { kind: 'address' });
+    await assert.rejects(api.uploadAttachment(origin, 'fixture', workspace, 'alice',
+      { kind: 'issue', id: '../other' }, file, new AbortController().signal), { kind: 'forbidden' });
     await assert.rejects(send(origin, 100 * 1024 * 1024 + 1), { kind: 'request' });
     assert.equal(count, 0);
     assert.deepEqual(await send(), { id: meta.id, name: file.name, size: file.size, mime: file.mime });

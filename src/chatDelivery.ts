@@ -1,5 +1,4 @@
 import { AuthError, object, type PickedAttachment } from './auth.ts';
-import { allowsAttachmentLabChat, attachmentLabSession } from './attachmentPolicy.ts';
 import { dispatchKey } from './dispatch.ts';
 import { readChatPage, readChatSession } from './personal.ts';
 import type { SessionStorage } from './session.ts';
@@ -11,12 +10,8 @@ const receiptExists = 'submission_id was already accepted with a different paylo
 const inFlight = new Set<string>();
 export const chatMessageLimit = 8_000;
 
-export function allowsChatDelivery(origin: string, workspaceId: string, sessionId?: string) {
-  if (allowsAttachmentLabChat(origin, workspaceId)) return sessionId === attachmentLabSession;
-  // A default APK has no approved write target.
-  return /^https:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) && uuid.test(workspaceId) &&
-    origin === process.env.EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN &&
-    workspaceId === process.env.EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE;
+export function allowsChatDelivery(workspaceId: string, sessionId: string) {
+  return uuid.test(workspaceId) && uuid.test(sessionId);
 }
 
 type ViewDenial = 'forbidden' | 'missing';
@@ -80,7 +75,7 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
   const target = { kind: 'chat' as const, id: sessionId };
 
   function assertAllowed() {
-    if (!allowsChatDelivery(origin, workspace.id, sessionId) || !uuid.test(sessionId)) throw new AuthError('forbidden');
+    if (!allowsChatDelivery(workspace.id, sessionId)) throw new AuthError('forbidden');
   }
 
   async function load(): Promise<ChatAttempt[]> {

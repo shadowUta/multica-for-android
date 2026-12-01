@@ -9,7 +9,7 @@ import * as picker from '../src/attachmentSelection';
 import type { WorkspaceConnection } from '../src/workspaces';
 
 function setup(pending = false, files = false) {
-  const origin = 'https://127.0.0.1:19485';
+  const origin = 'https://workspace.example.invalid';
   const workspace = { id: '42202611-2700-4000-8000-000000000042', slug: 'alpha' };
   const userId = 'member';
   const sessionId = 'ad129459-5c5e-45c4-9c3a-d11296bf32c5';
@@ -41,8 +41,6 @@ function setup(pending = false, files = false) {
       limit: 20, has_more: true, next_cursor: { id: 'm' + firstLatestMessage, created_at: stamp } };
     throw new Error(route);
   });
-  process.env.EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN = origin;
-  process.env.EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE = workspace.id;
   let journal: string | null | undefined;
   const upload = jest.fn<NonNullable<WorkspaceConnection['uploadAttachment']>>(async () => file);
   const download = jest.fn<WorkspaceConnection['downloadAttachment']>(async () => new Uint8Array([97, 98, 99]));
