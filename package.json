@@ -1,6 +1,6 @@
 {
   "name": "multica-android-preview",
-  "version": "0.4.40",
+  "version": "0.4.41",
   "private": true,
   "type": "module",
   "main": "index.ts",
