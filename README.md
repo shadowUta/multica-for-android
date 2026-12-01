@@ -1,6 +1,6 @@
 # Multica Android 预览
 
-已验收试装版为 **0.4.41（versionCode 58）**，应用 ID 为 `io.github.shadowuta.multica.preview`，目标 Android 16（API 36），包含 arm64-v8a 和 x86_64。预览采用测试签名，可离线启动。登录及工作区操作需要能访问获授权的 Multica 服务。[0.4.41 验收与源码](https://github.com/shadowUta/multica-for-android/pull/32)
+已验收的私有预览版为 **0.4.43（versionCode 60）**，应用 ID 为 `io.github.shadowuta.multica.preview`，目标 Android 16（API 36），包含 arm64-v8a 和 x86_64。测试签名支持从 0.4.41 覆盖升级并保留会话。当前验收使用 Android 16 模拟器，真机验收暂缓。[模拟器验收与截图](https://multica.ai/api/attachments/01a23352-bd92-783b-bcdb-5a5cec49fa41/download)
 
 ## 新电脑开发
 
@@ -19,7 +19,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 安装与测试
 
-1. 下载 AETHERA-95 的 0.4.41 APK，核对 SHA-256 为 `d1555862b57e04e00e03e51228748bb03b27476f072dc82bbaab6a2353cb372c`。用 Android 16 手机打开 APK，按系统提示允许当前文件来源安装应用。已启用 USB 调试时也可运行 `adb install -r ./multica-android-preview-0.4.41.apk`。同测试证书的旧版可覆盖升级并保留本机数据。[工作区试装 APK](https://multica.ai/api/attachments/01a23022-78d4-7583-a23c-8faeaf622295/download)
+1. 下载 AETHERA-35 的 0.4.43 APK，核对 SHA-256 为 `bce75519926c050a605147b32ba9452254e1717ffa1c7189121231decbba2e3c`。使用 Android 文件管理器打开 APK，或通过 USB 调试执行 `adb install -r ./multica-android-preview-0.4.43.apk`。[下载私有预览 APK](https://multica.ai/api/attachments/01a23352-b66b-7921-8746-a896b8574e32/download)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
