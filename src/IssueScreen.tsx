@@ -205,7 +205,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
-  openCommentStorage, statusDelivery, getRunPlace,
+    openCommentStorage, statusDelivery, getRunPlace, fontScale,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -288,7 +288,7 @@ export function IssueScreen({
         scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)}
         statusDelivery={statusDelivery} onStatusChanged={onInvalidate} />}
       {canOpenPreview && issue && resources?.open && <IssueResources key={`${issue.id}:${issue.projectId ?? ''}`}
-        workspace={workspace} connection={connection} userId={userId} invalidation={invalidation} issue={issue}
+        workspace={workspace} connection={connection} userId={userId} invalidation={invalidation} issue={issue} fontScale={fontScale}
         disabled={resources.disabled} refreshIssue={readCurrentIssue} onIssue={resources.onIssue} />}
       {issue && (!verifyProject || !snapshot.error) && (
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
@@ -313,6 +313,7 @@ type IssueScreenProps = {
   discussionAnchor?: string;
   openCommentStorage?: (projectId: string | null) => Pick<CommentDelivery, 'origin' | 'key' | 'storage' | 'submit'>;
   statusDelivery?: StatusDelivery;
+  fontScale?: number;
   resources?: {
     open: boolean; disabled: boolean; toggle: () => void;
     onIssue: (id: string, projectId: string | null) => void;
