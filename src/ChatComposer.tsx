@@ -1,10 +1,12 @@
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Send from 'lucide-react-native/icons/send';
+import Paperclip from 'lucide-react-native/icons/paperclip';
 import { Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
-import { AuthError } from './auth';
+import { AuthError, type PickedAttachment } from './auth';
+import { pickAttachment, discardAttachment } from './attachmentSelection';
 import {
-  chatMessageLimit, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
+  chatMessageLimit, messageWithFile, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
 } from './chatDelivery';
 import { Button, Text, ThemeContext, UiIcon } from './controls';
 
@@ -14,7 +16,12 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   invocationDenied: '当前无权调用此智能体，消息未送达。',
   sent: '消息已发送。',
   sameText: '请撰写不同的新消息。原发送仍待核对。',
+  attachmentsMissing: '消息已发送，服务未将所选附件关联到消息。',
+  attachmentsUnverified: '消息已发送，暂时无法从会话记录核对附件。',
 };
+
+type FileDraft = { file: { id: string; name: string; mime: string; size: number }; uploaded: boolean };
+const fingerprint = (id: string, body: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, id + ':' + body);
 
 export function ChatComposer({ delivery, active, archived, shortKeyboard, canSend, afterSent, afterReconcile }: {
   delivery: ReturnType<typeof makeChatDelivery>;
@@ -38,6 +45,53 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
   const current = useRef(false);
   const allowed = useRef(false);
   const running = useRef(false);
+  const selection = useRef<FileDraft>(undefined);
+  const [attachment, setAttachment] = useState<FileDraft>();
+  const [fileNotice, setFileNotice] = useState('');
+  const transfer = useRef<AbortController>(undefined);
+  const activeDelivery = useRef(delivery);
+
+  function replaceFile(next?: FileDraft) {
+    const old = selection.current;
+    selection.current = next;
+    if (old && !old.uploaded) discardAttachment(old.file);
+    setAttachment(next);
+  }
+
+  useLayoutEffect(() => {
+    activeDelivery.current = delivery;
+    return () => {
+      transfer.current?.abort();
+      const old = selection.current;
+      if (old && !old.uploaded) discardAttachment(old.file);
+      selection.current = undefined;
+    };
+  }, [delivery]);
+
+  async function chooseFile() {
+    if (!delivery.canAttach || running.current || !allowed.current || selection.current) return;
+    running.current = true;
+    setBusy(true);
+    setFileNotice('');
+    const controller = new AbortController();
+    transfer.current = controller;
+    let selected: PickedAttachment | null = null;
+    try {
+      selected = await pickAttachment(controller.signal);
+      if (!selected) return;
+      if (!current.current || activeDelivery.current !== delivery || !allowed.current) {
+        discardAttachment(selected);
+        return;
+      }
+      replaceFile({ file: selected, uploaded: false });
+    } catch {
+      if (current.current) setFileNotice('无法读取所选文件。请重新选择。');
+    } finally {
+      if (transfer.current === controller) transfer.current = undefined;
+      running.current = false;
+      if (current.current) setBusy(false);
+    }
+  }
 
   useLayoutEffect(() => {
     current.current = true;
@@ -63,21 +117,48 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
   const composing = !!attempts && (!attempts.length || (canStartNew && newMessage));
 
   async function act(id?: string) {
-    if (running.current || (!id && (!allowed.current || !composing || !draft.trim()))) return;
+    if (running.current || (!id && (!allowed.current || !composing || (!draft.trim() && !selection.current)))) return;
     running.current = true;
     setBusy(true);
     setReadError(false);
     setResult(undefined);
+    setFileNotice('');
     Keyboard.dismiss();
     try {
-      const outcome = id ? await delivery.reconcile(id, () => current.current) :
+      const sameView = () => current.current && activeDelivery.current === delivery;
+      const isCurrent = () => sameView() && allowed.current;
+      let file = selection.current;
+      if (!id && file && !file.uploaded) {
+        const controller = new AbortController();
+        transfer.current = controller;
+        try {
+          const uploaded = await delivery.upload(file.file, controller.signal, isCurrent);
+          if (!sameView() || selection.current !== file) return;
+          file = { file: uploaded, uploaded: true };
+          replaceFile(file);
+          if (!allowed.current) return;
+        } catch {
+          if (sameView() && selection.current === file) {
+            replaceFile();
+            setFileNotice('附件上传未确认，消息尚未提交。请核对后重新选择文件。');
+          }
+          return;
+        } finally {
+          transfer.current = undefined;
+        }
+      }
+      const content = file ? messageWithFile(draft, file.file) : draft.trim();
+      if (!id && content.length > chatMessageLimit) {
+        setFileNotice('正文和附件链接超出消息长度，请缩短正文。');
+        return;
+      }
+      const outcome = id ? await delivery.reconcile(id, () => current.current && activeDelivery.current === delivery, fingerprint) :
         await delivery.submit({
-          content: draft.trim(), createId: randomUUID, newMessage,
-          fingerprint: (attemptId, body) => digestStringAsync(CryptoDigestAlgorithm.SHA256, attemptId + ':' + body),
-          isCurrent: () => current.current && allowed.current,
+          content, attachmentIds: file ? [file.file.id] : undefined, createId: randomUUID, newMessage, fingerprint, isCurrent,
         });
       if (!current.current) return;
-      if (outcome === 'sent') {
+      const accepted = outcome === 'sent' || outcome === 'attachmentsMissing' || outcome === 'attachmentsUnverified';
+      if (accepted) {
         if (id) afterReconcile();
         else afterSent();
       }
@@ -85,7 +166,8 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
       if (!current.current) return;
       setAttempts(entries);
       setResult(outcome);
-      if (!id && (outcome === 'sent' || outcome === 'pending')) {
+      if (!id && (accepted || outcome === 'pending')) {
+        replaceFile();
         setDraft('');
         setNewMessage(false);
       }
@@ -102,11 +184,12 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
     }
   }
 
-  const sendDisabled = busy || !canSend || !draft.trim();
+  const sendDisabled = busy || !canSend || (!draft.trim() && !attachment);
   return <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
     borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}
     contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: shortKeyboard ? 0 : 6, gap: 5 }}>
     {result && messages[result] && <Text accessibilityLiveRegion="polite" style={styles.body}>{messages[result]}</Text>}
+    {!!fileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{fileNotice}</Text>}
     {readError && <Text accessibilityRole="alert" style={styles.notice}>无法确认会话状态，消息未提交。</Text>}
     {storageError ? <>
       <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存本机发送记录。</Text>
@@ -125,7 +208,16 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
         onPress={() => { setNewMessage(true); setDraft(''); setResult(undefined); }} />}
       {active && composing && <>
         {!!attempts?.length && <Text style={styles.rowCaption}>请输入不同的新消息。原发送仍可核对。</Text>}
+        {attachment && <View style={styles.rowMeta}>
+          <Text style={styles.rowCaption}>{attachment.file.name}</Text>
+          <Button secondary title="移除附件" disabled={busy} onPress={() => { replaceFile(); setFileNotice(''); }} />
+        </View>}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+          {delivery.canAttach && !attachment && <Pressable accessibilityRole="button" accessibilityLabel="选择聊天附件"
+            accessibilityState={{ disabled: busy || !canSend }} disabled={busy || !canSend}
+            style={[styles.iconButton, styles.buttonSecondary]} onPress={() => void chooseFile()}>
+            <UiIcon icon={Paperclip} color={colors.text} />
+          </Pressable>}
           <TextInput accessibilityLabel="聊天消息" placeholder="聊天消息" placeholderTextColor={colors.muted}
             value={draft} editable={!busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
             selectionColor={colors.focus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}

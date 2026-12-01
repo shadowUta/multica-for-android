@@ -113,6 +113,13 @@ internal class AttachmentCache(
   }
 
   @Synchronized
+  fun stagedFile(owner: Owner, id: String): File {
+    val reservation = checkNotNull(pending[id])
+    check(reservation.owner === owner && !owner.closed && !reservation.writing && !reservation.discarded)
+    return checkNotNull(File(staging, id).listFiles()?.singleOrNull()?.takeIf { it.isFile })
+  }
+
+  @Synchronized
   fun open(owner: Owner, id: String, launch: (File) -> Unit) {
     val reservation = checkNotNull(pending[id])
     check(reservation.owner === owner && !owner.closed && !reservation.writing)

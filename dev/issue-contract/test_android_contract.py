@@ -23,7 +23,8 @@ DIRECTORY = Path(__file__).resolve().parent
 ANDROID_HEADERS = {"X-Client-Platform": "mobile", "X-Client-OS": "android"}
 
 
-class AndroidContractTest(unittest.TestCase):
+class AndroidFixtureCase(unittest.TestCase):
+    attachments = False
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
@@ -47,6 +48,7 @@ class AndroidContractTest(unittest.TestCase):
         self.server = android_server(
             self.db, self.tls / "server.crt", self.tls / "server.key", port=0,
             deliver_code=self.codes.__setitem__, fault_delay=0.8, transitions=self.transitions,
+            attachments=self.attachments,
         )
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02})
         self.thread.start()
@@ -116,6 +118,7 @@ class AndroidContractTest(unittest.TestCase):
                              ("alice", parent, row["preview_sha256"]))
         return report
 
+class AndroidContractTest(AndroidFixtureCase):
     def test_login_and_scoped_android_reads(self):
         email = "alice@aethera94.invalid"
         self.assertEqual(self.request("POST", "/auth/verify-code", {"email": email, "code": self.codes[email]})[0], 401)

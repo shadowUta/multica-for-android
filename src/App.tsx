@@ -6,6 +6,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AccountSettings } from './AccountSettings';
 import { makeApi } from './auth';
 import { attachmentFileTransport } from './attachmentFileTransport';
+import { attachmentUploadTransport } from './attachmentSelection';
 import { LoginScreen } from './LoginScreen';
 import { PreviewSession, type SessionStorage } from './session';
 import { previewTheme } from './theme';
@@ -18,7 +19,7 @@ const storageFor = (key: string): SessionStorage => ({
   read: () => getItemAsync(key),
   write: (value) => setItemAsync(key, value),
 });
-const session = new PreviewSession(makeApi(expoFetch, config.expo.version, attachmentFileTransport), storageFor(storageKey));
+const session = new PreviewSession(makeApi(expoFetch, config.expo.version, attachmentFileTransport, attachmentUploadTransport), storageFor(storageKey));
 // The Android Activity may recreate its React surface during the same authenticated session.
 let androidWorkspace: { origin: string; userId: string; navigation: WorkspaceNavigation } | undefined;
 session.subscribe(() => {

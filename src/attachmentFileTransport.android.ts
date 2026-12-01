@@ -1,5 +1,6 @@
 import { requireNativeModule } from 'expo';
 import { AttachmentSpaceError, AuthError, type AttachmentFileTransport } from './auth';
+import { chooseAttachmentDestination } from './attachmentSelection.android';
 
 type NativeAttachmentViewer = {
   begin(url: string, headers: Record<string, string>): string;
@@ -8,6 +9,10 @@ type NativeAttachmentViewer = {
   close(id: string): void;
   discard(id: string): void;
   open(id: string, mime: string): void;
+  localUri?(id: string): string;
+  beginExport(id: string, destination: string): string;
+  cancelExport(id: string): void;
+  exportResult(id: string): Promise<void>;
   clearViewed(): Promise<void>;
 };
 
@@ -34,7 +39,31 @@ export const attachmentFileTransport: AttachmentFileTransport = async (url, { he
         try {
           if (!await native.save(id, name, size)) throw new AuthError('protocol');
           if (signal.aborted) throw new AuthError('network');
-          return { open: (mime) => native.open(id, mime), discard: () => native.discard(id) };
+          return {
+            get localUri() { return native.localUri?.(id); },
+            open: (mime) => native.open(id, mime),
+            discard: () => native.discard(id),
+            async saveAs(mime, verify, exportSignal) {
+              if (exportSignal?.aborted) throw new AuthError('sessionChange');
+              const destination = await chooseAttachmentDestination(name, mime);
+              if (!destination) return false;
+              if (exportSignal?.aborted) throw new AuthError('sessionChange');
+              await verify();
+              if (exportSignal?.aborted) throw new AuthError('sessionChange');
+              const transfer = native.beginExport(id, destination);
+              const stop = () => native.cancelExport(transfer);
+              exportSignal?.addEventListener('abort', stop, { once: true });
+              try {
+                await native.exportResult(transfer);
+                return true;
+              } catch {
+                throw new AuthError(exportSignal?.aborted ? 'sessionChange' : 'storage');
+              } finally {
+                exportSignal?.removeEventListener('abort', stop);
+                stop();
+              }
+            },
+          };
         } catch (error) {
           native.discard(id);
           if (error instanceof AuthError) throw error;

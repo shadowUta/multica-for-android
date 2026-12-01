@@ -474,7 +474,7 @@ function WorkspaceHub({
           <IssueDetailScroll ref={detailScroll} issueId={issueId} runId={runId} fontScale={fontScale} returnOffset={returnOffset}
             returnPlace={!runId && returnOffset ? issueBeforeRun.current : undefined}
             style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
-            <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId}
+            <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId} fontScale={fontScale}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
               runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
               invalidation={invalidation} storageKey={storageKey}
