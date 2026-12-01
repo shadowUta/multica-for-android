@@ -240,6 +240,35 @@ test('an updated issue or revoked membership invalidates the displayed status co
   expect(state.requests).toEqual(['POST preview', 'POST preview']);
 });
 
+test('a denied receipt hides stored transition details while a new membership check is outstanding', async () => {
+  const { open, state } = statusFixture();
+  state.dropResponse = true;
+  const ui = open();
+  await previewTransition(ui);
+  await ui.press('确认更改状态');
+  await ui.app.findByText('状态变更结果待核对。请按原操作查询回执。');
+  const read = ui.request.getMockImplementation()!;
+  let denied = false;
+  let finishCheck: (() => void) | undefined;
+  ui.request.mockImplementation(async (...args) => {
+    if (args[0].includes('/transitions/receipt/')) {
+      denied = true;
+      throw new AuthError('forbidden');
+    }
+    if (denied && args[0].endsWith('/members')) await new Promise<void>(resolve => { finishCheck = resolve; });
+    return read(...args);
+  });
+  await ui.press('核对状态变更回执');
+  await ui.press('刷新状态变更权限');
+  await waitFor(() => expect(finishCheck).toBeDefined());
+  expect(ui.app.queryByText('变更后负责人 Review agent')).toBeNull();
+  expect(ui.app.queryByText('预计排队运行 Review agent')).toBeNull();
+  expect(ui.app.queryByRole('button', { name: '查看预览' })).toBeNull();
+  expect(JSON.parse(state.stored!)).toMatchObject({ target: 'review' });
+  ui.service.role = 'guest';
+  await act(async () => finishCheck?.());
+});
+
 async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = true) {
   if (open) await ui.press('预览评论');
   fireEvent.changeText(await ui.app.findByLabelText('评论内容'), text);
