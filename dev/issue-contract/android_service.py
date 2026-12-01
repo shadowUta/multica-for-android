@@ -289,10 +289,12 @@ def request_action(method, path):
 
 
 class AndroidHandler(Handler):
-    def setup(self):
-        super().setup()
+    protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self):
         self.response_headers = {}
         self.fault = None
+        super().handle_one_request()
 
     def process(self, body, length):
         deliveries = []
@@ -351,6 +353,8 @@ class AndroidHandler(Handler):
         super().deliver(status, result)
 
     def end_headers(self):
+        if self.close_connection:
+            self.send_header("Connection", "close")
         for name, value in self.response_headers.items():
             self.send_header(name, value)
         super().end_headers()
