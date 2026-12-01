@@ -8,6 +8,7 @@ type Context = { origin: string; userId: string; workspace: { id: string };
   storageFor: (key: string) => SessionStorage };
 type Entry<T> = { version: string; fields: T };
 const writing = new Map<string, Promise<void>>();
+const cleared = new Map<string, Set<(version: string) => void>>();
 
 function serialize(key: string, operation: () => Promise<void>) {
   const result = (writing.get(key) ?? Promise.resolve()).catch(() => {}).then(operation);
@@ -30,8 +31,12 @@ export function useWorkspaceForm<T extends Record<string, string>>(context: Cont
     let live = true;
     active.current = true;
     setReady(false); setError(''); current.current = undefined; setEntry(undefined);
+    const onCleared = (version: string) => {
+      if (current.current?.version === version) { current.current = undefined; setEntry(undefined); setError(''); }
+    };
+    const listeners = cleared.get(key) ?? new Set();
+    listeners.add(onCleared); cleared.set(key, listeners);
     async function read() {
-      await writing.get(key)?.catch(() => {});
       const raw = await store.read();
       const saved: unknown = raw && JSON.parse(raw);
       if (!live) return;
@@ -44,8 +49,11 @@ export function useWorkspaceForm<T extends Record<string, string>>(context: Cont
       }
       setReady(true);
     }
-    void read().catch(() => { if (live) setError('本机草稿读取失败。'); });
-    return () => { live = false; active.current = false; };
+    void serialize(key,read).catch(() => { if (live) setError('本机草稿读取失败。'); });
+    return () => {
+      live = false; active.current = false; listeners.delete(onCleared);
+      if (!listeners.size) cleared.delete(key);
+    };
   }, [key, store, attempt]);
 
   function persist(value: Entry<T>) {
@@ -70,15 +78,15 @@ export function useWorkspaceForm<T extends Record<string, string>>(context: Cont
     if (value) await persist(value);
     return value;
   }
-  async function clear(value: Entry<T> | undefined) {
-    if (!value) return;
+  async function clearVersion(version: string) {
     await serialize(key, async () => {
       const raw = await store.read();
-      if (raw && object(JSON.parse(raw) ?? {}).version === value.version) await store.write('null');
+      if (raw && object(JSON.parse(raw) ?? {}).version === version) await store.write('null');
+      cleared.get(key)?.forEach(listener => listener(version));
     });
-    if (active.current && current.current === value) { current.current = undefined; setEntry(undefined); setError(''); }
   }
-  return { value: entry?.fields ?? defaults, entry, ready, error, change, flush, clear, retry: () => {
+  const clear = async (value: Entry<T> | undefined) => { if (value) await clearVersion(value.version); };
+  return { value: entry?.fields ?? defaults, entry, ready, error, change, flush, clear, clearVersion, retry: () => {
     if (ready && current.current) void persist(current.current).catch(() => {});
     else retry(n => n + 1);
   } };

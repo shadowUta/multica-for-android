@@ -8,6 +8,12 @@ import type { makeChatDelivery } from '../src/chatDelivery';
 import * as picker from '../src/attachmentSelection';
 import type { WorkspaceConnection } from '../src/workspaces';
 
+function testScope() {
+  const entries = new Map<string,string>();
+  return {origin:'https://workspace.test',userId:'member',workspace:{id:'team'},sessionId:'chat',
+    storageFor:(key:string)=>({read:async()=>entries.get(key)??null,write:async(value:string)=>{entries.set(key,value);}})};
+}
+
 function setup(pending = false, files = false) {
   const origin = 'https://workspace.example.invalid';
   const workspace = { id: '42202611-2700-4000-8000-000000000042', slug: 'alpha' };
@@ -41,7 +47,7 @@ function setup(pending = false, files = false) {
       limit: 20, has_more: true, next_cursor: { id: 'm' + firstLatestMessage, created_at: stamp } };
     throw new Error(route);
   });
-  let journal: string | null | undefined;
+  const journals = new Map<string,string>();
   const upload = jest.fn<NonNullable<WorkspaceConnection['uploadAttachment']>>(async () => file);
   const download = jest.fn<WorkspaceConnection['downloadAttachment']>(async () => new Uint8Array([97, 98, 99]));
   const app = render(<ChatScreen connection={{ request, authenticateSocket: jest.fn(),
@@ -49,8 +55,8 @@ function setup(pending = false, files = false) {
     downloadAttachmentFile: jest.fn<WorkspaceConnection['downloadAttachmentFile']>() }}
     workspace={workspace} origin={origin} userId={userId} sessionId={sessionId} fontScale={1}
     storageFor={(scope) => ({
-      read: async () => journal ?? (pending ? JSON.stringify({ scope, id: attempt }) : null),
-      write: async (value) => { journal = value; },
+      read: async () => journals.get(scope) ?? (pending && scope.startsWith('chat.') ? JSON.stringify({ scope, id: attempt }) : null),
+      write: async (value) => { journals.set(scope,value); },
     })}
     invalidation={0} onOpen={jest.fn()} access={new WorkspaceChatAccess()} />);
   async function press(name: string) {
@@ -75,7 +81,8 @@ test.each([true, false])('a temporary read error during upload keeps the verifie
   const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>(), retry: jest.fn<Delivery['retry']>() };
   const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValue([{ ...file, id: 'native-stage' }]);
   const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
-  const view = (canSend: boolean) => <ChatComposer delivery={delivery} canSend={canSend} privateFiles
+  const scope = testScope();
+  const view = (canSend: boolean) => <ChatComposer scope={scope} delivery={delivery} canSend={canSend} privateFiles
     active archived={false} shortKeyboard={false} afterSent={() => {}} afterReconcile={() => {}} />;
   try {
     const app = render(view(true));
@@ -110,7 +117,7 @@ test('a multi-file retry keeps successful uploads and submits only one message',
   const submit = jest.fn<Delivery['submit']>().mockResolvedValue('sent');
   const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>(), retry: jest.fn<Delivery['retry']>() };
   const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValueOnce(files).mockResolvedValueOnce([files[1]]);
-  const app = render(<ChatComposer delivery={delivery} active archived={false} canSend shortKeyboard={false}
+  const app = render(<ChatComposer scope={testScope()} delivery={delivery} active archived={false} canSend shortKeyboard={false}
     afterSent={() => {}} afterReconcile={() => {}} />);
   try {
     fireEvent.press(await app.findByRole('button', { name: '选择聊天附件' }));
@@ -196,4 +203,61 @@ test('confirming an older send refreshes the latest data without leaving the his
   expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
   expect(app.getByText('展签 0')).toBeOnTheScreen();
   expect(app.queryByText('展签 20')).toBeNull();
+});
+
+test('sidebar navigation restores only the scoped unsent chat and a late receipt preserves newer text',async()=>{
+  const first='a0000000-0000-4000-8000-000000000001',second='a0000000-0000-4000-8000-000000000002';
+  const original='b0000000-0000-4000-8000-000000000001',other='b0000000-0000-4000-8000-000000000002';
+  const values=new Map<string,string>();
+  const storageFor=(key:string)=>({read:async()=>values.get(key)??null,write:async(value:string)=>{values.set(key,value);}});
+  let finish=()=>{};
+  const pending=new Promise<void>(done=>{finish=done;});
+  function open(sessionId=first,userId='alice',workspaceId=original,origin='https://qa.test') {
+    const makeSession=(id:string)=>({id,title:'Conversation '+id.slice(-1),status:'active',updated_at:'2026-11-29T12:00:00Z',
+      unread_count:0,workspace_id:workspaceId,creator_id:userId});
+    const path='/api/chat/sessions/'+sessionId;
+    const request=jest.fn<WorkspaceConnection['request']>(async(route,method)=>{
+      if (route==='/api/chat/sessions') return [makeSession(first),makeSession(second)];
+      if (route===path) return makeSession(sessionId);
+      if (route.startsWith(path+'/messages/page?')) return {messages:[],limit:20,has_more:false};
+      if (route===path+'/messages' && method==='POST') {
+        await pending;
+        return {message_id:first,task_id:second,supports_queue:true,queued:true};
+      }
+      throw Error(route);
+    });
+    const connection:WorkspaceConnection={request,authenticateSocket(){},downloadAttachment:async()=>new Uint8Array(),downloadAttachmentFile:async()=>{throw Error();}};
+    const access=new WorkspaceChatAccess();
+    const props={workspace:{id:workspaceId,slug:'team'},connection,origin,userId,sessionId,fontScale:1,storageFor,invalidation:0,onOpen:()=>{},access};
+    const view=render(<ChatScreen {...props} />);
+    const field=async()=>{await waitFor(()=>expect(view.getByLabelText('聊天消息').props.editable).toBe(true));return view.getByLabelText('聊天消息');};
+    return {view,request,field,props};
+  }
+  let page=open();
+  fireEvent.changeText(await page.field(),'Original planning');
+  page.view.rerender(<ChatScreen {...page.props} visible={false} />);
+  page.view.rerender(<ChatScreen {...page.props} visible />);
+  expect((await page.field()).props.value).toBe('Original planning');
+  page.view.unmount();
+  for (const [session,user,work,origin] of [[second,'alice',original,'https://qa.test'],[first,'bob',original,'https://qa.test'],
+      [first,'alice',other,'https://qa.test'],[first,'alice',original,'https://other.test']]) {
+    page=open(session,user,work,origin);
+    expect((await page.field()).props.value).toBe('');
+    expect(page.view.getByRole('button',{name:'发送消息'})).toBeDisabled();
+    expect(page.request.mock.calls.filter(([,method])=>method==='POST')).toHaveLength(0); page.view.unmount();
+  }
+  page=open(); expect((await page.field()).props.value).toBe('Original planning');
+  fireEvent.press(page.view.getByRole('button',{name:'发送消息'}));
+  await waitFor(()=>expect(page.request.mock.calls.filter(([,method])=>method==='POST')).toHaveLength(1));
+  const call=page.request.mock.calls.find(([,method])=>method==='POST')!;
+  expect(call[0]).toBe('/api/chat/sessions/'+first+'/messages');
+  expect(call[3]).toMatchObject({content:'Original planning'});
+  page.view.unmount();
+  const another=open(second);
+  fireEvent.changeText(await another.field(),'Other conversation stays intact');
+  await act(async()=>finish());
+  expect(another.view.getByLabelText('聊天消息').props.value).toBe('Other conversation stays intact');
+  expect(another.request.mock.calls.filter(([,method])=>method==='POST')).toHaveLength(0); another.view.unmount();
+  page=open(); expect((await page.field()).props.value).toBe('');
+  expect(page.request.mock.calls.filter(([,method])=>method==='POST')).toHaveLength(0);
 });

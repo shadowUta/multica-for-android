@@ -25,7 +25,8 @@ type ChatScope = {
   storageFor: (key: string) => SessionStorage;
   onViewDenied?: (kind: ViewDenial) => void;
 };
-export type ChatAttempt = { id: string; fingerprint?: string; receiptMissing: boolean; attachmentIds?: string[]; attachmentNames?: string[] };
+export type ChatAttempt = { id: string; fingerprint?: string; receiptMissing: boolean; attachmentIds?: string[]; attachmentNames?: string[]; draftVersion?: string };
+type ClearDraft = (version: string) => Promise<void>;
 export type ChatDeliveryResult = 'ready' | 'pending' | 'sent' | 'rejected' | 'receiptMissing' |
   'receiptDenied' | 'invocationDenied' | 'sameText' | 'retryMismatch' | 'legacyPending' | 'attachmentsUnverified' | 'attachmentsMissing';
 type Submission = {
@@ -36,6 +37,8 @@ type Submission = {
   fingerprint: (id: string, content: string) => Promise<string>;
   isCurrent: () => boolean;
   newMessage: boolean;
+  draftVersion?: string;
+  clearDraft?: ClearDraft;
 };
 
 function fileReference(file: { id: string; name: string }) {
@@ -98,15 +101,16 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
       if (typeof row.id === 'string' && uuid.test(row.id)) return [{ id: row.id, receiptMissing: false }];
       if (!Array.isArray(row.attempts)) throw new AuthError('storage');
       const attempts = row.attempts.map((value: unknown) => {
-        const { id, fingerprint, receiptMissing, attachmentIds, attachmentNames } = object(value);
+        const { id, fingerprint, receiptMissing, attachmentIds, attachmentNames, draftVersion } = object(value);
         if (typeof id !== 'string' || !uuid.test(id) || typeof receiptMissing !== 'boolean' ||
             (fingerprint !== undefined && (typeof fingerprint !== 'string' || !digest.test(fingerprint))) ||
+            (draftVersion !== undefined && (typeof draftVersion !== 'string' || !uuid.test(draftVersion))) ||
             (attachmentIds !== undefined && (!validIds(attachmentIds) || !attachmentIds.length)) ||
             (attachmentNames !== undefined && (!Array.isArray(attachmentNames) || !Array.isArray(attachmentIds) ||
               attachmentIds.length !== attachmentNames.length || !attachmentNames.every(name => typeof name === 'string' && name.length > 0)))) {
           throw new AuthError('storage');
         }
-        return { id, fingerprint, receiptMissing, ...(attachmentIds ? { attachmentIds } : {}), ...(attachmentNames ? { attachmentNames: attachmentNames as string[] } : {}) };
+        return { id, fingerprint, receiptMissing, ...(draftVersion ? { draftVersion } : {}), ...(attachmentIds ? { attachmentIds } : {}), ...(attachmentNames ? { attachmentNames: attachmentNames as string[] } : {}) };
       });
       if (new Set(attempts.map(({ id }) => id)).size === attempts.length) return attempts;
     } catch {
@@ -145,7 +149,7 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
     return connection.uploadAttachment(workspace, target, file, signal);
   }
 
-  async function submit({ content, attachmentIds, attachmentNames, createId, fingerprint, isCurrent, newMessage }: Submission) {
+  async function submit({ content, attachmentIds, attachmentNames, createId, fingerprint, isCurrent, newMessage, draftVersion, clearDraft }: Submission) {
     return locked(async () => {
       const attempts = await load();
       if (attempts.some((attempt) => !attempt.fingerprint)) return 'legacyPending';
@@ -171,16 +175,16 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
       if (attachmentNames && (!attachmentIds || attachmentNames.length !== attachmentIds.length ||
           attachmentNames.some(name => !name))) throw new AuthError('request');
       const files = attachmentIds ? { attachmentIds, ...(attachmentNames ? { attachmentNames } : {}) } : {};
-      await save([...attempts, { id, fingerprint: contentFingerprint, receiptMissing: false, ...files }]);
+      await save([...attempts, { id, fingerprint: contentFingerprint, receiptMissing: false, ...files, ...(draftVersion ? {draftVersion} : {}) }]);
       if (!isCurrent()) {
         await save(attempts);
         return 'ready';
       }
-      return sendRecorded(id, content, attachmentIds, attempts, false);
+      return sendRecorded(id, content, attachmentIds, attempts, false, draftVersion, clearDraft);
     });
   }
 
-  async function retry(id: string, draft: string, fingerprint: Submission['fingerprint'], isCurrent: () => boolean) {
+  async function retry(id: string, draft: string, fingerprint: Submission['fingerprint'], isCurrent: () => boolean, clearDraft?: ClearDraft) {
     return locked(async () => {
       const attempts = await load();
       const attempt = attempts.find(entry => entry.id === id);
@@ -193,12 +197,12 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
       if (!session.active || !isCurrent()) return 'pending';
       await save(attempts.map(entry => entry === attempt ? { ...entry, receiptMissing: false } : entry));
       if (!isCurrent()) { await save(attempts); return 'pending'; }
-      return sendRecorded(id, content, attempt.attachmentIds, attempts.filter(entry => entry !== attempt), true);
+      return sendRecorded(id, content, attempt.attachmentIds, attempts.filter(entry => entry !== attempt), true, attempt.draftVersion, clearDraft);
     });
   }
 
   async function sendRecorded(id: string, content: string, attachmentIds: string[] | undefined,
-    remaining: ChatAttempt[], retrying: boolean): Promise<ChatDeliveryResult> {
+    remaining: ChatAttempt[], retrying: boolean, draftVersion?: string, clearDraft?: ClearDraft): Promise<ChatDeliveryResult> {
       try {
         const receipt = object(await connection.request(path, 'POST', workspace.slug, { content, submission_id: id,
           ...(attachmentIds && { attachment_ids: attachmentIds }) }));
@@ -209,6 +213,7 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
           const bound = receipt.attachment_ids;
           if (!validIds(bound) || bound.some(id => !attachmentIds.includes(id))) return 'pending';
           if (bound.length !== attachmentIds.length) {
+            if (draftVersion) await clearDraft?.(draftVersion);
             await save(remaining);
             return 'attachmentsMissing';
           }
@@ -221,11 +226,12 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
         await save(remaining);
         return access === 'invocationDenied' ? access : 'rejected';
       }
+      if (draftVersion) await clearDraft?.(draftVersion);
       await save(remaining);
       return 'sent';
   }
 
-  async function reconcile(id: string, isCurrent: () => boolean, fingerprint?: Submission['fingerprint']) {
+  async function reconcile(id: string, isCurrent: () => boolean, fingerprint?: Submission['fingerprint'], clearDraft?: ClearDraft) {
     return locked(async () => {
       const attempts = await load();
       const attempt = attempts.find((entry) => entry.id === id);
@@ -264,10 +270,12 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
             } while (result === 'attachmentsUnverified' && cursor && isCurrent());
             if (result === 'attachmentsUnverified') return result;
           }
+          if (attempt.draftVersion) await clearDraft?.(attempt.draftVersion);
           await save(attempts.filter((entry) => entry.id !== id));
           return result;
         }
         if (error?.status === 400 && error.message === 'content is required') {
+          if (attempt.draftVersion) await clearDraft?.(attempt.draftVersion);
           if (!attempt.receiptMissing) {
             await save(attempts.map((entry) => entry.id === id ? { ...entry, receiptMissing: true } : entry));
           }
