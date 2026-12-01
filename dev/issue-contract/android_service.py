@@ -380,6 +380,17 @@ class AndroidHandler(Handler):
         if not self.server.attachments:
             return self.deliver(404, {"error": "route_unavailable"})
         try:
+            # Reject unauthenticated bodies before allocating the bounded multipart buffer.
+            # Re-read membership in the write transaction when the upload finishes.
+            with closing(connect(self.server.database, read_only=True)) as db:
+                actor = session_actor(db, self.headers.get("Authorization", ""))
+                if not actor:
+                    raise Failure(401, "sign_in")
+                if self.headers.get("X-Workspace-Slug") != SLUG:
+                    raise Failure(403, "workspace_required")
+                member = db.execute("SELECT role FROM member WHERE workspace=? AND actor=?", (WORKSPACE, actor)).fetchone()
+                if not member or member["role"] not in ("member", "admin", "owner"):
+                    raise Failure(403, "member_required")
             upload = android_attachments.read_upload(self.headers, self.rfile)
             status, result = self.process(upload, int(self.headers["Content-Length"]))
         except Failure as error:
@@ -429,10 +440,12 @@ def main():
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--transitions", action="store_true", help="enable isolated status transition endpoints")
     parser.add_argument("--attachments", action="store_true", help="enable local issue and private chat files")
+    parser.add_argument("--port", type=int, default=PORT, help="host loopback port for adb reverse (device port 19893)")
     args = parser.parse_args()
     if not args.db.exists():
         initialize_android(args.db)
-    with android_server(args.db, args.cert, args.key, transitions=args.transitions, attachments=args.attachments) as http:
+    with android_server(args.db, args.cert, args.key, port=args.port,
+                        transitions=args.transitions, attachments=args.attachments) as http:
         print(f"Android fixture at https://127.0.0.1:{http.server_port}, parent {PARENT}", flush=True)
         try:
             http.serve_forever()

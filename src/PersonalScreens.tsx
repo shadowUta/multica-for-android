@@ -6,6 +6,7 @@ import { displayTime, MessageMetadata } from './MessageMetadata';
 import { AuthError } from './auth';
 import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
 import { ChatComposer } from './ChatComposer';
+import { AttachmentActions } from './AttachmentActions';
 import { allowsChatDelivery, makeChatDelivery } from './chatDelivery';
 import type { SessionStorage } from './session';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
@@ -328,7 +329,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
     return () => onHeader?.();
   }, [sessionId, title, status, error, refresh, onHeader]);
   const onViewDenied = useCallback((kind: 'forbidden' | 'missing') => access.deny(sessionId, kind), [access, sessionId]);
-  const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id)
+  const delivery = useMemo(() => origin && storageFor && allowsChatDelivery(origin, workspace.id, sessionId)
     ? makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }) : undefined,
   [origin, storageFor, workspace, userId, sessionId, connection, onViewDenied]);
   const next = data?.next;
@@ -385,6 +386,18 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
           <MessageMetadata author={role} createdAt={message.createdAt} />
           <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息"
             source={message.kind === 'wakeup' ? '定时唤起' : message.kind === 'no_response' ? message.content || '未收到回复' : message.content} />
+          {message.attachments.map(file => <AttachmentActions key={file.id} file={file} connection={connection}
+            workspace={workspace} disabled={!!error} onAccessLost={refresh} verify={async () => {
+              const checked = await readPage(cursor);
+              const permissionNow = access.snapshot().get(sessionId);
+              if (permissionNow?.denial || checked.version !== permissionNow?.version || checked.version !== snapshot.data?.version) {
+                throw new AuthError('forbidden');
+              }
+              const visible = checked.page.messages.find(row => row.id === message.id)?.attachments.find(item => item.id === file.id);
+              if (!visible || visible.name !== file.name || visible.mime !== file.mime || visible.size !== file.size) {
+                throw new AuthError('missing');
+              }
+            }} />)}
         </ReadingRow>;
       })}
       {cursor && <Button title="较新的消息" secondary onPress={() => changePage(pages.slice(0, -1))} />}

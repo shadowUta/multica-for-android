@@ -288,7 +288,7 @@ export function IssueScreen({
         scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)}
         statusDelivery={statusDelivery} onStatusChanged={onInvalidate} />}
       {canOpenPreview && issue && resources?.open && <IssueResources key={`${issue.id}:${issue.projectId ?? ''}`}
-        workspace={workspace} connection={connection} invalidation={invalidation} issue={issue}
+        workspace={workspace} connection={connection} userId={userId} invalidation={invalidation} issue={issue}
         disabled={resources.disabled} refreshIssue={readCurrentIssue} onIssue={resources.onIssue} />}
       {issue && (!verifyProject || !snapshot.error) && (
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}

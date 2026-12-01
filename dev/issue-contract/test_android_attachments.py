@@ -4,6 +4,7 @@ import json
 import uuid
 
 from android_attachments import CHAT, CHAT_PATH, RECEIVED_BYTES, RECEIVED_FILE, RECEIVED_MESSAGE
+from android_attachments import MAX_BYTES
 from android_service import ISSUE, ISSUE_API, SLUG, WORKSPACE
 from test_android_contract import AndroidFixtureCase
 
@@ -75,6 +76,7 @@ class AndroidAttachmentTest(AndroidFixtureCase):
         self.assertEqual(self.get(ISSUE_API + "/attachments")[1], [])
 
     def test_refuse_wrong_scope_and_guest_writes(self):
+        self.assertEqual(self.raw("POST", "/api/upload-file", headers={"Content-Length": str(MAX_BYTES + 65537)})[0], 413)
         self.assertEqual(self.upload("issue_id", str(uuid.uuid4()))[0], 403)
         self.assertEqual(self.upload("workspace_id", WORKSPACE)[0], 400)
         self.assertEqual(self.upload("chat_session_id", str(uuid.uuid4()))[0], 404)

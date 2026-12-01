@@ -3,9 +3,10 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import { AuthError } from '../src/auth';
 import { WorkspaceChatAccess } from '../src/chatAccess';
 import { ChatScreen } from '../src/PersonalScreens';
+import * as picker from '../src/attachmentSelection';
 import type { WorkspaceConnection } from '../src/workspaces';
 
-function setup(pending = false) {
+function setup(pending = false, files = false) {
   const origin = 'https://127.0.0.1:19485';
   const workspace = { id: '42202611-2700-4000-8000-000000000042', slug: 'alpha' };
   const userId = 'member';
@@ -15,13 +16,18 @@ function setup(pending = false) {
   const session = { id: sessionId, title: '展览筹备', status: 'active', updated_at: stamp, unread_count: 0,
     workspace_id: workspace.id, creator_id: userId };
   const path = '/api/chat/sessions/' + sessionId;
+  const file = { id: '93000000-0000-4000-8000-000000000006', name: 'labels.txt', mime: 'text/plain', size: 3 };
+  let fileVisible = true;
   const message = (i: number) => ({ id: 'm' + i, chat_session_id: sessionId,
-    role: 'assistant', content: '展签 ' + i, created_at: stamp });
+    role: 'assistant', content: '展签 ' + i, created_at: stamp,
+    attachments: files && fileVisible && i === 20 ? [{ id: file.id, workspace_id: workspace.id, chat_session_id: sessionId,
+      chat_message_id: 'm20', filename: file.name, content_type: file.mime, size_bytes: file.size }] : [] });
   let firstLatestMessage = 1;
   const request = jest.fn<WorkspaceConnection['request']>(async (route, method, _slug, body) => {
     if (route === '/api/chat/sessions') return [session];
     if (route === path) return session;
     if (route === path + '/messages' && method === 'POST') {
+      if (files) return { message_id: sessionId, task_id: attempt, supports_queue: true, queued: true, attachment_ids: [file.id] };
       expect(body).toEqual({ content: '', submission_id: attempt });
       throw new AuthError('conflict', {
         status: 409, body: { error: 'submission_id was already accepted with a different payload' },
@@ -35,8 +41,10 @@ function setup(pending = false) {
   process.env.EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN = origin;
   process.env.EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE = workspace.id;
   let journal: string | null | undefined;
+  const upload = jest.fn<NonNullable<WorkspaceConnection['uploadAttachment']>>(async () => file);
+  const download = jest.fn<WorkspaceConnection['downloadAttachment']>(async () => new Uint8Array([97, 98, 99]));
   const app = render(<ChatScreen connection={{ request, authenticateSocket: jest.fn(),
-    downloadAttachment: jest.fn<WorkspaceConnection['downloadAttachment']>(),
+    canUploadAttachment: () => files, uploadAttachment: upload, downloadAttachment: download,
     downloadAttachmentFile: jest.fn<WorkspaceConnection['downloadAttachmentFile']>() }}
     workspace={workspace} origin={origin} userId={userId} sessionId={sessionId} fontScale={1}
     storageFor={(scope) => ({
@@ -51,8 +59,37 @@ function setup(pending = false) {
   function latestReads() {
     return request.mock.calls.filter(([route]) => route.startsWith(path + '/messages/page?') && !route.includes('before_id=')).length;
   }
-  return { app, press, request, latestReads, advanceLatestPage: () => { firstLatestMessage++; } };
+  return { app, press, request, latestReads, advanceLatestPage: () => { firstLatestMessage++; },
+    file, upload, download, hideFile: () => { fileVisible = false; } };
 }
+
+test('selecting a chat file leaves it local until send, binds the uploaded ID once, and checks incoming files against their message', async () => {
+  const { app, press, request, file, upload, download, hideFile } = setup(false, true);
+  const choose = jest.spyOn(picker, 'pickAttachment').mockResolvedValue({ ...file, id: 'native-stage' });
+  const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
+  try {
+    await app.findByRole('button', { name: '选择聊天附件' });
+    await press('选择聊天附件');
+    await app.findByRole('button', { name: '移除附件' });
+    expect(upload).not.toHaveBeenCalled();
+    const send = app.getByRole('button', { name: '发送消息' });
+    await act(async () => { fireEvent.press(send); fireEvent.press(send); });
+    await app.findByText('消息已发送。');
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(discard).toHaveBeenCalledTimes(1);
+    const posts = request.mock.calls.filter(([, method]) => method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0][3]).toMatchObject({ content: `[labels.txt](/api/attachments/${file.id}/download)`, attachment_ids: [file.id] });
+    await app.findByRole('button', { name: '下载附件 labels.txt' });
+    hideFile();
+    await press('打开附件 labels.txt');
+    await waitFor(() => expect(app.queryByRole('button', { name: '打开附件 labels.txt' })).toBeNull());
+    expect(download).not.toHaveBeenCalled();
+  } finally {
+    choose.mockRestore();
+    discard.mockRestore();
+  }
+});
 
 test('returning to the latest page fetches new messages and preserves the draft across pagination', async () => {
   const { app, press, request, latestReads, advanceLatestPage } = setup();

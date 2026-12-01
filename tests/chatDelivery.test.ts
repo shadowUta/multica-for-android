@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { AuthError } from '../src/auth.ts';
-import { makeChatDelivery } from '../src/chatDelivery.ts';
+import { makeChatDelivery, messageWithFile } from '../src/chatDelivery.ts';
 import type { WorkspaceConnection } from '../src/workspaces.ts';
 
 const origin = 'https://127.0.0.1:19485';
@@ -31,10 +31,12 @@ function testDelivery() {
   const posted: object[] = [];
   const denied: string[] = [];
   let writeFails = false;
+  let fileMessages: object[] = [];
   let answer: () => unknown = () => accepted;
   const connection = {
     request: async (_path, method, slug, body) => {
       assert.equal(slug, workspace.slug);
+      if (method === 'GET' && _path.includes('/messages/page?')) return { messages: fileMessages, limit: 20, has_more: false };
       if (method === 'GET') return {
         id: sessionId, workspace_id: workspace.id, creator_id: 'member', status: 'active',
         title: 'Synthetic', updated_at: '2026-11-27T00:00:00Z', unread_count: 0,
@@ -44,9 +46,14 @@ function testDelivery() {
       posted.push(body);
       return answer();
     },
-  } satisfies Pick<WorkspaceConnection, 'request'>;
+    canUploadAttachment: () => true,
+    uploadAttachment: async () => { throw new Error('Only pre-uploaded file IDs expected'); },
+    downloadAttachment: async () => { throw new Error('Unexpected download'); },
+    downloadAttachmentFile: async () => { throw new Error('Unexpected download'); },
+    authenticateSocket: () => {},
+  } satisfies WorkspaceConnection;
   const make = (override: Partial<typeof scope> = {}) => makeChatDelivery({
-    ...scope, ...override, connection: connection as WorkspaceConnection,
+    ...scope, ...override, connection,
     onViewDenied: (kind) => denied.push(kind),
     storageFor: (key) => ({
       read: async () => saved.get(key) ?? null,
@@ -54,8 +61,38 @@ function testDelivery() {
     }),
   });
   return { make, saved, posted, denied, setAnswer: (next: typeof answer) => { answer = next; },
+    setFileMessages: (messages: object[]) => { fileMessages = messages; },
     failWrite: () => { writeFails = true; } };
 }
+
+test('file-only sends require a nonempty safe Markdown reference and honor the actual bound IDs', async () => {
+  const { make, setAnswer, posted } = testDelivery();
+  const file = { id: second, name: 'report [final].txt' };
+  const content = messageWithFile('', file);
+  assert.equal(content, `[report \\[final\\].txt](/api/attachments/${second}/download)`);
+  assert.equal(messageWithFile('  Delivery  ', file), 'Delivery\n\n' + content);
+  setAnswer(() => ({ ...accepted, attachment_ids: [] }));
+  assert.equal(await make().submit({ ...submission(content), attachmentIds: [second] }), 'attachmentsMissing');
+  assert.deepEqual(posted, [{ content, submission_id: first, attachment_ids: [second] }]);
+  assert.deepEqual(await make().load(), []);
+});
+
+test('after a lost attachment send, checks the original receipt and scoped message binding without resubmitting the body', async () => {
+  const { make, setAnswer, setFileMessages, posted } = testDelivery();
+  const file = { id: second, name: 'draft.md' };
+  const content = messageWithFile('Review', file);
+  const send = { ...submission(content), attachmentIds: [second] };
+  setAnswer(fail(lost));
+  assert.equal(await make().submit(send), 'pending');
+  assert.deepEqual((await make().load())[0].attachmentIds, [second]);
+  setAnswer(fail(found));
+  setFileMessages([{ id: first, role: 'user', content, created_at: '2026-11-29T12:00:00Z', chat_session_id: sessionId,
+    attachments: [{ id: second, workspace_id: workspace.id, chat_session_id: sessionId, chat_message_id: first,
+      content_type: 'text/plain', filename: file.name, size_bytes: 8 }] }]);
+  assert.equal(await make().reconcile(first, active, send.fingerprint), 'sent');
+  assert.deepEqual(posted, [{ content, submission_id: first, attachment_ids: [second] }, { content: '', submission_id: first }]);
+  assert.deepEqual(await make().load(), []);
+});
 
 function submission(content: string, id = first, newMessage = false, isCurrent = active) {
   return {
