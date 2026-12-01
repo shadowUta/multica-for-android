@@ -6,10 +6,10 @@ import { memberRole, members, type AdminScope } from './administrationApi';
 import { MemberAdministration } from './MemberAdministration';
 import { CatalogAdministration } from './CatalogAdministration';
 import { CodeIntegrations } from './CodeIntegrations';
-import type { PanelHandle } from './AdminForm';
+import type { PanelHandle, PanelProps } from './AdminForm';
 
 export type AdministrationHandle = { back: () => boolean };
-export type AdministrationProps = AdminScope & { origin: string; invalidation: number; ref?: Ref<AdministrationHandle> };
+export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & { ref?: Ref<AdministrationHandle> };
 const panels = { members: '成员与角色', squads: 'Squad', skills: 'Skill', code: '代码集成' } as const;
 type Panel = keyof typeof panels;
 
@@ -30,9 +30,11 @@ export function WorkspaceAdministration({ ref, ...props }: AdministrationProps) 
   } }), [panel]);
   const role = read.error ? undefined : read.data?.role;
   return <ScrollView key={JSON.stringify([props.origin, workspace.id, userId, panel])} contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled">
-    {panel && <Button title="返回工作区管理" secondary onPress={() => setPanel(undefined)} />}
-    <Text accessibilityRole="header" style={styles.name}>{panel ? panels[panel] : '工作区管理'}</Text>
-    <ReadStatus {...read} label="成员权限" onRefresh={() => void read.refresh()} />
+    {panel && <View style={styles.actions}>
+      <Text accessibilityRole="header" style={styles.name}>{panels[panel]}</Text>
+      <Button title="返回工作区管理" secondary onPress={() => setPanel(undefined)} />
+    </View>}
+    {(!panel || !role || read.error) && <ReadStatus {...read} label="成员权限" onRefresh={() => void read.refresh()} />}
     {role === 'guest' && <Text style={styles.body}>访客可在已共享项目中协作。</Text>}
     {role && role !== 'guest' && <View style={styles.form}>
       {!panel && (Object.keys(panels) as Panel[]).map(id => <Button key={id} title={panels[id]} secondary onPress={() => setPanel(id)} />)}

@@ -8,6 +8,7 @@ import { useRead } from './useRead';
 import { adminRequest, catalogItem, detail, manages, type CatalogItem } from './administrationApi';
 import { pathId, requiredString, rows } from './workspaces';
 import { WriteNotice } from './WorkspaceWrite';
+import { useWorkspaceForm } from './useWorkspaceForm';
 
 type Props = PanelProps & { item: CatalogItem; reload: () => void };
 type FileDraft = { id?: string; path: string; content: string; revision: number };
@@ -59,9 +60,9 @@ export function SkillResources(props: Props) {
     });
   }
   function updated() { setFile(undefined); setVersion(undefined); refresh(i=>i+1); reload(); }
-  async function changeFile(remove=false) {
-    if (!file) return;
+  async function changeFile(file: FileDraft, prepare: () => Promise<() => Promise<void>>, remove=false) {
     await action.run(async (live, actor) => {
+      const clear = await prepare();
       const fresh=await detail(props,'skills',currentId);
       if (!manages(actor,fresh.creator,userId) || !live()) throw new AuthError('forbidden');
       if (fresh.revision!==file.revision) throw new AuthError('conflict');
@@ -72,6 +73,7 @@ export function SkillResources(props: Props) {
         const saved=object(await adminRequest(props,root+'/files','PUT',{path:file.path.trim(),content:file.content,base_revision:file.revision}));
         if (saved.skill_id!==currentId || (file.id && saved.id!==file.id) || saved.path!==file.path.trim() || saved.content!==file.content) throw new AuthError('protocol');
       }
+      await clear();
       if (live()) updated();
       return remove?'Skill 文件已删除。':'Skill 文件已保存。';
     });
@@ -106,12 +108,9 @@ export function SkillResources(props: Props) {
       {listed.data?.map(row=><Button key={row.id} title={row.label} secondary disabled={action.busy}
         onPress={()=>void (typeof row.version==='number'?openVersion(row.version):openFile(row.id))} />)}
       {mode==='files' && allowed && <Button title="添加 Skill 文件" secondary disabled={action.busy || !listed.data} onPress={()=>void openFile()} />}
-      {file && mode==='files' && <View style={styles.field}>{!file.id && allowed ? <Field label="Skill 文件路径" value={file.path} set={path=>setFile({...file,path})} />
-        : <Text style={styles.label}>{file.path}</Text>}
-        {allowed ? <><Field label="文件正文" value={file.content} set={content=>setFile({...file,content})} multiline />
-          <Button title="保存文件" disabled={!file.path.trim() || action.busy} onPress={()=>void changeFile()} />
-          {file.id && <ConfirmAction title="删除文件" prompt={'删除 '+file.path+'？'} disabled={action.busy} run={()=>void changeFile(true)} />}</>
-          : <Text style={styles.body} selectable>{file.content}</Text>}</View>}
+      {file && mode==='files' && (allowed ? <SkillFileEditor key={file.id ? 'edit/'+file.id : 'create'} {...props} file={file}
+        busy={action.busy} changeFile={changeFile} /> : <View style={styles.field}>
+          <Text style={styles.label}>{file.path}</Text><Text style={styles.body} selectable>{file.content}</Text></View>)}
       {version && mode==='versions' && <View style={styles.field}>
         <Text style={styles.label}>{version.name} · 版本 {version.version}</Text>
         {!!version.content && <ReadingBody source={version.content} label="历史版本正文" />}
@@ -120,5 +119,33 @@ export function SkillResources(props: Props) {
       </View>}
     </>}
     <WriteNotice text={action.notice} />
+  </View>;
+}
+
+function SkillFileEditor(props: Props & {file: FileDraft; busy: boolean;
+  changeFile: (file: FileDraft, prepare: () => Promise<() => Promise<void>>, remove?: boolean) => Promise<void>}) {
+  const { file, busy } = props;
+  const { styles } = useContext(ThemeContext);
+  const revision = String(file.revision);
+  const form = useWorkspaceForm(props, 'admin.skills/' + props.item.id + '/files/' + (file.id ? 'edit/' + file.id : 'create'),
+    {path:file.path, content:file.content, revision});
+  const ready = form.ready && !busy;
+  const stale = form.value.revision !== revision;
+  function save(remove=false) {
+    void props.changeFile({...file, ...form.value, revision:Number(form.value.revision)}, async () => {
+      const sent = await form.flush();
+      return () => form.clear(sent);
+    }, remove);
+  }
+  return <View style={styles.field}>
+    {file.id ? <Text style={styles.label}>{file.path}</Text> : <Field label="Skill 文件路径" value={form.value.path} editable={ready}
+      set={path=>form.change({path})} />}
+    <Field label="文件正文" value={form.value.content} set={content=>form.change({content})} editable={ready} multiline />
+    {!!form.error && <Button title={form.error+' 重试'} secondary onPress={form.retry} />}
+    {stale && <><Text style={styles.notice}>Skill 已更新。当前服务端文件正文如下。</Text>
+      <Text style={styles.body} selectable>{file.content || '（空）'}</Text>
+      <Button title="已核对最新文件，保留我的修改" secondary disabled={!ready} onPress={()=>form.change({revision})} /></>}
+    <Button title="保存文件" disabled={!ready || stale || !!form.error || !form.value.path.trim()} onPress={()=>save()} />
+    {file.id && <ConfirmAction title="删除文件" prompt={'删除 '+file.path+'？'} disabled={!ready || stale || !!form.error} run={()=>save(true)} />}
   </View>;
 }
