@@ -30,6 +30,7 @@ export function MemberAdministration(props: PanelProps & { list: List; reload: (
   const canAdmin = isAdmin(role);
   const pending = useRead(useCallback(() => invitations({ workspace, connection, userId }), [workspace, connection, userId]), 60_000, invalidation, undefined, canAdmin);
   const [editor, setEditor] = useState<string>();
+  const [original, setOriginal] = useState<List[number]>();
   const [email, setEmail] = useState('');
   const [next, setRole] = useState<Role>('member');
   const [grants, setGrants] = useState<string[]>([]);
@@ -45,6 +46,7 @@ export function MemberAdministration(props: PanelProps & { list: List; reload: (
   function open(id: string) {
     const selected = list.find(m => m.id === id);
     setEditor(id);
+    setOriginal(selected);
     setRole(selected?.role ?? 'member');
     setEmail('');
     setGrants(selected?.projects ?? []);
@@ -61,7 +63,8 @@ export function MemberAdministration(props: PanelProps & { list: List; reload: (
       } else {
         const latest = await members(props);
         const current = latest.find(m => m.id === target?.id);
-        if (!live() || !current || current.role !== target?.role || current.user !== target?.user) throw new AuthError('conflict');
+        if (!live() || !current || !original || current.role !== original.role || current.user !== original.user ||
+          current.projects.length !== original.projects.length || current.projects.some(project => !original.projects.includes(project))) throw new AuthError('conflict');
         if (current.role === 'owner' && (actor !== 'owner' || ((op === 'remove' || next !== 'owner') && latest.filter(m => m.role === 'owner').length <= 1))) throw new AuthError('forbidden');
         const path = route + '/members/' + current.id;
         if (op === 'remove') await adminRequest(props, path, 'DELETE');
