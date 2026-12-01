@@ -1,4 +1,5 @@
 import { ReadingBody } from './ReadingBody';
+import { MessageMetadata } from './MessageMetadata';
 import Reply from 'lucide-react-native/icons/reply';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View, type HostInstance } from 'react-native';
@@ -44,6 +45,15 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
   const pages = manualPages ?? snapshot.data?.lookupPath ?? [];
   const cursor = pages.at(-1);
   const comments = snapshot.data?.comments;
+  const commentsById = useMemo(() => new Map(comments?.map(comment => [comment.id, comment])), [comments]);
+  function authorName(comment: DiscussionComment) {
+    if (comment.authorType === 'agent') {
+      const name = previewScope?.agents?.find(agent => agent.id === comment.authorId)?.name || comment.authorId;
+      return name ? '智能体 · ' + name : '智能体';
+    }
+    if (comment.authorId && comment.authorId === previewScope?.userId) return '你';
+    return comment.authorId || '作者';
+  }
   const next = snapshot.data?.next;
   const target = thread && comments?.find((comment) => comment.id === thread);
   const targetNode = useRef<HostInstance>(null);
@@ -179,8 +189,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         }} />
     )}
     {!hideDiscussion && <View style={styles.detailSection}>
-      <Text accessibilityRole="header" style={styles.name}>{thread ? '通知关联的讨论' : '讨论'}</Text>
-      <ReadStatus {...snapshot} label="讨论" onRefresh={() => void snapshot.refresh()} />
+      <ReadStatus {...snapshot} heading={thread ? '通知关联的讨论' : '讨论'} label="讨论" onRefresh={() => void snapshot.refresh()} />
       {receiptEnabled && notice?.view === previewView && <Text accessibilityLiveRegion="polite" style={styles.notice}>
         {notice.text}
       </Text>}
@@ -221,15 +230,14 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
       {comments?.length === 0 && <Text style={styles.body}>
         {cursor ? '没有更早的讨论。' : '暂无评论。'}
       </Text>}
-      {comments?.slice(0, visible).map((comment) => (
-        <View key={comment.id} style={styles.rowDetails}>
-          <Text style={styles.rowCaption}>
-            {comment.id === thread ? '通知指向的评论 · ' : ''}
-            {comment.parentId ? '回复 · ' : ''}
-            {comment.deleted ? '已删除的评论' :
-              [comment.authorType === 'agent' ? '智能体' : '作者', comment.authorId, comment.createdAt]
-                .filter(Boolean).join(' · ')}
-          </Text>
+      {comments?.slice(0, visible).map((comment) => {
+        const parent = commentsById.get(comment.parentId);
+        let relation = comment.parentId ? '回复' : undefined;
+        if (parent) relation = parent.deleted ? '回复已删除的评论' : '回复给 ' + authorName(parent);
+        return <View key={comment.id} style={[styles.discussionEntry, !!comment.parentId && styles.replyEntry]}>
+          {comment.id === thread && <Text style={styles.rowCaption}>通知指向的评论</Text>}
+          {comment.deleted ? <Text style={styles.rowCaption}>已删除的评论</Text> :
+            <MessageMetadata author={authorName(comment)} relation={relation} createdAt={comment.createdAt} />}
           {!comment.deleted && <ReadingBody source={comment.content} item={`comment:${issueId}:${comment.id}`}
             label={comment.parentId ? '回复' : '评论'} target={comment.id === thread}
             anchorRef={comment.id === thread ? setTargetNode : undefined}
@@ -238,8 +246,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
               ref={anchor?.id === comment.id ? previewOpener : undefined}
               accessibilityLabel={`预览回复 · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
               onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} /> : undefined} />}
-        </View>
-      ))}
+        </View>;
+      })}
       {!!comments && comments.length > visible && <Button title="显示本页更多评论" secondary
         onPress={() => setVisible(visible + 20)} />}
       {(cursor || next) && <View style={styles.actions}>
