@@ -18,7 +18,7 @@ async function fixture() {
   const storage = { read: async () => journal, write: async (value: string) => { journal = value; } };
   const behavior = {
     role: 'member', refusal: 0, dropResponse: false, beforeResponse: async () => {}, posts: 0,
-    incomplete: false, changedTotal: false, listOffsets: [] as number[],
+    incomplete: false, changedTotal: false, listOffsets: [] as number[], fields: {} as Record<string, unknown>,
   };
   const existing = {
     id: 'existing', number: 7, identifier: 'FIX-7', workspace_id: workspace.id, title: draft.title,
@@ -40,6 +40,7 @@ async function fixture() {
       return reply([{ workspace_id: workspace.id, user_id: user.id, role: behavior.role }]);
     }
     assert.equal(req.headers['X-Workspace-Slug'], workspace.slug);
+    if (path === '/api/projects/project-1') return reply({ id: 'project-1', workspace_id: workspace.id, title: '项目一' });
     if (path === '/api/issues' && req.method === 'GET') {
       assert.equal(target.searchParams.get('creator_id'), user.id);
       const offset = Number(target.searchParams.get('offset'));
@@ -58,12 +59,13 @@ async function fixture() {
     assert.equal(req.method, 'POST');
     assert.ok(await readCreationAttempt(storage));
     const body = JSON.parse(req.body!);
-    assert.deepEqual(body, draft);
+    assert.deepEqual(body, { ...draft, ...behavior.fields });
     behavior.posts += 1;
     if (behavior.refusal) return reply({ error: 'rejected' }, behavior.refusal);
     const issue = {
       ...existing, id: 'new', number: 8, identifier: 'FIX-8', title: body.title,
-      description: body.description, project_id: null,
+      description: body.description, project_id: typeof behavior.fields.project_id === 'string' ? behavior.fields.project_id : null,
+      ...behavior.fields,
     };
     records.unshift(issue);
     await behavior.beforeResponse();
@@ -89,14 +91,19 @@ test('uses only the confirmed fields and locks simultaneous create submissions',
   assert.equal(behavior.posts, 1);
 });
 
-test('rejects project creation before any write and forbids guests', async () => {
+test('creates in the confirmed project with all selected fields and forbids guests', async () => {
   const { scope, behavior } = await fixture();
-  const projectDraft = { ...draft, projectId: 'project-1' };
-  await assert.rejects(submitIssue(scope, projectDraft, () => true), { kind: 'request' });
+  const projectDraft = { ...draft, projectId: 'project-1', status: 'in_review', priority: 'high',
+    assignee: { type: 'member' as const, id: user.id, name: user.name } };
+  behavior.fields = { project_id: 'project-1', status: 'in_review', priority: 'high', assignee_id: user.id, assignee_type: 'member' };
+  const created = await submitIssue(scope, projectDraft, () => true);
+  assert.ok('issue' in created);
+  assert.equal(created.issue.projectId, projectDraft.projectId);
+  assert.equal(created.issue.assigneeId, user.id);
   behavior.role = 'guest';
   assert.equal(await creationRole(scope), 'guest');
   await assert.rejects(submitIssue(scope, draft, () => true), { kind: 'forbidden' });
-  assert.equal(behavior.posts, 0);
+  assert.equal(behavior.posts, 1);
   assert.equal(await readCreationAttempt(scope.storage), null);
 });
 

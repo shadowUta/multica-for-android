@@ -10,6 +10,7 @@ export type Issue = {
   title: string;
   description?: string;
   status: string;
+  priority?: string;
   statusName: string;
   revision?: number;
   assigneeId: string;
@@ -30,6 +31,7 @@ export type Run = {
   reason: string;
   originatorId: string;
   retryOf: string;
+  rerunOf?: string;
   directAssignment: boolean;
 };
 
@@ -54,6 +56,7 @@ export function readIssue(row: Record<string, unknown>, workspace: Workspace): I
     title: requiredString(row.title),
     description: textField(row.description),
     status: requiredString(row.status),
+    ...(typeof row.priority === 'string' && { priority: row.priority }),
     statusName: textField(row.status_name),
     revision: typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1
       ? row.revision : undefined,
@@ -126,6 +129,7 @@ function readRun(row: Record<string, unknown>, workspace: Workspace, issueId: st
     reason: textField(row.failure_reason),
     originatorId: textField(originator.id),
     retryOf: textField(attribution.retry_of_task_id),
+    ...(typeof attribution.rerun_of_task_id === 'string' && { rerunOf: attribution.rerun_of_task_id }),
     directAssignment: attribution.source === 'direct_human' && attribution.precise === true &&
       evidence.kind === 'issue_assignment' && evidence.ref_id === issueId &&
       !attribution.retry_of_task_id && !attribution.rerun_of_task_id &&

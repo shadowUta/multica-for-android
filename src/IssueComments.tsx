@@ -198,9 +198,9 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
           {pendingAttempts.length === 1 ? '有一条评论发送结果待核对。核对仅查询回执。' : '有多条评论发送结果待核对。核对仅查询回执。'}
         </Text>
         {pendingAttempts.map((attempt, index) => <View key={attempt.key} style={styles.rowDetails}>
-          {(pendingAttempts.length > 1 || usesLocalContract(delivery)) && <Text style={styles.body}>
+          <Text style={styles.body}>
             {attempt.parentId ? '回复' : '评论'} · {attempt.content.trim().slice(0, 80)}{usesLocalContract(delivery) && attempt.parentId ? ' · 父评论 ' + attempt.parentId : ''}
-          </Text>}
+          </Text>
           <Button title={checking ? '正在核对回执…' :
             pendingAttempts.length === 1 ? '核对评论回执' : `核对评论回执 ${index + 1}`}
             secondary disabled={checking} onPress={() => void checkReceipt(attempt.key)} />
