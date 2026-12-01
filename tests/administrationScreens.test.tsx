@@ -4,9 +4,9 @@ import { WorkspaceAdministration } from '../src/WorkspaceAdministration';
 import type { WorkspaceConnection } from '../src/workspaces';
 
 function setup(initialRole: string) {
-  const state = { role: initialRole, revision: 4, name:'Review', content:'Original text' };
+  const state = { role: initialRole, revision: 4, name:'Review', content:'Original text', targetRole:'member', targetProjects:[] as string[] };
   const member = (id:string,user_id:string,role:string) => ({id,user_id,role,name:user_id,workspace_id:'w'});
-  const members = () => [member('m1','alice',state.role),member('m2','bob','member')];
+  const members = () => [member('m1','alice',state.role),{...member('m2','bob',state.targetRole),project_ids:state.targetProjects}];
   const skill = () => ({ id:'skill',workspace_id:'w',name:state.name,description:'Quick checks',content:state.content,created_by:'alice',revision:state.revision });
   const files: {id:string;skill_id:string;path:string;content:string}[]=[];
   const request = jest.fn<WorkspaceConnection['request']>(async (path,method,slug,body) => {
@@ -38,7 +38,9 @@ function setup(initialRole: string) {
   });
   const connection: WorkspaceConnection = {request, authenticateSocket(){},downloadAttachment:async()=>new Uint8Array(),
     downloadAttachmentFile:async()=>{throw Error();}};
-  const app=render(<WorkspaceAdministration workspace={{id:'w',slug:'team',name:'Review team'}} userId="alice" origin="https://team.example.test"
+  const drafts=new Map<string,string>();
+  const storageFor=(key:string)=>({read:async()=>drafts.get(key)??null,write:async(value:string)=>{drafts.set(key,value);}});
+  const app=render(<WorkspaceAdministration storageFor={storageFor} workspace={{id:'w',slug:'team',name:'Review team'}} userId="alice" origin="https://team.example.test"
     invalidation={0} connection={connection} />);
   const press=async(title:string)=>fireEvent.press(await app.findByRole('button',{name:title}));
   return {app,press,state,request};
@@ -86,4 +88,38 @@ test('Skill file and historical version writes follow an explicit review with a 
   expect(request.mock.calls.some(([path])=>path.endsWith('/restore'))).toBe(false);
   await press('确认恢复版本');
   await waitFor(()=>expect(state.content).toBe('Old text'));
+});
+
+test('Skill text and file drafts survive leaving management; restored edits require review if the server advanced',async()=>{
+  const {app,press,state,request}=setup('member');
+  await press('Skill'); await press('Review'); await press('编辑 Skill');
+  await waitFor(()=>expect(app.getByLabelText('Skill 正文').props.editable).toBe(true));
+  fireEvent.changeText(app.getByLabelText('Skill 正文'),'Unsaved changes');
+  await press('返回工作区管理');
+  state.revision++; state.content='Changed elsewhere';
+  await press('Skill'); await press('Review'); await press('编辑 Skill');
+  await waitFor(()=>expect(app.getByLabelText('Skill 正文').props.value).toBe('Unsaved changes'));
+  await app.findByRole('button',{name:'已核对最新内容，保留我的修改'});
+  await press('保存 Skill');
+  expect(request.mock.calls.filter(([,method])=>method==='PUT')).toHaveLength(0);
+  await press('取消编辑'); await press('Skill 文件'); await press('添加 Skill 文件');
+  await waitFor(()=>expect(app.getByLabelText('文件正文').props.editable).toBe(true));
+  fireEvent.changeText(app.getByLabelText('Skill 文件路径'),'runbook.md');
+  fireEvent.changeText(app.getByLabelText('文件正文'),'Original operational notes');
+  await press('返回工作区管理');
+  await press('Skill'); await press('Review'); await press('Skill 文件'); await press('添加 Skill 文件');
+  await waitFor(()=>expect(app.getByLabelText('文件正文').props.value).toBe('Original operational notes'));
+  expect(app.getByLabelText('Skill 文件路径').props.value).toBe('runbook.md');
+  expect(request.mock.calls.filter(([,method])=>method==='PUT')).toHaveLength(0);
+});
+
+test('changing a guest role cannot overwrite project access amended during editing', async()=>{
+  const {app,press,state,request}=setup('admin');
+  state.targetRole='guest'; state.targetProjects=['project-a'];
+  await press('刷新成员权限');
+  await press('成员与角色'); await press('管理 bob'); await press('成员');
+  state.targetProjects=['project-b'];
+  await press('确认更新权限');
+  await app.findByText('内容已经更新。请核对最新内容后再提交。');
+  expect(request.mock.calls.filter(([,method])=>method==='PATCH')).toHaveLength(0);
 });

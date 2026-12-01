@@ -4,17 +4,18 @@ import { AuthError } from './auth';
 import { Button, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import { memberRole, members, type AdminScope, type Role } from './administrationApi';
 import { useWorkspaceWrite } from './WorkspaceWrite';
+import type { SessionStorage } from './session';
 
 export type PanelHandle = { back: () => boolean };
-export type PanelProps = AdminScope & { invalidation: number; role: Role; panelRef?: Ref<PanelHandle> };
+export type PanelProps = AdminScope & { origin: string; storageFor: (key: string) => SessionStorage; invalidation: number; role: Role; panelRef?: Ref<PanelHandle> };
 
-export function Field({ label, value, set, multiline, secret }: {
-  label: string; value: string; set: (v: string) => void; multiline?: boolean; secret?: boolean;
+export function Field({ label, value, set, multiline, secret, editable = true }: {
+  label: string; value: string; set: (v: string) => void; multiline?: boolean; secret?: boolean; editable?: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
   const input = useWorkspaceTextStyle([styles.input, multiline && styles.descriptionInput]);
   return <View style={styles.field}><Text style={styles.label}>{label}</Text>
-    <TextInput accessibilityLabel={label} value={value} onChangeText={set} {...input} multiline={multiline}
+    <TextInput accessibilityLabel={label} value={value} onChangeText={set} {...input} editable={editable} multiline={multiline}
       secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} /></View>;
 }
 
