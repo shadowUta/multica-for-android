@@ -20,8 +20,11 @@ type Reply = {
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 export type StagedAttachment = {
   open(mime: string): void; discard(): void; localUri?: string;
+  documentPage?(format: DocumentFormat, page: number): Promise<DocumentPage>;
   saveAs?(mime: string, verify: () => Promise<void>, signal?: AbortSignal): Promise<boolean>;
 };
+export type DocumentFormat = 'pdf' | 'docx' | 'xlsx' | 'pptx';
+export type DocumentPage = { total: number; title: string; text: string; image?: string; ratio?: number };
 export type PickedAttachment = { id: string; name: string; mime: string; size: number };
 export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string };
 export type AttachmentUploadTransport = (url: string, options: {

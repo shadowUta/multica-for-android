@@ -12,8 +12,6 @@ const draft = { content: '  Keep this exact reply.', parentId: 'parent' };
 const notFound = new AuthError('missing', { status: 404, body: { error: 'no comment has been posted with this Idempotency-Key' } });
 
 function fixture() {
-  process.env.EXPO_PUBLIC_AETHERA35_COMMENT_ORIGIN = origin;
-  process.env.EXPO_PUBLIC_AETHERA35_COMMENT_WORKSPACE = workspaceId;
   let data: string | null = null;
   let role = 'member';
   let receiptMode = 'present';
@@ -147,6 +145,42 @@ test('a distinct send preserves an expired legacy attempt and acknowledges only 
   assert.deepEqual(await readCommentAttempts(scope), [old]);
   assert.deepEqual(calls.filter((call) => call[0] === '/api/issues/issue/comments/idempotent'),
     [['/api/issues/issue/comments/idempotent', 'GET', 'isolated', undefined, undefined, nextKey]]);
+});
+
+test('a workspace receipt arriving during role loss cannot clear the journal or a newer draft', async () => {
+  const { scope, setRole, setReceipt, calls } = fixture();
+  scope.origin = 'https://team.example.test';
+  await saveCommentDraft(scope, { ...draft, version: nextKey });
+  setReceipt('absent');
+  await sendComment(scope, draft, () => key, prepare, current, { revision: 1, draftVersion: nextKey });
+  setReceipt('present');
+  const checkIssue = async () => {
+    const receipt = calls.find((call) => typeof call[4] === 'function' && call[5] === key);
+    if (receipt) setRole('guest');
+  };
+  await assert.rejects(recoverComment(scope, key, checkIssue, current), { kind: 'forbidden' });
+  assert.equal((await readCommentAttempts(scope))[0]?.key, key);
+  const edit = { ...draft, version: '12345678-0000-4000-8000-000000000034' };
+  await saveCommentDraft(scope, edit);
+  setRole('member');
+  const recovered = await recoverComment(scope, key, prepare, current);
+  assert.equal(recovered?.id, 'comment');
+  await recovered?.acknowledge();
+  assert.deepEqual(await readCommentDraft(scope, draft.parentId), edit);
+  assert.deepEqual(await readCommentAttempts(scope), []);
+  assert.equal(calls.filter((call) => call[1] === 'POST').length, 1);
+});
+
+test('an upstream parent rejection retires only this first attempt while preserving the reply draft', async () => {
+  const { scope, setReceipt } = fixture();
+  scope.origin = 'https://team.example.test';
+  const editor = { ...draft, version: nextKey };
+  await saveCommentDraft(scope, editor);
+  setReceipt('absent');
+  scope.submit = async () => { throw new AuthError('request', { status: 400, body: { error: 'invalid parent comment' } }); };
+  await assert.rejects(sendComment(scope, draft, () => key, prepare, current, { revision: 5, draftVersion: nextKey }), { kind: 'request' });
+  assert.deepEqual(await readCommentDraft(scope, draft.parentId), editor);
+  assert.deepEqual(await readCommentAttempts(scope), []);
 });
 
 test('local plans bind the draft and reconcile an interrupted confirmation by operation alone', async () => {

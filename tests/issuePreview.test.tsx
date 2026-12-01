@@ -413,6 +413,18 @@ test('ordinary workspace rechecks a role downgrade before sending and retains th
   expect(JSON.parse(ui.snapshot()).drafts).toEqual([expect.objectContaining({ content: 'Keep my draft', parentId: null })]);
 });
 
+test('an edited direct parent at the same issue revision requires another review', async () => {
+  AppState.currentState = 'active';
+  const ui = setup('member', 'workspace');
+  await ui.press('预览回复 · Selected discussion');
+  await draftPreview(ui, 'Referring to the old wording', false);
+  ui.service.parentText = 'Updated discussion text';
+  await ui.press('确认发送');
+  await ui.app.findByText('发送前核对未通过。议题已更新，请核对后重新预览。');
+  expect(ui.request.mock.calls.filter(([path]) => path.endsWith('/comments'))).toHaveLength(0);
+  expect(ui.app.getByLabelText('评论内容')).toHaveDisplayValue('Referring to the old wording');
+});
+
 test('a workflow change at the same issue revision cannot combine a handoff with an independent trigger preview', async () => {
   const { app, request, press, outcomes, handoff, issue } = setup();
   outcomes.handoff = jest.fn<typeof outcomes.handoff>().mockResolvedValueOnce(handoff)

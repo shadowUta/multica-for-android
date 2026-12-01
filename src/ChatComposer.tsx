@@ -16,6 +16,7 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   invocationDenied: '当前无权调用此智能体，消息未送达。',
   sent: '消息已发送。',
   sameText: '请撰写不同的新消息。原发送仍待核对。',
+  retryMismatch: '正文与原消息不一致，请核对后重试。',
   attachmentsMissing: '消息已发送，服务未将所选附件关联到消息。',
   attachmentsUnverified: '消息已发送，暂时无法从会话记录核对附件。',
 };
@@ -36,6 +37,8 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
   const [draft, setDraft] = useState('');
   const [focused, setFocused] = useState(false);
   const [newMessage, setNewMessage] = useState(false);
+  const [retryId, setRetryId] = useState('');
+  const [retryDraft, setRetryDraft] = useState('');
   const [attempts, setAttempts] = useState<ChatAttempt[]>();
   const [result, setResult] = useState<ChatDeliveryResult>();
   const [busy, setBusy] = useState(false);
@@ -116,7 +119,7 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
   const canStartNew = !!attempts?.length && attempts.every((attempt) => attempt.receiptMissing && attempt.fingerprint);
   const composing = !!attempts && (!attempts.length || (canStartNew && newMessage));
 
-  async function act(id?: string) {
+  async function act(id?: string, resubmit = false) {
     if (running.current || (!id && (!allowed.current || !composing || (!draft.trim() && !selection.current.length)))) return;
     running.current = true;
     setBusy(true);
@@ -153,9 +156,10 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
         setFileNotice('正文和附件链接超出消息长度，请缩短正文。');
         return;
       }
-      const outcome = id ? await delivery.reconcile(id, () => current.current && activeDelivery.current === delivery, fingerprint) :
-        await delivery.submit({
-          content, attachmentIds: files.length ? files.map(file => file.id) : undefined, createId: randomUUID, newMessage, fingerprint, isCurrent,
+      const outcome = id ? resubmit ? await delivery.retry(id, retryDraft, fingerprint, isCurrent) :
+        await delivery.reconcile(id, sameView, fingerprint) : await delivery.submit({
+          content, ...(files.length ? { attachmentIds: files.map(file => file.id), attachmentNames: files.map(file => file.name) } : {}),
+          createId: randomUUID, newMessage, fingerprint, isCurrent,
         });
       if (!current.current) return;
       const accepted = outcome === 'sent' || outcome === 'attachmentsMissing' || outcome === 'attachmentsUnverified';
@@ -167,7 +171,9 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
       if (!current.current) return;
       setAttempts(entries);
       setResult(outcome);
+      if (resubmit && outcome !== 'retryMismatch') setRetryId('');
       if (!id && (accepted || outcome === 'pending')) {
+        if (outcome === 'pending') setRetryDraft(draft);
         replaceFiles([]);
         setDraft('');
         setNewMessage(false);
@@ -204,6 +210,15 @@ export function ChatComposer({ delivery, active, archived, shortKeyboard, canSen
         <Button title="核对发送结果" secondary disabled={busy}
           accessibilityLabel={attempts.length > 1 ? '核对发送结果 ' + attempt.id.slice(-8) : undefined}
           onPress={() => void act(attempt.id)} />
+        {active && attempt.receiptMissing && attempt.fingerprint && (!attempt.attachmentIds || attempt.attachmentNames) &&
+          (retryId === attempt.id ? <>
+            {attempt.attachmentNames?.map((name, index) => <Text key={attempt.attachmentIds![index]} style={styles.rowCaption}>{name}</Text>)}
+            <TextInput accessibilityLabel="原消息正文" placeholder="原消息正文" multiline value={retryDraft}
+              maxLength={chatMessageLimit} editable={!busy} style={styles.input} onChangeText={setRetryDraft} />
+            <Button title="确认重试原消息" disabled={busy || !canSend || (!retryDraft.trim() && !attempt.attachmentIds)}
+              onPress={() => void act(attempt.id, true)} />
+            <Button title="取消重试" secondary disabled={busy} onPress={() => setRetryId('')} />
+          </> : <Button title="重试原消息" secondary disabled={busy || !canSend} onPress={() => { setRetryId(attempt.id); setResult(undefined); }} />)}
       </View>)}
       {active && canStartNew && !composing && <Button title="撰写新消息" secondary disabled={busy || !canSend}
         onPress={() => { setNewMessage(true); setDraft(''); setResult(undefined); }} />}

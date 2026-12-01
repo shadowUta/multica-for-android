@@ -23,7 +23,7 @@ export type PreviewAction = { kind: 'status' } | {
 
 type Preview = { revision: number; target: string } & (
   { kind: 'status'; value: Awaited<ReturnType<typeof previewStatus>> } |
-  { kind: 'comment'; content: string; parentId: string | null; operation?: string; value: Awaited<ReturnType<typeof previewComment>> }
+  { kind: 'comment'; content: string; parentId: string | null; parent?: DiscussionComment; operation?: string; value: Awaited<ReturnType<typeof previewComment>> }
 );
 
 function canPreview(role?: string) {
@@ -195,9 +195,11 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
     }
     try {
       await verify();
+      let checkedParent: DiscussionComment | undefined;
       if (parentId) {
         const checked = await options.refresh();
         if (request.current !== ticket || !checked || 'error' in checked || checked.data?.parent?.id !== parentId) return;
+        checkedParent = checked.data.parent;
       }
       const data: Preview = action.kind === 'status'
         ? { kind: 'status', revision, target: status, value: await previewStatus(connection, workspace, issue, status) }
@@ -205,7 +207,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
           ? { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null,
             operation: await previewLocalComment(delivery, { content: draft, parentId: parentId ?? null }, revision),
             value: { agents: [], blocked: 0 } }
-          : { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null,
+          : { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null, parent: checkedParent,
             value: await previewComment(connection, workspace, issue.id, draft, parentId) };
       await verify();
       setResult(data);
@@ -251,6 +253,12 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
         if (!member || 'error' in member) throw new AuthError(member && 'error' in member ? member.error : 'protocol');
         if (!canPreview(member.data?.member.role)) throw new AuthError('forbidden');
         if (parentId && member.data?.parent?.id !== parentId) throw new AuthError('missing');
+        const currentParent = member.data?.parent;
+        if (confirmed.parent && (currentParent?.content !== confirmed.parent.content ||
+            currentParent.authorId !== confirmed.parent.authorId || currentParent.authorType !== confirmed.parent.authorType ||
+            currentParent.parentId !== confirmed.parent.parentId)) {
+          throw new AuthError('conflict');
+        }
         const latest = await previewComment(connection, workspace, issue.id, confirmed.content, parentId);
         if (!sameCommentPreview(confirmed.value, latest)) throw new AuthError('conflict');
         await verifyIssue();
