@@ -1,5 +1,5 @@
 import { requireNativeModule } from 'expo';
-import { AttachmentSpaceError, AuthError, type AttachmentFileTransport } from './auth';
+import { AttachmentSpaceError, AuthError, type AttachmentFileTransport, type DocumentPage, type DocumentFormat } from './auth';
 import { chooseAttachmentDestination } from './attachmentSelection.android';
 
 type NativeAttachmentViewer = {
@@ -10,6 +10,7 @@ type NativeAttachmentViewer = {
   discard(id: string): void;
   open(id: string, mime: string): void;
   localUri?(id: string): string;
+  documentPage(id: string, format: DocumentFormat, page: number): Promise<DocumentPage>;
   beginExport(id: string, destination: string): string;
   cancelExport(id: string): void;
   exportResult(id: string): Promise<void>;
@@ -41,6 +42,7 @@ export const attachmentFileTransport: AttachmentFileTransport = async (url, { he
           if (signal.aborted) throw new AuthError('network');
           return {
             get localUri() { return native.localUri?.(id); },
+            documentPage: (format, page) => native.documentPage(id, format, page),
             open: (mime) => native.open(id, mime),
             discard: () => native.discard(id),
             async saveAs(mime, verify, exportSignal) {

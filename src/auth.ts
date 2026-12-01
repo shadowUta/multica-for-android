@@ -1,8 +1,8 @@
-import { allowsLocalIssueRequest, isLocalCommentOrigin } from './commentDeployment.ts';
+import { allowsLocalIssueRequest, operationId } from './commentDeployment.ts';
 import { allowsAttachmentUpload, type AttachmentTarget } from './attachmentPolicy.ts';
 
 export type User = { id: string; name: string; email: string };
-type Method = 'GET' | 'POST' | 'PUT';
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 const chatMessagesPath = /^\/api\/chat\/sessions\/[a-f0-9-]+\/messages$/;
 type Options = {
   method: Method;
@@ -20,8 +20,11 @@ type Reply = {
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 export type StagedAttachment = {
   open(mime: string): void; discard(): void; localUri?: string;
+  documentPage?(format: DocumentFormat, page: number): Promise<DocumentPage>;
   saveAs?(mime: string, verify: () => Promise<void>, signal?: AbortSignal): Promise<boolean>;
 };
+export type DocumentFormat = 'pdf' | 'docx' | 'xlsx' | 'pptx';
+export type DocumentPage = { total: number; title: string; text: string; image?: string; ratio?: number };
 export type PickedAttachment = { id: string; name: string; mime: string; size: number };
 export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string };
 export type AttachmentUploadTransport = (url: string, options: {
@@ -234,11 +237,12 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     }
     const commentPost = method === 'POST' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments$/.test(path);
     const commentReceipt = method === 'GET' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\/idempotent(?:\?parent_id=[A-Za-z0-9_-]+)?$/.test(path);
-    // The pinned OSS write route does not enforce the Android member policy.
-    if (commentPost) throw new AuthError('forbidden');
-    if (commentReceipt || options.idempotencyKey !== undefined) {
-      if (!commentReceipt || !isLocalCommentOrigin(origin) || !options.token || !options.slug ||
-          !options.idempotencyKey || !/^[0-9a-f-]{36}$/.test(options.idempotencyKey)) throw new AuthError('forbidden');
+    const autopilot = method === 'POST' && path.match(/^\/api\/autopilots\/([^/]+)\/(?:trigger|deliveries\/([^/]+)\/replay)$/);
+    const keyedAutopilot = !!autopilot && operationId.test(autopilot[1]) &&
+      (autopilot[2] === undefined || operationId.test(autopilot[2]));
+    if (commentPost || commentReceipt || autopilot || options.idempotencyKey !== undefined) {
+      if (!(commentPost || commentReceipt || keyedAutopilot) || !options.token || !options.slug ||
+          !options.idempotencyKey || !operationId.test(options.idempotencyKey)) throw new AuthError('forbidden');
       headers['Idempotency-Key'] = options.idempotencyKey;
     }
 
@@ -259,8 +263,9 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         const kind = httpFailure(status);
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
-        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') ||
-             threadNotFound || commentReceipt || localIssueRequest || chatSubmission) &&
+        const taskCommand = method === 'POST' && /^\/api\/tasks\/[A-Za-z0-9_-]+\/(cancel|rerun)$/.test(path);
+        if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || taskCommand ||
+             threadNotFound || commentReceipt || commentPost || keyedAutopilot || localIssueRequest || chatSubmission) &&
             status >= 400 && status < 500) {
           let body: unknown;
           try {
@@ -274,6 +279,12 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         throw new AuthError(kind);
       }
       if (chatSubmission && response.status !== 201) throw new AuthError('protocol');
+      if (commentPost && response.status !== 201 &&
+          !(response.status === 200 && response.headers?.get('Idempotent-Replayed') === 'true')) throw new AuthError('protocol');
+      if (response.status === 204) {
+        options.readHeaders?.(response.headers);
+        return null;
+      }
       let body: string;
       try {
         body = await response.text();
@@ -295,7 +306,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   return {
     async uploadAttachment(origin: string, token: string, workspace: { id: string; slug: string }, userId: string,
       target: AttachmentTarget, file: PickedAttachment, signal: AbortSignal) {
-      if (!uploadTransport || !allowsAttachmentUpload(origin, workspace.id, target)) throw new AuthError('forbidden');
+      if (!uploadTransport || !allowsAttachmentUpload(workspace.id, target)) throw new AuthError('forbidden');
       if (!/^[a-zA-Z0-9_-]+$/.test(workspace.slug) || !file.name.trim() || !Number.isSafeInteger(file.size) ||
           file.size < 0 || file.size > attachmentSizeLimit) throw new AuthError('request');
       if (signal.aborted) throw new AuthError('sessionChange');

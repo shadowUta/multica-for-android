@@ -8,6 +8,9 @@ import { AuthError } from './auth';
 import type { CommentDelivery } from './commentDelivery';
 import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
+import { IssueTools } from './IssueTools';
+import { IssueEditor, type IssueDraftStorage } from './IssueEditor';
+import type { RunCommandJournal } from './runControls';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
   closeDispatchAttempt, dispatchAttempts, dispatchIssue, DispatchError, dispatchRecovery, matchingRun, readIntent, unassigned,
@@ -205,7 +208,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
-    openCommentStorage, statusDelivery, getRunPlace, fontScale,
+    openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, runJournal, editDraftStorage,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -280,10 +283,17 @@ export function IssueScreen({
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {discussionAnchor && discussion}
       {canOpenPreview && <View style={styles.actions} testID="issue-actions">
-        {previewScope && <Button title={statusDelivery ? '更改议题状态' : '预览状态流转'} secondary icon={GitBranch} ref={statusOpener} onPress={() => setStatusPreview(previewView)} />}
+        {previewScope && <Button title="更改议题状态" secondary icon={GitBranch} ref={statusOpener} onPress={() => setStatusPreview(previewView)} />}
         {resources && <Button title={resources.open ? '收起附件与关联' : '附件与关联'} secondary icon={Paperclip}
           expanded={resources.open} disabled={resources.disabled} onPress={resources.toggle} />}
       </View>}
+      {canOpenPreview && issue && editDraftStorage && <IssueEditor draftStorage={editDraftStorage} invalidation={invalidation} key={issue.id + ':' + issueProjectId} scope={{ workspace, connection, userId }}
+        issue={issue} onRefresh={onInvalidate} onChanged={(updated) => {
+          if (updated.projectId !== issue.projectId) onIssueMoved?.(updated.projectId ?? null);
+          onInvalidate();
+        }} />}
+      {canOpenPreview && issue && <IssueTools key={issue.id + '/' + issue.projectId} workspace={workspace} connection={connection}
+        issueId={issue.id} userId={userId} agents={devices?.agents} invalidation={invalidation} verify={verifyIssueProject} invalidate={onInvalidate} />}
       {canOpenPreview && previewScope && statusPreview === previewView && <IssuePreview action={{ kind: 'status' }}
         scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)}
         statusDelivery={statusDelivery} onStatusChanged={onInvalidate} />}
@@ -294,6 +304,7 @@ export function IssueScreen({
         <IssueRuns key={`runs:${issue.id}:${issue.projectId ?? ''}`} issue={issue} issueSnapshot={snapshot}
           workspace={workspace} connection={connection} userId={userId} issueId={issueId}
           runId={runId} onRun={onRun} getRunPlace={getRunPlace} invalidation={invalidation} dispatchStorage={dispatchStorage}
+          runJournal={runJournal}
           storageKey={storageKey} devices={devices} devicesFresh={devicesFresh}
           setDispatching={setDispatching} onInvalidate={onInvalidate} projectFresh={!projectError}
           verifyProject={verifyProject} verifyIssue={verifyIssueProject} />
@@ -304,6 +315,9 @@ export function IssueScreen({
 }
 
 type IssueScreenProps = {
+  editDraftStorage?: IssueDraftStorage;
+  onIssueMoved?: (projectId: string | null) => void;
+  runJournal?: RunCommandJournal;
   workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;
   runId: string; onRun: (id: string, place?: ReadingPlace) => void; getRunPlace?: (id: string) => ReadingPlace | undefined;
   invalidation: number; dispatchStorage: SessionStorage;
@@ -322,7 +336,7 @@ type IssueScreenProps = {
 
 function IssueRuns({
   workspace, connection, userId, issueId, runId, onRun, getRunPlace, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject, verifyIssue,
+  devices, devicesFresh, setDispatching, onInvalidate, issue, issueSnapshot, projectFresh, verifyProject, verifyIssue, runJournal,
 }: IssueScreenProps & {
   issue: Issue; issueSnapshot: ReturnType<typeof useRead<Issue>>; verifyProject?: () => Promise<void>;
   verifyIssue: () => Promise<void>; projectFresh: boolean;
@@ -454,7 +468,7 @@ function IssueRuns({
         <RunDetails key={run.id} run={run} selectedRuntimeId={
           candidate?.run.id === run.id ? candidate.selectedRuntimeId ?? null : undefined
         }
-          devices={devices} connection={connection} workspace={workspace} issueId={issueId}
+          devices={devices} connection={connection} workspace={workspace} issueId={issueId} userId={userId} runJournal={runJournal}
           invalidation={invalidation} verifyRun={verifyRun} allowsRun={allowsRun} onOutputDenied={revokeRunAccess} />
       ) : !snapshot.error && detail && <EmptyState>当前记录中找不到这次运行。</EmptyState> : (
         <>

@@ -10,8 +10,11 @@ import Plus from 'lucide-react-native/icons/plus';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
+import { WorkspaceDocuments, type DocumentNavigation } from './WorkspaceDocuments';
+import { WorkspaceAutomations } from './WorkspaceAutomations';
+import { WorkspaceAdministration, type AdministrationHandle } from './WorkspaceAdministration';
 import { CreateIssueScreen } from './CreateIssueScreen';
-import { allowsCommentReceipts, allowsLocalCommentContract } from './commentDeployment';
+import { workspaceCommentSubmit } from './commentDelivery';
 import { dispatchKey } from './dispatch';
 import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
 import { IssueDetailScroll, type ReadingPlace } from './IssueDetailScroll';
@@ -23,6 +26,7 @@ import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
 import { getProject } from './projects';
 import { useWorkspaceRealtime } from './realtime';
+import { useWorkspaceNotifications, WorkspaceNotificationSetting } from './WorkspaceNotifications';
 import type { SessionStorage } from './session';
 import { TeamScreen, type TeamPage, type TeamVisit } from './TeamScreen';
 import { isAccessError, useRead } from './useRead';
@@ -82,22 +86,27 @@ type WorkspaceHeader = {
 type WorkspaceActions = {
   back: () => boolean;
   navigate: (tab: WorkspaceTab) => void;
+  openInbox: () => void;
   createIssue: () => void;
 };
 
 function WorkspaceHub({
   workspace, origin, connection, userId, storageFor, chatAccess, navigation, scope, showingWorkspace, ref, onHeader,
-  fontScale, contentWidth, splitWidth, invalidation, onInvalidate,
+  fontScale, contentWidth, splitWidth, invalidation, onInvalidate, notificationSetting,
 }: {
   workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
   navigation?: WorkspaceNavigation; scope: string; showingWorkspace: boolean; chatAccess: WorkspaceChatAccess;
   ref: Ref<WorkspaceActions>; onHeader: (header: WorkspaceHeader) => void;
+  notificationSetting: ReactNode;
   fontScale: number; contentWidth: number; splitWidth: number; invalidation: number; onInvalidate: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const previous = navigation?.detail;
   const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
   const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
+  const documentNavigation = useRef<DocumentNavigation>(null);
+  const automationNavigation = useRef<{ back: () => boolean }>(null);
+  const adminNavigation = useRef<AdministrationHandle>(null);
   const [personalVisited, setPersonalVisited] = useState(() => ({ inbox: tab === 'inbox', chat: tab === 'chat' }));
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
@@ -138,6 +147,10 @@ function WorkspaceHub({
   const searchVisible = tab === 'search' && !issueId;
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
+  const runJournal = useCallback((issue: string, run: string) => {
+    const key = 'run.' + dispatchKey(origin, userId, workspace.id, JSON.stringify([issue, run]));
+    return { key, storage: storageFor(key) };
+  }, [origin, userId, workspace.id, storageFor]);
   const statusDelivery = useMemo<StatusDelivery | undefined>(() => {
     const key = 'transition.' + storageKey;
     const delivery = { origin, workspace, connection, userId, issueId, key, storage: storageFor(key) };
@@ -145,8 +158,8 @@ function WorkspaceHub({
   }, [origin, workspace, connection, userId, issueId, storageKey, storageFor]);
   const openCommentStorage = useCallback((projectId: string | null) => {
     const key = 'comment.' + dispatchKey(origin, userId, workspace.id, JSON.stringify([issueId, projectId]));
-    return { origin, key, storage: storageFor(key) };
-  }, [origin, userId, workspace.id, issueId, storageFor]);
+    return { origin, key, storage: storageFor(key), submit: workspaceCommentSubmit(connection, workspace, issueId) };
+  }, [origin, userId, workspace, issueId, storageFor, connection]);
   const creationKey = 'create.' + dispatchKey(origin, userId, workspace.id, '');
   const creationScope = useMemo(() => ({
     connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),
@@ -213,6 +226,9 @@ function WorkspaceHub({
 
   const back = useCallback(() => {
     if (dispatching || createBusy) return true;
+    if (tab === 'docs' && documentNavigation.current?.back()) return true;
+    if (tab === 'automations' && automationNavigation.current?.back()) return true;
+    if (tab === 'administration' && adminNavigation.current?.back()) return true;
     if (creating) {
       Keyboard.dismiss();
       setCreating(false);
@@ -280,7 +296,7 @@ function WorkspaceHub({
       setPersonalVisited({ ...personalVisited, [next]: true });
     }
     if (next === 'issues' && projectId) browseIssues('');
-    else if (next !== tab) {
+    else if (next !== tab || (next === 'inbox' && issueId)) {
       setTab(next);
       setFromSearch(false);
       setIssueScope(undefined);
@@ -359,7 +375,8 @@ function WorkspaceHub({
     setQuery('');
     setStatus(issue.status);
     changePage(0);
-    openIssue(issue.id);
+    if (projectId && projectId !== issue.projectId) setProjectId(issue.projectId ?? '');
+    openIssue(issue.id, issue.projectId ?? null);
     onInvalidate();
   }
 
@@ -383,7 +400,8 @@ function WorkspaceHub({
     teamPage?.kind === 'agent' ? 'agent:' + teamPage.scope.agentId :
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const chat = tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
-  const pageTitle = creating ? '新建议题' : tab === 'projects' ? '项目' :
+  const pageTitle = creating ? '新建议题' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
+    tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
     tab === 'chat' ? chatSession ? chat?.title ?? '会话消息' : '聊天' :
@@ -398,10 +416,11 @@ function WorkspaceHub({
   const showBack = !creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) ||
     (!issueId && fromSearch) || (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession));
   const projectName = project.data?.title;
-  const canCreate = !creating && tab === 'issues' && listVisible && !runId && !projectId;
+  const canCreate = !creating && tab === 'issues' && listVisible && !runId && projectAvailable && !project.error;
   useImperativeHandle(ref, () => ({
     back,
     navigate: (next) => { if (showingWorkspace || next !== tab) navigate(next); },
+    openInbox: () => navigate('inbox'),
     createIssue: () => { Keyboard.dismiss(); setCreating(true); },
   }));
   // The scoped pages can unmount as directory access changes. The shell and account form stay mounted.
@@ -414,10 +433,16 @@ function WorkspaceHub({
 
   return (
     <ReadingChoices.Provider value={readingChoices}>
-      {creating && <CreateIssueScreen scope={creationScope} onCreated={showCreated} onBusy={setCreateBusy} />}
+      {creating && <CreateIssueScreen scope={creationScope} initialProject={project.data} onCreated={showCreated} onBusy={setCreateBusy} />}
       <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating}
         importantForAccessibility={!showingWorkspace || creating ? 'no-hide-descendants' : 'auto'}>
+        {tab === 'docs' && <WorkspaceDocuments ref={documentNavigation} workspace={workspace} connection={connection} userId={userId}
+            origin={origin} invalidation={invalidation} storageFor={storageFor} />}
+        {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
+          origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
+        {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
+          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} />}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
           invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
@@ -476,11 +501,13 @@ function WorkspaceHub({
             style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId} fontScale={fontScale}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
+              onIssueMoved={(next) => { setIssueScope({ projectId: next }); if (projectId) setProjectId(next ?? ''); }}
               runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
               invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               statusDelivery={statusDelivery}
-              openCommentStorage={allowsCommentReceipts(origin, workspace.id) || allowsLocalCommentContract(origin, workspace.id, issueId) ? openCommentStorage : undefined}
+              runJournal={runJournal} editDraftStorage={{ origin, storageFor }}
+              openCommentStorage={openCommentStorage}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
               discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}
               resources={{ open: resourcesOpen, disabled: dispatching, onIssue: openRelated,
@@ -490,7 +517,7 @@ function WorkspaceHub({
         {split && !issueId && projectAvailable && <View style={styles.emptyDetail}>
           <Text style={styles.body}>选择议题以查看详情</Text>
         </View>}
-        {personalVisited.inbox && <InboxScreen workspace={workspace} connection={connection} userId={userId}
+        {personalVisited.inbox && <InboxScreen workspace={workspace} connection={connection} userId={userId} notificationSetting={notificationSetting}
           invalidation={invalidation} fontScale={fontScale} visible={tab === 'inbox' && !issueId} onIssue={(notification) => {
             if (!notification.issueId) return;
             openIssue(notification.issueId, notification.projectId);
@@ -506,6 +533,7 @@ function WorkspaceHub({
             style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
             <TeamScreen key={teamView + (teamPage?.kind === 'run' ? ':' + teamPage.target.id : '')}
               workspace={workspace} connection={connection} userId={userId} catalog={devices}
+              runJournal={runJournal}
               invalidation={invalidation} page={teamPage} open={openTeam} changePage={changeTeamPage} />
           </IssueDetailScroll>
         )}
@@ -538,6 +566,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const [workspaceVisited, setWorkspaceVisited] = useState(!accountOpen);
   const workspaceActions = useRef<WorkspaceActions>(null);
   const [workspaceHeader, setWorkspaceHeader] = useState<WorkspaceHeader>();
+  const [notificationDestination, setNotificationDestination] = useState('');
   const [selected, setSelected] = useState(navigation?.selected ?? '');
   const [invalidation, setInvalidation] = useState(0);
   const [storageError, setStorageError] = useState(false);
@@ -557,6 +586,9 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   [selectedId, selectedSlug, selectedName]);
   const onInvalidate = useCallback(() => setInvalidation((value) => value + 1), []);
   useWorkspaceRealtime(connection, origin, activeWorkspace?.slug ?? '', onInvalidate);
+  const notifications = useWorkspaceNotifications(connection, origin, activeWorkspace, userId, () => {
+    if (activeWorkspace) setNotificationDestination(dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug));
+  });
 
   useEffect(() => {
     if (navigation?.selected !== undefined) return;
@@ -650,6 +682,15 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
 
   const scope = activeWorkspace && dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug);
   const header = scope && workspaceHeader?.scope === scope ? workspaceHeader : undefined;
+  useEffect(() => {
+    if (!notificationDestination) return;
+    if (scope !== notificationDestination) { setNotificationDestination(''); return; }
+    if (!header || header.creating || header.dispatching || !workspaceActions.current) return;
+    resumeWorkspace();
+    workspaceActions.current.openInbox();
+    setNotificationDestination('');
+    onInvalidate();
+  }, [notificationDestination, scope, header, onInvalidate]);
   const shell = {
     layout, accountOpen, pickerOpen, onSwitch: openWorkspacePicker,
     onAccount: () => {
@@ -684,6 +725,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   return (
     <WorkspaceFontSizeContext.Provider value={resolveFontSize}>
       <View style={styles.workspaceFrame}>
+        {notificationDestination && header?.creating && <Text style={styles.body} accessibilityLiveRegion="polite">完成议题编辑后将打开收件箱提醒。</Text>}
         {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
         <NavigationShell navigation={shell} title={accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : header?.title ?? '工作区'}
           workspaceName={activeWorkspace?.name} projectName={showingWorkspace ? header?.projectName : undefined}
@@ -707,7 +749,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
           </>}>
           {pageContent}
           {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope}
-            showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader}
+            showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader} notificationSetting={<WorkspaceNotificationSetting state={notifications} />}
             workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
             storageFor={storageFor} chatAccess={chatAccess(activeWorkspace.id)} navigation={navigation} fontScale={fontScale}
             contentWidth={usableWidth - (layout.docked ? sidebarWidth : 0)} splitWidth={splitWidth}

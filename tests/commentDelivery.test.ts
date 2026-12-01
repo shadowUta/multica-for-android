@@ -12,8 +12,6 @@ const draft = { content: '  Keep this exact reply.', parentId: 'parent' };
 const notFound = new AuthError('missing', { status: 404, body: { error: 'no comment has been posted with this Idempotency-Key' } });
 
 function fixture() {
-  process.env.EXPO_PUBLIC_AETHERA35_COMMENT_ORIGIN = origin;
-  process.env.EXPO_PUBLIC_AETHERA35_COMMENT_WORKSPACE = workspaceId;
   let data: string | null = null;
   let role = 'member';
   let receiptMode = 'present';
@@ -100,17 +98,29 @@ test('a generic 404 does not enable writes and loss of foreground during persist
   assert.equal(calls.filter((call) => call[1] === 'POST').length, 0);
 });
 
-test('transport refuses writes for the bound OSS and Cloud without a commit-time policy', async () => {
+test('ordinary authorized origins accept scoped comment writes and receipt lookups with a valid key', async () => {
   const { scope, calls } = fixture();
-  const api = makeApi(async () => { throw new Error('No request allowed'); }, '0.4.23');
-  await assert.rejects(api.workspaceRequest(origin, 'token', '/api/issues/issue/comments',
-    'POST', 'test', { content: 'comment' }, undefined, key), { kind: 'forbidden' });
-  await assert.rejects(api.workspaceRequest('https://api.multica.ai', 'token', '/api/issues/issue/comments',
-    'POST', 'test', { content: 'comment' }, undefined, key), { kind: 'forbidden' });
-  await assert.rejects(api.workspaceRequest('https://api.multica.ai', 'token', '/api/issues/issue/comments/idempotent',
-    'GET', 'test', undefined, undefined, key), { kind: 'forbidden' });
-  await assert.rejects(sendComment({ ...scope, workspace: { ...scope.workspace, id: 'other' } },
-    draft, () => key, prepare, current), { kind: 'forbidden' });
+  const requests: string[] = [];
+  const api = makeApi(async (url, options) => {
+    assert.equal(options.headers['Idempotency-Key'], key);
+    requests.push(url);
+    return { status: options.method === 'POST' ? 201 : 200, ok: true, text: async () => '{}' };
+  }, 'test');
+  for (const host of [origin, 'https://workspace.example.test']) {
+    await api.workspaceRequest(host, 'token', '/api/issues/issue/comments', 'POST', 'space', { content: 'comment' }, undefined, key);
+    await api.workspaceRequest(host, 'token', '/api/issues/issue/comments/idempotent?parent_id=parent', 'GET', 'space', undefined, undefined, key);
+  }
+  const trigger = '/api/autopilots/' + key;
+  for (const path of [trigger + '/trigger', trigger + '/deliveries/' + nextKey + '/replay']) {
+    await api.workspaceRequest(origin, 'token', path, 'POST', 'space', {}, undefined, key);
+    await assert.rejects(api.workspaceRequest(origin, 'token', path, 'POST', 'space', {}), { kind: 'forbidden' });
+  }
+  for (const [route, token, slug, header] of [
+    ['/api/issues/issue/comments', '', 'space', key], ['/api/issues/issue/comments', 'token', '', key],
+    ['/api/issues/issue/comments', 'token', 'space', '-'.repeat(36)], ['/api/issues', 'token', 'space', key],
+    [trigger + '/deliveries/not-a-uuid/replay', 'token', 'space', key],
+  ]) await assert.rejects(api.workspaceRequest(origin, token, route, 'POST', slug, {}, undefined, header), { kind: 'forbidden' });
+  assert.equal(requests.length, 6);
   await assert.rejects(sendComment({ ...scope, submit: undefined }, draft, () => key, prepare, current), { kind: 'forbidden' });
   assert.deepEqual(calls, []);
 });
@@ -135,6 +145,42 @@ test('a distinct send preserves an expired legacy attempt and acknowledges only 
   assert.deepEqual(await readCommentAttempts(scope), [old]);
   assert.deepEqual(calls.filter((call) => call[0] === '/api/issues/issue/comments/idempotent'),
     [['/api/issues/issue/comments/idempotent', 'GET', 'isolated', undefined, undefined, nextKey]]);
+});
+
+test('a workspace receipt arriving during role loss cannot clear the journal or a newer draft', async () => {
+  const { scope, setRole, setReceipt, calls } = fixture();
+  scope.origin = 'https://team.example.test';
+  await saveCommentDraft(scope, { ...draft, version: nextKey });
+  setReceipt('absent');
+  await sendComment(scope, draft, () => key, prepare, current, { revision: 1, draftVersion: nextKey });
+  setReceipt('present');
+  const checkIssue = async () => {
+    const receipt = calls.find((call) => typeof call[4] === 'function' && call[5] === key);
+    if (receipt) setRole('guest');
+  };
+  await assert.rejects(recoverComment(scope, key, checkIssue, current), { kind: 'forbidden' });
+  assert.equal((await readCommentAttempts(scope))[0]?.key, key);
+  const edit = { ...draft, version: '12345678-0000-4000-8000-000000000034' };
+  await saveCommentDraft(scope, edit);
+  setRole('member');
+  const recovered = await recoverComment(scope, key, prepare, current);
+  assert.equal(recovered?.id, 'comment');
+  await recovered?.acknowledge();
+  assert.deepEqual(await readCommentDraft(scope, draft.parentId), edit);
+  assert.deepEqual(await readCommentAttempts(scope), []);
+  assert.equal(calls.filter((call) => call[1] === 'POST').length, 1);
+});
+
+test('an upstream parent rejection retires only this first attempt while preserving the reply draft', async () => {
+  const { scope, setReceipt } = fixture();
+  scope.origin = 'https://team.example.test';
+  const editor = { ...draft, version: nextKey };
+  await saveCommentDraft(scope, editor);
+  setReceipt('absent');
+  scope.submit = async () => { throw new AuthError('request', { status: 400, body: { error: 'invalid parent comment' } }); };
+  await assert.rejects(sendComment(scope, draft, () => key, prepare, current, { revision: 5, draftVersion: nextKey }), { kind: 'request' });
+  assert.deepEqual(await readCommentDraft(scope, draft.parentId), editor);
+  assert.deepEqual(await readCommentAttempts(scope), []);
 });
 
 test('local plans bind the draft and reconcile an interrupted confirmation by operation alone', async () => {
@@ -230,7 +276,7 @@ test('0.4.39 pending records restore per parent and old receipts cannot clear a 
   assert.deepEqual((await readCommentAttempts(local)).map((entry) => entry.key), [nextKey]);
   await assert.rejects(readCommentDraft({ ...local, key: 'different account storage scope' }, null), { kind: 'storage' });
   for (const wrong of [{ origin: 'https://api.multica.ai' }, { workspace: scope.workspace }, { issueId: 'other' }]) {
-    await assert.rejects(readCommentDraft({ ...local, ...wrong }, null), { kind: 'forbidden' });
+    await assert.rejects(readCommentDraft({ ...local, ...wrong }, null), { kind: 'storage' });
   }
 });
 

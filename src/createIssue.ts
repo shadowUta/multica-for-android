@@ -1,9 +1,11 @@
 import { AuthError, object } from './auth.ts';
 import { issuePath, readIssue, type Issue } from './issues.ts';
+import { fieldBody, type IssueFields } from './issueMutations.ts';
+import { getProject } from './projects.ts';
 import type { SessionStorage } from './session.ts';
 import { assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
 
-export type IssueDraft = { title: string; description: string };
+export type IssueDraft = { title: string; description: string } & IssueFields;
 type Scope = { connection: WorkspaceConnection; workspace: Workspace; userId: string };
 type LocalScope = Scope & { storage: SessionStorage; key: string };
 // An upgrade can retain a pending project creation from 0.3.6.
@@ -100,15 +102,17 @@ export function submitIssue(scope: LocalScope, draft: IssueDraft, foreground: ()
     const { connection, workspace, storage } = scope;
     const pending = await readCreationAttempt(storage);
     if (pending) return { attempt: pending };
-    if ('projectId' in draft || !draft.title.trim() || /\0/.test(draft.title + draft.description)) {
+    if (!draft.title.trim() || /\0/.test(draft.title + draft.description)) {
       throw new AuthError('request');
     }
+    const fields = fieldBody(draft);
     if (await creationRole(scope) !== 'member') throw new AuthError('forbidden');
+    if (draft.projectId) await getProject(connection, workspace, draft.projectId);
     const before = await readCreationPage(scope, 0);
     if (before.entries.length !== Math.min(recoveryPageSize, before.total)) throw new AuthError('protocol');
     if (!foreground()) throw new AuthError('request');
     const attempt = {
-      title: draft.title, description: draft.description, projectId: '',
+      title: draft.title, description: draft.description, projectId: draft.projectId ?? '',
       beforeNumber: Math.max(0, ...before.entries.map((entry) => entry.number)),
     };
     await writeAttempt(storage, attempt);
@@ -120,6 +124,7 @@ export function submitIssue(scope: LocalScope, draft: IssueDraft, foreground: ()
     let issue: Issue;
     try {
       const response = object(await connection.request('/api/issues', 'POST', workspace.slug, {
+        ...fields,
         title: draft.title,
         ...(draft.description !== '' && { description: draft.description }),
       }));

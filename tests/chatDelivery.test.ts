@@ -2,16 +2,66 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { AuthError } from '../src/auth.ts';
-import { displayChatBody, makeChatDelivery, messageWithFile } from '../src/chatDelivery.ts';
+import { ChatFileAccessUnconfirmed, displayChatBody, makeChatDelivery, messageWithFile, messageWithFiles } from '../src/chatDelivery.ts';
 import type { WorkspaceConnection } from '../src/workspaces.ts';
 
-const origin = 'https://127.0.0.1:19485';
+const origin = 'https://workspace.example.invalid';
 const workspace = { id: '42202611-2700-4000-8000-000000000042', slug: 'workspace' };
 const sessionId = '10000000-0000-4000-8000-000000000001';
 const first = '20000000-0000-4000-8000-000000000002';
 const second = '30000000-0000-4000-8000-000000000003';
 const scope = { origin, workspace, sessionId, userId: 'member' };
 const active = () => true;
+
+test('receipt recovery clears only the original draft version before dropping its durable send record',async()=>{
+  const server=testDelivery();
+  const original={...submission('Original text'),draftVersion:second};
+  const retired:string[]=[];
+  const clear=async(version:string)=>{
+    assert.equal((await server.make().load())[0].draftVersion,second);
+    retired.push(version);
+  };
+  server.setAnswer(fail(lost));
+  assert.equal(await server.make().submit({...original,clearDraft:clear}),'pending');
+  assert.deepEqual(retired,[]);
+  assert.ok(![...server.saved.values()].some(v=>v.includes('Original text')));
+  server.setAnswer(fail(absent));
+  assert.equal(await server.make().reconcile(first,active,original.fingerprint,clear),'receiptMissing');
+  assert.deepEqual(retired,[second]);
+  assert.equal(await server.make().retry(first,'Changed text',original.fingerprint,active,clear),'retryMismatch');
+  server.setAnswer(fail(found));
+  assert.equal(await server.make().reconcile(first,active,original.fingerprint,clear),'sent');
+  assert.deepEqual(retired,[second,second]);
+  assert.deepEqual(await server.make().load(),[]);
+  assert.deepEqual(server.posted,[{content:'Original text',submission_id:first},{content:'',submission_id:first},{content:'',submission_id:first}]);
+});
+
+test('chat uploads recheck this session’s file-access capability before transferring bytes', async () => {
+  let access: string | null = null, sends = 0;
+  const connection: WorkspaceConnection = {
+    authenticateSocket: () => {},
+    downloadAttachment: async () => { throw Error('unexpected download'); },
+    downloadAttachmentFile: async () => { throw Error('unexpected download'); },
+    request: async (_path, _method, _slug, _body, readHeaders) => {
+      readHeaders?.({ get: name => name === 'X-Multica-Chat-File-Access' ? access : null });
+      return { id: sessionId, creator_id: 'member', workspace_id: workspace.id, status: 'active', updated_at: 'now', unread_count: 0 };
+    },
+    canUploadAttachment: () => true,
+    uploadAttachment: async (_workspace, _target, file) => { sends++; return file; },
+  };
+  const delivery = makeChatDelivery({ ...scope, connection, storageFor: () => ({ read: async () => null, write: async () => {} }) });
+  const file = { id: 'local', mime: 'text/plain', size: 12, name: 'shared.txt' };
+  const signal = new AbortController().signal;
+  await assert.rejects(delivery.upload(file, signal, active), ChatFileAccessUnconfirmed);
+  assert.equal(sends, 0);
+  await delivery.upload(file, signal, active, true);
+  access = 'session-v1';
+  await delivery.upload(file, signal, active);
+  assert.equal(sends, 2);
+  access = null;
+  await assert.rejects(delivery.upload(file, signal, active), ChatFileAccessUnconfirmed);
+  assert.equal(sends, 2);
+});
 const accepted = { message_id: second, task_id: sessionId, supports_queue: true, queued: false };
 const absent = new AuthError('request', { status: 400, body: { error: 'content is required' } });
 const found = new AuthError('conflict', {
@@ -25,8 +75,6 @@ const lost = new AuthError('network');
 const fail = (error: AuthError) => () => { throw error; };
 
 function testDelivery() {
-  process.env.EXPO_PUBLIC_AETHERA42_CHAT_ORIGIN = origin;
-  process.env.EXPO_PUBLIC_AETHERA42_CHAT_WORKSPACE = workspace.id;
   const saved = new Map<string, string>();
   const posted: object[] = [];
   const denied: string[] = [];
@@ -99,6 +147,26 @@ test('after a lost attachment send, checks the original receipt and scoped messa
   assert.deepEqual(await make().load(), []);
 });
 
+test('explicit retry after absent receipt verifies the original caption and reuses the same submission and both uploaded files', async () => {
+  const { make, posted, setAnswer } = testDelivery();
+  const files = [{ id: sessionId, name: 'a.txt' }, { id: second, name: 'b.bin' }];
+  const content = messageWithFiles('Pair', files);
+  const ids = files.map(file => file.id);
+  const original = { ...submission(content), attachmentIds: ids, attachmentNames: files.map(file => file.name) };
+  setAnswer(fail(lost));
+  assert.equal(await make().submit(original), 'pending');
+  assert.equal(await make().retry(first, 'Pair', original.fingerprint, active), 'pending');
+  setAnswer(fail(absent));
+  assert.equal(await make().reconcile(first, active), 'receiptMissing');
+  assert.equal(await make().retry(first, 'Other', original.fingerprint, active), 'retryMismatch');
+  setAnswer(() => ({ ...accepted, attachment_ids: ids }));
+  assert.equal(await make().retry(first, 'Pair', original.fingerprint, active), 'sent');
+  assert.deepEqual(posted, [{ content, submission_id: first, attachment_ids: ids },
+    { content: '', submission_id: first }, { content, submission_id: first, attachment_ids: ids }]);
+  assert.deepEqual(await make().load(), []);
+  assert.equal(displayChatBody({ role: 'user', kind: '', content, attachments: [...files].reverse() }), 'Pair');
+});
+
 function submission(content: string, id = first, newMessage = false, isCurrent = active) {
   return {
     content, newMessage, isCurrent, createId: () => id,
@@ -119,7 +187,8 @@ test('writes the original scope and ID before posting once and never stores plai
   assert.deepEqual((await make().load()).map(({ id }) => id), [first]);
   assert.deepEqual(await make({ userId: 'guest' }).load(), []);
   assert.deepEqual(await make({ sessionId: second }).load(), []);
-  await assert.rejects(make({ workspace: { ...workspace, id: second } }).load(), new AuthError('forbidden'));
+  assert.deepEqual(await make({ workspace: { ...workspace, id: second } }).load(), []);
+  await assert.rejects(make({ workspace: { ...workspace, id: '../other' } }).load(), new AuthError('forbidden'));
 });
 
 test('persists the missing receipt and requires an explicit different draft with a new ID', async () => {
