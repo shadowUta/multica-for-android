@@ -37,6 +37,18 @@
     },
     {
       "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/pull-requests",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/pull-requests",
+      "status": 200
+    },
+    {
+      "actor": "owner",
       "method": "POST",
       "path": "/api/quick-actions",
       "status": 201
@@ -351,6 +363,174 @@
       "method": "GET",
       "path": "/api/docs/:id?flush=true",
       "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/active-task",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/task-runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/workspaces/:id/members",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/active-task",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/task-runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/tasks/:id/cancel",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/active-task",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/task-runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/active-task",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/task-runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/workspaces/:id/members",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/active-task",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/task-runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/tasks/:id/rerun",
+      "status": 202
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/active-task",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/task-runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/active-task",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/issues/:id/task-runs",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox/unread-count",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox/unread-count",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/inbox/issues/:id/read",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox/unread-count",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "POST",
+      "path": "/api/inbox/mark-all-read",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox/unread-count",
+      "status": 200
+    },
+    {
+      "actor": "owner",
+      "method": "GET",
+      "path": "/api/inbox",
+      "status": 200
     }
   ],
   "checks": {
@@ -358,7 +538,9 @@
       "passed": true,
       "linked": 2,
       "currentGitLabChecks": "failed",
-      "githubSnapshot": "unavailable"
+      "disabledGitHub": "unavailable",
+      "currentGitHub": "success",
+      "changedGitHubHead": "unavailable"
     },
     "plainQuickAction": {
       "passed": true,
@@ -400,6 +582,20 @@
       "revisionGuard": 409,
       "wholeRevision": 2,
       "targetedRevision": 3
+    },
+    "runControls": {
+      "passed": true,
+      "cancelled": "cancelled",
+      "rerun": "queued",
+      "rerunSourceVerified": true,
+      "taskDelta": 1
+    },
+    "bulkInbox": {
+      "passed": true,
+      "issueReceipt": 2,
+      "keptOtherUnread": true,
+      "workspaceReceipt": 1,
+      "finalUnread": 0
     }
   },
   "counts": {

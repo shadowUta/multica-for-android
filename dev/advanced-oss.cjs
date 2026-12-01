@@ -273,6 +273,52 @@ async function checkContract() {
     return { tree: true, revisionGuard: 409, wholeRevision: saved.revision, targetedRevision: after.revision };
   });
   report.counts.queue = queue();
+  await scenario('runControls', async () => {
+    const { runCommand } = await import('../src/runControls.ts');
+    const { readIssueRuns } = await import('../src/issues.ts');
+    const before = await readIssueRuns(connection, workspace, issue.id);
+    const source = before.runs.find(item => item.agentId === agent && item.status === 'queued');
+    assert.ok(source, 'expected the isolated wakeup or quick action to have queued an issue task');
+    let journal = null;
+    const commands = { ...scope, runId: source.id, key: randomUUID(),
+      storage: { read: async () => journal, write: async value => { journal = value; } } };
+    const cancel = await runCommand(commands, 'cancel', async () => {}, yes);
+    assert.equal(cancel.pending, false); assert.equal(cancel.id, source.id);
+    const afterCancel = await readIssueRuns(connection, workspace, issue.id);
+    assert.equal(afterCancel.runs.find(item => item.id === source.id)?.status, 'cancelled');
+    const prior = queue();
+    const rerun = await runCommand(commands, 'rerun', async () => {}, yes);
+    assert.equal(rerun.pending, false); assert.notEqual(rerun.id, source.id);
+    const after = await readIssueRuns(connection, workspace, issue.id);
+    const result = after.runs.find(item => item.id === rerun.id);
+    assert.equal(result?.rerunOf, source.id); assert.equal(result?.agentId, agent);
+    assert.equal(result?.originatorId, actor.id); assert.equal(queue(), prior + 1);
+    return { cancelled: 'cancelled', rerun: result.status, rerunSourceVerified: true, taskDelta: 1 };
+  });
+  await scenario('bulkInbox', async () => {
+    const { readInbox } = await import('../src/personal.ts');
+    const baseline = await readInbox(connection, workspace, actor.id);
+    const uidMember = uid(actor.id);
+    sql("INSERT INTO inbox_item (workspace_id,recipient_type,recipient_id,type,issue_id,title) VALUES "+
+      [1,2].map(n => "(" + w + ",'member'," + uidMember + ",'mention'," + uid(issue.id) + ",'Group fixture " + n + "')").join(',')+
+      ",(" + w + ",'member'," + uidMember + ",'mention',NULL,'Workspace fixture')");
+    const read = () => readInbox(connection, workspace, actor.id);
+    const initial = await read();
+    assert.equal(initial.unread, baseline.unread + 3);
+    const group = initial.notifications.filter(n => n.issueId === issue.id && !n.read);
+    assert.ok(group.length >= 2);
+    const groupReceipt = await connection.request('/api/inbox/issues/' + issue.id + '/read', 'POST', slug);
+    assert.equal(groupReceipt.count, group.length);
+    const after = await read();
+    assert.ok(after.notifications.filter(n => n.issueId === issue.id).every(n => n.read));
+    assert.equal(after.unread, initial.unread - group.length);
+    assert.ok(after.notifications.some(n => n.title === 'Workspace fixture' && !n.read));
+    const all = await connection.request('/api/inbox/mark-all-read', 'POST', slug);
+    assert.equal(all.count, after.unread);
+    const final = await read();
+    assert.equal(final.unread, 0); assert.ok(final.notifications.every(n => n.read));
+    return { issueReceipt: groupReceipt.count, keptOtherUnread: true, workspaceReceipt: all.count, finalUnread: final.unread };
+  });
   assert.ok(Object.values(report.checks).every(check => check.passed), 'A scenario failed; inspect the sanitized report');
 }
 async function main() {

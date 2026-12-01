@@ -1,0 +1,516 @@
+diff --git a/server/internal/handler/attachment_capability.go b/server/internal/handler/attachment_capability.go
+index 425a573..f90817f 100644
+--- a/server/internal/handler/attachment_capability.go
++++ b/server/internal/handler/attachment_capability.go
+@@ -216,7 +216,7 @@ func (h *Handler) DownloadAttachmentWithCapability(w http.ResponseWriter, r *htt
+ 		return
+ 	}
+ 	att, err := h.Queries.GetAttachmentByIDOnly(r.Context(), attUUID)
+-	if err != nil {
++	if err != nil || chatBoundAttachment(att) {
+ 		writeError(w, http.StatusNotFound, "attachment not found")
+ 		return
+ 	}
+diff --git a/server/internal/handler/attachment_thumbnail.go b/server/internal/handler/attachment_thumbnail.go
+index 59f9d26..2f3fffa 100644
+--- a/server/internal/handler/attachment_thumbnail.go
++++ b/server/internal/handler/attachment_thumbnail.go
+@@ -95,7 +95,11 @@ func (h *Handler) GetAttachmentThumbnail(w http.ResponseWriter, r *http.Request)
+ 
+ 	w.Header().Set("Content-Type", thumb.ContentType)
+ 	w.Header().Set("Content-Length", strconv.Itoa(len(thumb.Data)))
+-	w.Header().Set("Cache-Control", thumbnailCacheControl)
++	if chatBoundAttachment(att) {
++		w.Header().Set("Cache-Control", "private, no-store")
++	} else {
++		w.Header().Set("Cache-Control", thumbnailCacheControl)
++	}
+ 	w.Header().Set("X-Content-Type-Options", "nosniff")
+ 	h.setAttachmentPreviewSecurityHeaders(w)
+ 	if _, err := w.Write(thumb.Data); err != nil && !isRequestCancellation(r, err) {
+diff --git a/server/internal/handler/chat.go b/server/internal/handler/chat.go
+index 55af3d1..137e06c 100644
+--- a/server/internal/handler/chat.go
++++ b/server/internal/handler/chat.go
+@@ -376,6 +376,9 @@ func (h *Handler) GetChatSession(w http.ResponseWriter, r *http.Request) {
+ 		writeError(w, http.StatusInternalServerError, "failed to load chat channel metadata")
+ 		return
+ 	}
++	if h.privateChatFileStorage() {
++		w.Header().Set("X-Multica-Chat-File-Access", "session-v1")
++	}
+ 	writeJSON(w, http.StatusOK, responses[0])
+ }
+ 
+@@ -924,6 +927,10 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
+ 	if !ok {
+ 		return
+ 	}
++	if len(attachmentIDs) > 0 && h.Storage != nil && !h.privateChatFileStorage() {
++		writeFeatureDisabled(w, "chat_file_storage_private_required", "chat files require private storage")
++		return
++	}
+ 	if submissionID.Valid {
+ 		agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+ 		if err != nil {
+@@ -1518,6 +1525,9 @@ func (h *Handler) ListChatDraftRestores(w http.ResponseWriter, r *http.Request)
+ 		}
+ 		attachmentMode := attachmentURLModeFromRequest(r)
+ 		for _, a := range attRows {
++			if a.ChatSessionID != session.ID || a.IssueID.Valid || a.CommentID.Valid || a.SourceContextID.Valid {
++				continue
++			}
+ 			attachmentsByID[uuidToString(a.ID)] = h.attachmentToResponse(a, attachmentMode)
+ 		}
+ 	}
+diff --git a/server/internal/handler/chat_attachment_reply_test.go b/server/internal/handler/chat_attachment_reply_test.go
+index b4503bb..6024f65 100644
+--- a/server/internal/handler/chat_attachment_reply_test.go
++++ b/server/internal/handler/chat_attachment_reply_test.go
+@@ -125,7 +125,7 @@ func TestUploadFile_TaskScopedChatAttachment(t *testing.T) {
+ 		t.Skip("test database not available")
+ 	}
+ 	origStorage := testHandler.Storage
+-	testHandler.Storage = &mockStorage{}
++	testHandler.Storage = &mockStorageNoCdn{}
+ 	defer func() { testHandler.Storage = origStorage }()
+ 
+ 	agentID := createHandlerTestAgent(t, "ChatReplyAgent", []byte("[]"))
+diff --git a/server/internal/handler/chat_file_access.go b/server/internal/handler/chat_file_access.go
+new file mode 100644
+index 0000000..335ba9c
+--- /dev/null
++++ b/server/internal/handler/chat_file_access.go
+@@ -0,0 +1,68 @@
++package handler
++
++import (
++	"net/http"
++
++	"github.com/multica-ai/multica/server/internal/projectaccess"
++	"github.com/multica-ai/multica/server/internal/storage"
++	db "github.com/multica-ai/multica/server/pkg/db/generated"
++)
++
++func chatBoundAttachment(att db.Attachment) bool {
++	return att.ChatSessionID.Valid || att.ChatMessageID.Valid || att.TaskID.Valid
++}
++
++// A public object store cannot enforce revocable session ownership.
++func (h *Handler) privateChatFileStorage() bool {
++	if _, local := h.Storage.(*storage.LocalStorage); local {
++		return true
++	}
++	return h.Storage != nil && (h.CFSigner != nil || h.Storage.CdnDomain() == "")
++}
++
++func (h *Handler) requireChatAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
++	missing := func() bool {
++		writeError(w, http.StatusNotFound, "attachment not found")
++		return false
++	}
++	if att.WorkspaceID != parseUUID(workspaceID) || att.IssueID.Valid || att.CommentID.Valid || att.SourceContextID.Valid {
++		return missing()
++	}
++	userID, ok := requireUserID(w, r)
++	if !ok {
++		return false
++	}
++	// The self-contained download URL also works outside workspace middleware.
++	// Do a fresh membership lookup for role changes and revoked access.
++	member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
++	if err != nil || projectaccess.IsGuestRole(member.Role) {
++		return missing()
++	}
++
++	sessionID := att.ChatSessionID
++	if att.ChatMessageID.Valid {
++		message, err := h.Queries.GetChatMessage(r.Context(), att.ChatMessageID)
++		if err != nil || message.MessageKind == "channel_command" || !message.ChatSessionID.Valid ||
++			(sessionID.Valid && sessionID != message.ChatSessionID) {
++			return missing()
++		}
++		sessionID = message.ChatSessionID
++	}
++	if att.TaskID.Valid {
++		task, err := h.Queries.GetAgentTaskInWorkspace(r.Context(), db.GetAgentTaskInWorkspaceParams{
++			ID: att.TaskID, WorkspaceID: att.WorkspaceID,
++		})
++		if err != nil || !task.ChatSessionID.Valid || (sessionID.Valid && sessionID != task.ChatSessionID) {
++			return missing()
++		}
++		sessionID = task.ChatSessionID
++	}
++	if !sessionID.Valid {
++		return missing()
++	}
++	_, ok = h.gatePublicChatSessionForUser(w, r, userID, workspaceID, uuidToString(sessionID))
++	if ok {
++		w.Header().Set("Cache-Control", "private, no-store")
++	}
++	return ok
++}
+diff --git a/server/internal/handler/chat_file_access_test.go b/server/internal/handler/chat_file_access_test.go
+new file mode 100644
+index 0000000..e405bb8
+--- /dev/null
++++ b/server/internal/handler/chat_file_access_test.go
+@@ -0,0 +1,111 @@
++package handler
++
++import (
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/google/uuid"
++	"github.com/multica-ai/multica/server/internal/middleware"
++	"github.com/multica-ai/multica/server/internal/testutil"
++	db "github.com/multica-ai/multica/server/pkg/db/generated"
++)
++
++func TestChatFileAuthorization(t *testing.T) {
++	runtime := dbfx.Runtime(t, "Chat file fixture")
++	agent := dbfx.Agent(t, "Chat file fixture", runtime)
++	session := createHandlerTestChatSession(t, agent)
++	msg := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": session, "role": "user", "content": "fixture"})
++	task := dbfx.Task(t, agent, testutil.Cols{"runtime_id": runtime, "chat_session_id": session, "status": "queued"})
++	other := createPlainMember(t, "chat-policy-"+uuid.NewString()+"@example.test")
++	guest := dbfx.User(t, "Guest", uuid.NewString()+"@example.test")
++	dbfx.Member(t, testWorkspaceID, guest, "guest")
++	guestSession := dbfx.ChatSession(t, agent, testutil.Cols{"creator_id": guest, "explicitly_created_at": "2025-01-01"})
++	hidden := dbfx.ChatSession(t, agent)
++	command := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": session, "role": "user", "message_kind": "channel_command", "content": "internal fixture"})
++	for _, tc := range []struct {
++		name, who, session, message, task string
++		allow                             bool
++	}{
++		{"session owner", testUserID, session, "", "", true},
++		{"owner message binding", testUserID, "", msg, "", true},
++		{"owner task binding", testUserID, "", "", task, true},
++		{"consistent bindings", testUserID, session, msg, task, true},
++		{"different member", other, session, "", "", false},
++		{"guest creator", guest, guestSession, "", "", false},
++		{"hidden session", testUserID, hidden, "", "", false},
++		{"internal message", testUserID, session, command, "", false},
++		{"conflicting bindings", testUserID, hidden, msg, "", false},
++		{"missing session", testUserID, uuid.NewString(), "", "", false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			req := newRequest(http.MethodGet, "/", nil)
++			req.Header.Set("X-User-ID", tc.who)
++			att := db.Attachment{WorkspaceID: parseUUID(testWorkspaceID), UploaderID: parseUUID(tc.who), UploaderType: "member"}
++			if tc.session != "" {
++				att.ChatSessionID = parseUUID(tc.session)
++			}
++			if tc.message != "" {
++				att.ChatMessageID = parseUUID(tc.message)
++			}
++			if tc.task != "" {
++				att.TaskID = parseUUID(tc.task)
++			}
++			rec := httptest.NewRecorder()
++			if allowed := testHandler.requireAttachmentVisible(rec, req, testWorkspaceID, att); allowed != tc.allow {
++				t.Fatalf("allowed=%t, response %d %s", allowed, rec.Code, rec.Body.String())
++			}
++			if !tc.allow && rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
++				t.Fatalf("unexpected denial %d", rec.Code)
++			}
++		})
++	}
++
++	req := newRequest(http.MethodGet, "/", nil)
++	issue := parseUUID(dbfx.Issue(t, "Issue fixture", nil))
++	if !testHandler.requireAttachmentVisible(httptest.NewRecorder(), req, testWorkspaceID, db.Attachment{IssueID: issue, WorkspaceID: parseUUID(testWorkspaceID)}) {
++		t.Fatal("issue owner lost ordinary file access")
++	}
++	if testHandler.requireAttachmentVisible(httptest.NewRecorder(), req, testWorkspaceID, db.Attachment{IssueID: issue, ChatSessionID: parseUUID(session), WorkspaceID: parseUUID(testWorkspaceID)}) {
++		t.Fatal("mixed binding accepted")
++	}
++
++	original := testHandler.Storage
++	t.Cleanup(func() { testHandler.Storage = original })
++	testHandler.Storage = &mockStorageNoCdn{}
++	att := db.Attachment{ID: parseUUID(uuid.NewString()), WorkspaceID: parseUUID(testWorkspaceID), ChatSessionID: parseUUID(session), Url: "https://store.invalid/object", Filename: "fixture.txt"}
++	rec := httptest.NewRecorder()
++	testHandler.writeSignedAttachmentMetadata(rec, req, att)
++	var metadata AttachmentResponse
++	if err := json.Unmarshal(rec.Body.Bytes(), &metadata); err != nil {
++		t.Fatal(err)
++	}
++	if rec.Code != http.StatusOK || metadata.DownloadURL == "" || metadata.DownloadURL != metadata.MarkdownURL || metadata.URL != metadata.DownloadURL || strings.Contains(rec.Body.String(), "store.invalid") || strings.Contains(metadata.DownloadURL, "?") {
++		t.Fatal("expected only authenticated stable chat URLs")
++	}
++
++	member, err := testHandler.getWorkspaceMember(req.Context(), testUserID, testWorkspaceID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	req = withURLParam(req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, member)), "sessionId", session)
++	record := func() *httptest.ResponseRecorder {
++		w := httptest.NewRecorder()
++		testHandler.GetChatSession(w, req)
++		return w
++	}
++	if w := record(); w.Code != 200 || w.Header().Get("X-Multica-Chat-File-Access") != "session-v1" {
++		t.Fatalf("private session capability: %d %s", w.Code, w.Body.String())
++	}
++	testHandler.Storage = &mockStorage{}
++	if w := record(); w.Code != 200 || w.Header().Get("X-Multica-Chat-File-Access") != "" {
++		t.Fatal("public storage advertised private chat access")
++	}
++	testHandler.Storage = &mockStorageNoCdn{}
++	req.Header.Set("X-User-ID", other)
++	if w := record(); w.Code == 200 || w.Header().Get("X-Multica-Chat-File-Access") != "" {
++		t.Fatal("denied session advertised private chat access")
++	}
++}
+diff --git a/server/internal/handler/chat_test.go b/server/internal/handler/chat_test.go
+index b750dd5..0e9c552 100644
+--- a/server/internal/handler/chat_test.go
++++ b/server/internal/handler/chat_test.go
+@@ -180,7 +180,7 @@ func TestSendChatMessage_DeferredPredecessorStaysHeadAcrossPromotion(t *testing.
+ // message_id when SendChatMessage receives the matching attachment_ids.
+ func TestSendChatMessage_LinksAttachments(t *testing.T) {
+ 	origStorage := testHandler.Storage
+-	testHandler.Storage = &mockStorage{}
++	testHandler.Storage = &mockStorageNoCdn{}
+ 	defer func() { testHandler.Storage = origStorage }()
+ 
+ 	agentID := createHandlerTestAgent(t, "ChatSendAttachAgent", []byte("[]"))
+@@ -315,7 +315,7 @@ func TestSendChatMessage_ArchivedAgent(t *testing.T) {
+ // binds it to both the session and the user message.
+ func TestSendChatMessage_LinksUnattachedAttachments(t *testing.T) {
+ 	origStorage := testHandler.Storage
+-	testHandler.Storage = &mockStorage{}
++	testHandler.Storage = &mockStorageNoCdn{}
+ 	defer func() { testHandler.Storage = origStorage }()
+ 
+ 	agentID := createHandlerTestAgent(t, "ChatSendUnattachedAttachAgent", []byte("[]"))
+diff --git a/server/internal/handler/file.go b/server/internal/handler/file.go
+index fc3941f..1a1df8d 100644
+--- a/server/internal/handler/file.go
++++ b/server/internal/handler/file.go
+@@ -186,13 +186,13 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode)
+ 	}
+ 	// Installed clients recognize this API shape and fetch private image bytes
+ 	// with credentials. Keep unbound upload URLs intact for avatar setters.
+-	if _, local := h.Storage.(*storage.LocalStorage); local && attachmentIsBound(a) {
++	if _, local := h.Storage.(*storage.LocalStorage); chatBoundAttachment(a) || (local && attachmentIsBound(a)) {
+ 		resp.URL = resp.MarkdownURL
+ 	}
+ 	// Only CloudFront mode overrides the stable path here; the presign and proxy
+ 	// modes already leave DownloadURL as the stable path and resolve it at
+ 	// download time, so stable mode is a no-op for them.
+-	if h.CFSigner != nil && mode != attachmentURLModeStable {
++	if !chatBoundAttachment(a) && h.CFSigner != nil && mode != attachmentURLModeStable {
+ 		resp.DownloadURL = h.CFSigner.SignedURL(a.Url, time.Now().Add(h.attachmentDownloadURLTTL()))
+ 	}
+ 	if a.Width.Valid && a.Height.Valid {
+@@ -254,7 +254,7 @@ func (h *Handler) buildMarkdownURL(a db.Attachment, id string) string {
+ 	relPath := util.AttachmentDownloadPath(id)
+ 	publicURL := strings.TrimRight(h.cfg.PublicURL, "/")
+ 
+-	if h.storageURLIsPubliclyReadable(a.Url) {
++	if !chatBoundAttachment(a) && h.storageURLIsPubliclyReadable(a.Url) {
+ 		return a.Url
+ 	}
+ 
+@@ -422,6 +422,11 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
++	if workspaceID == "" && (r.FormValue("chat_session_id") != "" || r.FormValue("task_id") != "") {
++		writeError(w, http.StatusBadRequest, "workspace is required for chat attachments")
++		return
++	}
++
+ 	file, header, err := r.FormFile("file")
+ 	if err != nil {
+ 		writeError(w, http.StatusBadRequest, fmt.Sprintf("missing file field: %v", err))
+@@ -602,6 +607,17 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
+ 			params.ChatSessionID = task.ChatSessionID
+ 		}
+ 
++		if params.ChatSessionID.Valid {
++			if params.IssueID.Valid || params.CommentID.Valid {
++				writeError(w, http.StatusBadRequest, "choose either a chat or an issue attachment")
++				return
++			}
++			if !h.privateChatFileStorage() {
++				writeFeatureDisabled(w, "chat_file_storage_private_required", "chat files require private storage")
++				return
++			}
++		}
++
+ 		// Every field is validated; check the storage limit before writing
+ 		// the object, so a refused upload stores nothing.
+ 		if err := h.storageQuota().Admit(r.Context(), params.WorkspaceID, params.SizeBytes, service.StorageSourceUpload); err != nil {
+@@ -655,6 +671,10 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
+ 				return
+ 			}
+ 			slog.Error("failed to create attachment record", "error", err)
++			if params.ChatSessionID.Valid {
++				writeError(w, http.StatusInternalServerError, "failed to register chat attachment")
++				return
++			}
+ 			// S3 upload succeeded but DB record failed — still return the link
+ 			// so the file is usable. Log the error for investigation.
+ 		} else {
+@@ -802,6 +822,11 @@ func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.R
+ 	// stable path for a signature HERE, so honoring the capability would break
+ 	// the very flow that makes stable mode safe elsewhere.
+ 	resp := h.attachmentToResponse(att, attachmentURLModeSigned)
++	if chatBoundAttachment(att) {
++		w.Header().Set("Cache-Control", "private, no-store")
++		writeJSON(w, http.StatusOK, resp)
++		return
++	}
+ 	// Token-mode clients use this authenticated endpoint to replace the
+ 	// auth-gated API path with a URL that native media elements can load.
+ 	// Assert the same storage.DownloadPresigner that resolveAttachmentDownloadMode
+@@ -990,6 +1015,10 @@ func (h *Handler) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 
+ 	key := h.Storage.KeyFromURL(att.Url)
++	if chatBoundAttachment(att) {
++		h.proxyAttachmentDownload(w, r, att, key, false)
++		return
++	}
+ 	switch h.resolveAttachmentDownloadMode(att.Url) {
+ 	case attachmentDownloadModeCloudFront:
+ 		if h.CFSigner == nil {
+diff --git a/server/internal/handler/file_test.go b/server/internal/handler/file_test.go
+index 0c1abfa..cff247a 100644
+--- a/server/internal/handler/file_test.go
++++ b/server/internal/handler/file_test.go
+@@ -375,7 +375,7 @@ func TestUploadFileResolvesWorkspaceViaIDHeaderStill(t *testing.T) {
+ // session (chat_message_id remains NULL — it is back-filled on send).
+ func TestUploadFile_AttachesToChatSession(t *testing.T) {
+ 	origStorage := testHandler.Storage
+-	testHandler.Storage = &mockStorage{}
++	testHandler.Storage = &mockStorageNoCdn{}
+ 	defer func() { testHandler.Storage = origStorage }()
+ 
+ 	agentID := createHandlerTestAgent(t, "ChatUploadAgent", []byte("[]"))
+diff --git a/server/internal/handler/project_access.go b/server/internal/handler/project_access.go
+index cad6ca7..27945e8 100644
+--- a/server/internal/handler/project_access.go
++++ b/server/internal/handler/project_access.go
+@@ -297,8 +297,11 @@ func (h *Handler) attachmentInHiddenProject(ctx context.Context, hidden projecta
+ // requireAttachmentVisible 404s an attachment on an issue (or a comment on an
+ // issue) in a project the caller cannot see.
+ func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
++	if chatBoundAttachment(att) {
++		return h.requireChatAttachmentVisible(w, r, workspaceID, att)
++	}
+ 	if !att.IssueID.Valid && !att.CommentID.Valid {
+-		// Outside any issue (docs, chat): a guest (MUL-9420) sees nothing
++		// Outside any issue: a guest (MUL-9420) sees nothing
+ 		// outside its projects, except what it uploaded itself, such as an
+ 		// image in a comment it has not posted yet.
+ 		userID := requestUserID(r)
+diff --git a/server/pkg/db/generated/attachment.sql.go b/server/pkg/db/generated/attachment.sql.go
+index 6e3eb35..7e7260c 100644
+--- a/server/pkg/db/generated/attachment.sql.go
++++ b/server/pkg/db/generated/attachment.sql.go
+@@ -844,6 +844,7 @@ func (q *Queries) ListAttachmentsByChatMessageIDs(ctx context.Context, arg ListA
+ const listAttachmentsByComment = `-- name: ListAttachmentsByComment :many
+ SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+ WHERE comment_id = $1 AND workspace_id = $2
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC
+ `
+ 
+@@ -893,6 +894,7 @@ func (q *Queries) ListAttachmentsByComment(ctx context.Context, arg ListAttachme
+ const listAttachmentsByCommentIDs = `-- name: ListAttachmentsByCommentIDs :many
+ SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+ WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC
+ `
+ 
+@@ -991,6 +993,7 @@ func (q *Queries) ListAttachmentsByIDs(ctx context.Context, arg ListAttachmentsB
+ const listAttachmentsByIssue = `-- name: ListAttachmentsByIssue :many
+ SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+ WHERE issue_id = $1 AND workspace_id = $2
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC
+ `
+ 
+@@ -1041,6 +1044,7 @@ const listAttachmentsBySourceContext = `-- name: ListAttachmentsBySourceContext
+ SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+ WHERE workspace_id = $1
+   AND source_context_id = $2
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC, id ASC
+ `
+ 
+@@ -1155,6 +1159,7 @@ WHERE workspace_id = $1
+   AND issue_id = $2
+   AND comment_id = ANY($3::uuid[])
+   AND source_context_id IS NULL
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC, id ASC
+ `
+ 
+@@ -1210,6 +1215,7 @@ WHERE workspace_id = $1
+   AND issue_id = $2
+   AND comment_id IS NULL
+   AND source_context_id IS NULL
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC, id ASC
+ `
+ 
+diff --git a/server/pkg/db/queries/attachment.sql b/server/pkg/db/queries/attachment.sql
+index e218e8c..0a9ae81 100644
+--- a/server/pkg/db/queries/attachment.sql
++++ b/server/pkg/db/queries/attachment.sql
+@@ -30,11 +30,13 @@ FROM inserted;
+ -- name: ListAttachmentsByIssue :many
+ SELECT * FROM attachment
+ WHERE issue_id = $1 AND workspace_id = $2
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC;
+ 
+ -- name: ListAttachmentsByComment :many
+ SELECT * FROM attachment
+ WHERE comment_id = $1 AND workspace_id = $2
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC;
+ 
+ -- name: GetAttachment :one
+@@ -54,6 +56,7 @@ WHERE id = $1;
+ -- name: ListAttachmentsByCommentIDs :many
+ SELECT * FROM attachment
+ WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC;
+ 
+ -- name: ListSourceContextIssueAttachments :many
+@@ -65,6 +68,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
+   AND issue_id = sqlc.arg(issue_id)
+   AND comment_id IS NULL
+   AND source_context_id IS NULL
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC, id ASC;
+ 
+ -- name: ListSourceContextCommentAttachments :many
+@@ -75,6 +79,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
+   AND issue_id = sqlc.arg(issue_id)
+   AND comment_id = ANY(sqlc.arg(comment_ids)::uuid[])
+   AND source_context_id IS NULL
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC, id ASC;
+ 
+ -- name: ListAttachmentURLsByIssueOrComments :many
+@@ -356,6 +361,7 @@ RETURNING *;
+ SELECT * FROM attachment
+ WHERE workspace_id = sqlc.arg(workspace_id)
+   AND source_context_id = sqlc.arg(source_context_id)
++  AND chat_session_id IS NULL AND chat_message_id IS NULL AND task_id IS NULL
+ ORDER BY created_at ASC, id ASC;
+ 
+ -- name: DeleteAttachmentsBySourceContext :many
