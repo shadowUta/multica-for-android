@@ -4,7 +4,7 @@
 
 ## 新电脑开发
 
-先按指南安装 JDK 21 和 Android SDK 36 工具并设置环境变量。使用已有 GitHub 私库权限克隆，使用 Node 24.19.0 和 npm 11.17.0 从锁文件安装。构建后把 APK 安装到 Android 16 AVD 或测试手机。[Windows 新电脑开发指南](docs/windows-development.md)
+先按指南安装 JDK 21 和 Android SDK 36 工具并设置环境变量。使用已有 GitHub 私库权限克隆，使用 Node 24.19.0 和 npm 11.17.0 从锁文件安装。以下安装命令假设仅连接一台干净的 Android 16 AVD 或测试手机。[Windows 新电脑开发指南](docs/windows-development.md)
 
 ```powershell
 git -c core.longpaths=true clone https://github.com/shadowUta/multica-for-android.git multica
@@ -13,6 +13,8 @@ git config core.longpaths true
 npm.cmd ci
 npm.cmd run prebuild:android
 .\android\gradlew.bat -p android :app:assembleRelease
+adb install .\android\app\build\outputs\apk\release\app-release.apk
+adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 ```
 
 ## 安装与测试
