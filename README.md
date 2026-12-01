@@ -1,6 +1,6 @@
 # Multica Android 预览
 
-已验收的私有预览版为 **0.4.43（versionCode 60）**，应用 ID 为 `io.github.shadowuta.multica.preview`，目标 Android 16（API 36），包含 arm64-v8a 和 x86_64。测试签名支持从 0.4.41 覆盖升级并保留会话。当前验收使用 Android 16 模拟器，真机验收暂缓。[模拟器验收与截图](https://multica.ai/api/attachments/01a23352-bd92-783b-bcdb-5a5cec49fa41/download)
+当前私有预览版为 **0.4.46（versionCode 63）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览测试签名，可覆盖升级。普通工作区协作、附件收发、锁屏通知及大字号阅读已在 Android 16 模拟器上验证。真机验收暂缓。[私有版本与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.46)
 
 ## 新电脑开发
 
@@ -19,7 +19,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 安装与测试
 
-1. 下载 AETHERA-35 的 0.4.43 APK，核对 SHA-256 为 `bce75519926c050a605147b32ba9452254e1717ffa1c7189121231decbba2e3c`。使用 Android 文件管理器打开 APK，或通过 USB 调试执行 `adb install -r ./multica-android-preview-0.4.43.apk`。[下载私有预览 APK](https://multica.ai/api/attachments/01a23352-b66b-7921-8746-a896b8574e32/download)
+1. 下载 0.4.46 APK，核对 SHA-256 为 `b6ed31840f7f4bf363de05c5571d43d9309b00c109668159d8d95967b97de821`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.46.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.46/multica-android-preview-0.4.46.apk)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -36,7 +36,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 议题、讨论与聊天
 
-在工作区或项目内新建议题，或在议题详情选择「编辑议题」修改标题、描述、优先级、项目和负责人。「更改议题状态」会显示目标状态及交接信息。提交时校验当前修订；发生并发修改时先核对最新内容。
+在工作区或项目内新建议题，或在议题详情选择「编辑议题」修改标题、描述、优先级、项目和负责人。切换页面后可继续编辑本机草稿。如果其他人同时修改了议题，可逐字段对照最新内容，保留、采用或手动合并后再提交。「更改议题状态」会显示目标状态及交接信息。
 
 在讨论中点「写评论」或某条评论的「回复」，输入正文后预览将回复的对象及可能被唤起的智能体，再确认发送。离线或丢失响应时可以在原讨论中按原编号查回执。草稿和发送记录按服务、账号、工作区和议题隔离。
 
@@ -48,7 +48,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 应用内可阅读文本、JSON、常见静态图片和分页 PDF。DOCX 按段落显示，XLSX 可切换工作表，PPTX 按幻灯片阅读文字。需要原始版式、旧式二进制 Office 或其他格式时，可选择「用其他应用打开」。
 
-固定 OSS 版本的私聊文件和私聊会话原有不同的服务端访问控制。自托管部署需采用私聊文件授权修复。连接到尚未声明修复的服务时，应用在上传前提示文件可能被工作区其他成员读取，并让发送者确认文件适合工作区共享。[私聊文件说明](docs/chat-delivery.md)
+固定 OSS 版本的私聊文件和私聊会话原有不同的服务端访问控制。自托管部署需采用私聊文件授权修复。连接到尚未声明修复的服务时，应用在上传前提示文件可能被工作区其他成员读取，并让发送者确认文件适合工作区共享。[自托管修复与部署说明](dev/server-patches/README.md)
 
 ## 文档、自动化和管理
 
@@ -68,7 +68,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 - 旧请求仍无法核实时，请管理员继续检查该议题的运行记录。可返回议题列表，用新议题验证独立的测试任务。出现新运行或历史不完整时，应用会继续暂停对原议题的派发。
 - 符合上游写入前拒绝契约的响应会显示可操作的原因，例如智能体已归档、已不在工作区或当前账号无调用权限，可重新选择目标。格式或归属不明的响应，以及 0.2.0 中仅凭 HTTP 状态记录的拒绝，按待核对处理。
 - 在服务器未返回确定 run ID 的部署中，有唯一且匹配发起账号的新增记录时显示「可能关联」。结果页显示运行记录的独立 Runtime ID、状态、失败原因和输出。前台 WSS 事件触发 HTTP 回读，定时刷新在事件不可用时补充同步；回到前台立即重新同步。
-- 本预览用固定上游源码及模拟响应验证。真实部署的 API 字段、角色权限和跨网络运行待联调，运行详情支持取消和重新运行，提交前会显示操作影响，结果可在运行历史核对。
+- 在运行详情可以取消或重新运行。提交前会显示操作影响，结果可在运行历史核对。取消、重跑及重复提交已连接隔离的 OSS 服务和 PostgreSQL 验证。手机蜂窝网络到另一网络上真实设备的派发留待真机验收。[运行与收件箱联调记录](dev/advanced-oss.md)
 
 ## Android 界面
 
