@@ -24,14 +24,14 @@ export function useWorkspaceWrite(scope: string) {
     setNotice('');
     return () => { epoch.current++; };
   }, [scope]);
-  async function run(action: () => Promise<string>, refresh?: () => Promise<unknown>) {
+  async function run(action: (isCurrent: () => boolean) => Promise<string>, refresh?: () => Promise<unknown>) {
     if (active.current) return;
     const current = epoch.current;
     active.current = true;
     setBusy(true);
     setNotice('');
     try {
-      const message = await action();
+      const message = await action(() => current === epoch.current);
       if (current === epoch.current) setNotice(message);
     } catch (error) {
       if (current === epoch.current) setNotice(writeErrorMessage(error));

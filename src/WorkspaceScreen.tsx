@@ -10,6 +10,8 @@ import Plus from 'lucide-react-native/icons/plus';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
+import { WorkspaceDocuments, type DocumentNavigation } from './WorkspaceDocuments';
+import { WorkspaceAutomations } from './WorkspaceAutomations';
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { workspaceCommentSubmit } from './commentDelivery';
 import { dispatchKey } from './dispatch';
@@ -98,6 +100,8 @@ function WorkspaceHub({
   const previous = navigation?.detail;
   const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
   const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
+  const documentNavigation = useRef<DocumentNavigation>(null);
+  const automationNavigation = useRef<{ back: () => boolean }>(null);
   const [personalVisited, setPersonalVisited] = useState(() => ({ inbox: tab === 'inbox', chat: tab === 'chat' }));
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
@@ -217,6 +221,8 @@ function WorkspaceHub({
 
   const back = useCallback(() => {
     if (dispatching || createBusy) return true;
+    if (tab === 'docs' && documentNavigation.current?.back()) return true;
+    if (tab === 'automations' && automationNavigation.current?.back()) return true;
     if (creating) {
       Keyboard.dismiss();
       setCreating(false);
@@ -388,7 +394,7 @@ function WorkspaceHub({
     teamPage?.kind === 'agent' ? 'agent:' + teamPage.scope.agentId :
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const chat = tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
-  const pageTitle = creating ? '新建议题' : tab === 'projects' ? '项目' :
+  const pageTitle = creating ? '新建议题' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
     tab === 'chat' ? chatSession ? chat?.title ?? '会话消息' : '聊天' :
@@ -423,6 +429,10 @@ function WorkspaceHub({
       <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating}
         importantForAccessibility={!showingWorkspace || creating ? 'no-hide-descendants' : 'auto'}>
+        {tab === 'docs' && <WorkspaceDocuments ref={documentNavigation} workspace={workspace} connection={connection} userId={userId}
+          origin={origin} invalidation={invalidation} />}
+        {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
+          origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
           invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
