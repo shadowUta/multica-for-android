@@ -15,6 +15,17 @@ export function fileSizeLabel(size: number) {
   return (size / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' MiB';
 }
 
+function fileTypeLabel(file: IssueAttachment) {
+  const mime = file.mime.split(';')[0].trim().toLowerCase();
+  if (mime === 'application/json' || mime.endsWith('+json')) return 'JSON';
+  if (mime === 'application/pdf') return 'PDF';
+  if (mime.startsWith('text/')) return '文本';
+  if (mime.startsWith('image/')) return '图片';
+  if (mime.startsWith('audio/')) return '音频';
+  if (mime.startsWith('video/')) return '视频';
+  return file.name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase() ?? '文件';
+}
+
 function errorMessage(error: unknown) {
   if (error instanceof AttachmentSpaceError) return error.reason === 'disk' ? '手机存储空间不足，请释放空间后重试。' :
     '附件缓存已满。可清理已打开的附件后重试。';
@@ -32,7 +43,8 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   disabled?: boolean; onAccessLost?: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
-  const { height } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
+  const stacked = width / Math.max(1, fontScale) < 270;
   const [preview, setPreview] = useState<Preview>();
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
@@ -134,12 +146,13 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   }
 
   return <View style={styles.field}>
-    <View style={styles.attachmentRow}>
+    <View style={stacked ? styles.attachmentStack : styles.attachmentRow}>
       <ActionPressable accessibilityRole="button" accessibilityLabel={'打开附件 ' + file.name}
         disabled={disabled || busy} accessibilityState={{ disabled: disabled || busy }}
-        onPress={() => void read('preview')} style={({ pressed }) => [styles.attachmentName, pressed && styles.navigationPressed]}>
+        onPress={() => void read('preview')} style={({ pressed }) => [stacked ? styles.stackedAttachmentName : styles.attachmentName,
+          pressed && styles.navigationPressed]}>
         <Text style={styles.rowTitle}>{file.name}</Text>
-        <Text style={styles.rowCaption}>{fileSizeLabel(file.size)} · {file.mime}</Text>
+        <Text style={styles.rowCaption}>{fileTypeLabel(file)} · {fileSizeLabel(file.size)}</Text>
       </ActionPressable>
       <Button title="下载" accessibilityLabel={'下载附件 ' + file.name} secondary disabled={disabled || busy}
         onPress={() => void read('download')} />
