@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { AuthError } from '../src/auth.ts';
-import { displayChatBody, makeChatDelivery, messageWithFile, messageWithFiles } from '../src/chatDelivery.ts';
+import { ChatFileAccessUnconfirmed, displayChatBody, makeChatDelivery, messageWithFile, messageWithFiles } from '../src/chatDelivery.ts';
 import type { WorkspaceConnection } from '../src/workspaces.ts';
 
 const origin = 'https://workspace.example.invalid';
@@ -12,6 +12,33 @@ const first = '20000000-0000-4000-8000-000000000002';
 const second = '30000000-0000-4000-8000-000000000003';
 const scope = { origin, workspace, sessionId, userId: 'member' };
 const active = () => true;
+
+test('chat uploads recheck this session’s file-access capability before transferring bytes', async () => {
+  let access: string | null = null, sends = 0;
+  const connection: WorkspaceConnection = {
+    authenticateSocket: () => {},
+    downloadAttachment: async () => { throw Error('unexpected download'); },
+    downloadAttachmentFile: async () => { throw Error('unexpected download'); },
+    request: async (_path, _method, _slug, _body, readHeaders) => {
+      readHeaders?.({ get: name => name === 'X-Multica-Chat-File-Access' ? access : null });
+      return { id: sessionId, creator_id: 'member', workspace_id: workspace.id, status: 'active', updated_at: 'now', unread_count: 0 };
+    },
+    canUploadAttachment: () => true,
+    uploadAttachment: async (_workspace, _target, file) => { sends++; return file; },
+  };
+  const delivery = makeChatDelivery({ ...scope, connection, storageFor: () => ({ read: async () => null, write: async () => {} }) });
+  const file = { id: 'local', mime: 'text/plain', size: 12, name: 'shared.txt' };
+  const signal = new AbortController().signal;
+  await assert.rejects(delivery.upload(file, signal, active), ChatFileAccessUnconfirmed);
+  assert.equal(sends, 0);
+  await delivery.upload(file, signal, active, true);
+  access = 'session-v1';
+  await delivery.upload(file, signal, active);
+  assert.equal(sends, 2);
+  access = null;
+  await assert.rejects(delivery.upload(file, signal, active), ChatFileAccessUnconfirmed);
+  assert.equal(sends, 2);
+});
 const accepted = { message_id: second, task_id: sessionId, supports_queue: true, queued: false };
 const absent = new AuthError('request', { status: 400, body: { error: 'content is required' } });
 const found = new AuthError('conflict', {
