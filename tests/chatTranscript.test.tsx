@@ -72,7 +72,7 @@ test.each([true, false])('a temporary read error during upload keeps the verifie
     finish = () => verified ? resolve(file) : reject(new AuthError('network'));
   }));
   const submit = jest.fn<Delivery['submit']>().mockResolvedValue('sent');
-  const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>() };
+  const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>(), retry: jest.fn<Delivery['retry']>() };
   const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValue([{ ...file, id: 'native-stage' }]);
   const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
   const view = (canSend: boolean) => <ChatComposer delivery={delivery} canSend={canSend}
@@ -108,7 +108,7 @@ test('a multi-file retry keeps successful uploads and submits only one message',
     .mockResolvedValueOnce({ ...files[0], id: ids[0] }).mockRejectedValueOnce(new AuthError('network'))
     .mockResolvedValueOnce({ ...files[1], id: ids[1] });
   const submit = jest.fn<Delivery['submit']>().mockResolvedValue('sent');
-  const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>() };
+  const delivery = { upload, submit, canAttach: true, load: async () => [], reconcile: jest.fn<Delivery['reconcile']>(), retry: jest.fn<Delivery['retry']>() };
   const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValueOnce(files).mockResolvedValueOnce([files[1]]);
   const app = render(<ChatComposer delivery={delivery} active archived={false} canSend shortKeyboard={false}
     afterSent={() => {}} afterReconcile={() => {}} />);

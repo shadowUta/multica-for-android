@@ -1,13 +1,14 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Image, Modal, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type StagedAttachment } from './auth';
+import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type DocumentFormat, type DocumentPage, type StagedAttachment } from './auth';
+import { DocumentReader, documentFormat } from './DocumentReader';
 import { clearViewedAttachmentCache } from './attachmentFileTransport';
 import { ActionPressable, Button, Text, ThemeContext } from './controls';
 import type { IssueAttachment } from './related';
 import type { WorkspaceConnection, WorkspaceScope } from './workspaces';
 
-type Preview = { text: string } | { image: string; ratio: number };
+type Preview = { text: string } | { image: string; ratio: number } | { format: DocumentFormat; page?: DocumentPage; staged: StagedAttachment };
 
 export function fileSizeLabel(size: number) {
   if (size < 1024) return size + ' B';
@@ -51,7 +52,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   const [canClear, setCanClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const transfer = useRef<AbortController | null>(null);
-  const imageFile = useRef<StagedAttachment | null>(null);
+  const previewFile = useRef<StagedAttachment | null>(null);
   const alive = useRef(false);
   useLayoutEffect(() => {
     alive.current = !disabled;
@@ -64,15 +65,15 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
       alive.current = false;
       transfer.current?.abort();
       transfer.current = null;
-      imageFile.current?.discard();
-      imageFile.current = null;
+      previewFile.current?.discard();
+      previewFile.current = null;
     };
   }, [disabled, connection, workspace.id, workspace.slug, file.id, file.name, file.size, file.mime]);
 
   function closePreview() {
     setPreview(undefined);
-    imageFile.current?.discard();
-    imageFile.current = null;
+    previewFile.current?.discard();
+    previewFile.current = null;
   }
 
   async function read(action: 'preview' | 'download') {
@@ -113,11 +114,20 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
         const size = await Image.getSize(staged.localUri).catch(() => null);
         await verifyCurrent();
         if (size && size.width > 0 && size.height > 0 && size.width * size.height <= 24_000_000) {
-          imageFile.current = staged;
+          previewFile.current = staged;
           setPreview({ image: staged.localUri, ratio: size.width / size.height });
           staged = undefined;
           return;
         }
+      }
+      const format = documentFormat(file.name, mime);
+      if (format) {
+        const page = await staged.documentPage?.(format, 0).catch(() => undefined);
+        await verifyCurrent();
+        previewFile.current = staged;
+        setPreview({ format, page, staged });
+        staged = undefined;
+        return;
       }
       staged.open(mime);
       staged = undefined;
@@ -166,7 +176,19 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
         <ScrollView contentContainerStyle={[styles.paneContent, styles.widePane]}>
           <View style={styles.actions}><Button title="关闭附件预览" secondary onPress={closePreview} /></View>
           <Text accessibilityRole="header" style={styles.detailTitle}>附件预览 · {file.name}</Text>
-          {'text' in preview ? <Text selectable style={styles.prose}>{preview.text || '空文件'}</Text> :
+          {'format' in preview ? <DocumentReader format={preview.format} initial={preview.page} file={preview.staged}
+            verify={verify} denied={() => { closePreview(); onAccessLost?.(); }} open={() => {
+              const staged = preview.staged;
+              void verify().then(() => {
+                if (previewFile.current !== staged || !alive.current) return;
+                staged.open(file.mime);
+                previewFile.current = null; setPreview(undefined);
+              }).catch(cause => {
+                if (previewFile.current !== staged || !alive.current) return;
+                closePreview(); setError(errorMessage(cause));
+                if (cause instanceof AuthError && ['forbidden', 'missing'].includes(cause.kind)) onAccessLost?.();
+              });
+            }} /> : 'text' in preview ? <Text selectable style={styles.prose}>{preview.text || '空文件'}</Text> :
             <Image accessibilityLabel={file.name} resizeMethod="resize" resizeMode="contain" source={{ uri: preview.image }}
               style={{ width: '100%', aspectRatio: preview.ratio, maxHeight: Math.min(760, height * 0.72) }}
               onError={() => {

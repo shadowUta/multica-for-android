@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { AuthError } from '../src/auth.ts';
-import { displayChatBody, makeChatDelivery, messageWithFile } from '../src/chatDelivery.ts';
+import { displayChatBody, makeChatDelivery, messageWithFile, messageWithFiles } from '../src/chatDelivery.ts';
 import type { WorkspaceConnection } from '../src/workspaces.ts';
 
 const origin = 'https://workspace.example.invalid';
@@ -95,6 +95,26 @@ test('after a lost attachment send, checks the original receipt and scoped messa
   assert.equal(await make().reconcile(first, active, send.fingerprint), 'sent');
   assert.deepEqual(posted, [{ content, submission_id: first, attachment_ids: [second] }, { content: '', submission_id: first }]);
   assert.deepEqual(await make().load(), []);
+});
+
+test('explicit retry after absent receipt verifies the original caption and reuses the same submission and both uploaded files', async () => {
+  const { make, posted, setAnswer } = testDelivery();
+  const files = [{ id: sessionId, name: 'a.txt' }, { id: second, name: 'b.bin' }];
+  const content = messageWithFiles('Pair', files);
+  const ids = files.map(file => file.id);
+  const original = { ...submission(content), attachmentIds: ids, attachmentNames: files.map(file => file.name) };
+  setAnswer(fail(lost));
+  assert.equal(await make().submit(original), 'pending');
+  assert.equal(await make().retry(first, 'Pair', original.fingerprint, active), 'pending');
+  setAnswer(fail(absent));
+  assert.equal(await make().reconcile(first, active), 'receiptMissing');
+  assert.equal(await make().retry(first, 'Other', original.fingerprint, active), 'retryMismatch');
+  setAnswer(() => ({ ...accepted, attachment_ids: ids }));
+  assert.equal(await make().retry(first, 'Pair', original.fingerprint, active), 'sent');
+  assert.deepEqual(posted, [{ content, submission_id: first, attachment_ids: ids },
+    { content: '', submission_id: first }, { content, submission_id: first, attachment_ids: ids }]);
+  assert.deepEqual(await make().load(), []);
+  assert.equal(displayChatBody({ role: 'user', kind: '', content, attachments: [...files].reverse() }), 'Pair');
 });
 
 function submission(content: string, id = first, newMessage = false, isCurrent = active) {
