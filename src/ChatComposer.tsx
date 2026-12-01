@@ -9,6 +9,8 @@ import {
   ChatFileAccessUnconfirmed, chatMessageLimit, messageWithFiles, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
 } from './chatDelivery';
 import { Button, Text, ThemeContext, UiIcon } from './controls';
+import { useWorkspaceForm } from './useWorkspaceForm';
+import type { SessionStorage } from './session';
 
 const messages: Partial<Record<ChatDeliveryResult, string>> = {
   receiptDenied: '当前无法核对此发送的回执，请检查会话权限。',
@@ -24,7 +26,8 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
 type FileDraft = { key: string; file: PickedAttachment; uploaded: boolean };
 const fingerprint = (id: string, body: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, id + ':' + body);
 
-export function ChatComposer({ delivery, active, archived, privateFiles = false, shortKeyboard, canSend, afterSent, afterReconcile }: {
+export function ChatComposer({ scope, delivery, active, archived, privateFiles = false, shortKeyboard, canSend, afterSent, afterReconcile }: {
+  scope: { origin: string; userId: string; workspace: {id:string}; sessionId: string; storageFor: (key:string) => SessionStorage };
   delivery: ReturnType<typeof makeChatDelivery>;
   active: boolean;
   archived: boolean;
@@ -35,7 +38,8 @@ export function ChatComposer({ delivery, active, archived, privateFiles = false,
   afterReconcile: () => void;
 }) {
   const { colors, styles } = useContext(ThemeContext);
-  const [draft, setDraft] = useState('');
+  const form = useWorkspaceForm(scope, 'chat.compose/' + scope.sessionId, { text: '' });
+  const draft = form.value.text;
   const [focused, setFocused] = useState(false);
   const [newMessage, setNewMessage] = useState(false);
   const [retryId, setRetryId] = useState('');
@@ -122,7 +126,7 @@ export function ChatComposer({ delivery, active, archived, privateFiles = false,
   const composing = !!attempts && (!attempts.length || (canStartNew && newMessage));
 
   async function act(id?: string, resubmit = false, allowWorkspaceFiles = false) {
-    if (running.current || (!id && (!allowed.current || !composing || (!draft.trim() && !selection.current.length)))) return;
+    if (running.current || (!id && (!allowed.current || !composing || !form.ready || !!form.error || (!draft.trim() && !selection.current.length)))) return;
     if (!id && selection.current.length && !privateFiles && !allowWorkspaceFiles) {
       Keyboard.dismiss();
       setReviewFiles(true);
@@ -138,6 +142,8 @@ export function ChatComposer({ delivery, active, archived, privateFiles = false,
     try {
       const sameView = () => current.current && activeDelivery.current === delivery;
       const isCurrent = () => sameView() && allowed.current;
+      const sent = id ? undefined : await form.flush();
+      if (!sameView()) return;
       for (const file of id ? [] : selection.current.filter(entry => !entry.uploaded)) {
         if (!isCurrent()) return;
         const controller = new AbortController();
@@ -165,26 +171,29 @@ export function ChatComposer({ delivery, active, archived, privateFiles = false,
         setFileNotice('正文和附件链接超出消息长度，请缩短正文。');
         return;
       }
-      const outcome = id ? resubmit ? await delivery.retry(id, retryDraft, fingerprint, isCurrent) :
-        await delivery.reconcile(id, sameView, fingerprint) : await delivery.submit({
+      let began = false;
+      const outcome = id ? resubmit ? await delivery.retry(id, retryDraft, fingerprint, isCurrent, form.clearVersion) :
+        await delivery.reconcile(id, sameView, fingerprint, form.clearVersion) : await delivery.submit({
           content, ...(files.length ? { attachmentIds: files.map(file => file.id), attachmentNames: files.map(file => file.name) } : {}),
-          createId: randomUUID, newMessage, fingerprint, isCurrent,
+          createId: () => { began = true; return randomUUID(); }, newMessage, fingerprint, isCurrent,
+          draftVersion: sent?.version, clearDraft: form.clearVersion,
         });
-      if (!current.current) return;
       const accepted = outcome === 'sent' || outcome === 'attachmentsMissing' || outcome === 'attachmentsUnverified';
+      const consumed = !id && (accepted || (began && outcome === 'pending'));
+      if (began && outcome === 'pending') await form.clear(sent);
+      if (!sameView()) return;
       if (accepted) {
         if (id) afterReconcile();
         else afterSent();
       }
       const entries = await delivery.load();
-      if (!current.current) return;
+      if (!sameView()) return;
       setAttempts(entries);
       setResult(outcome);
       if (resubmit && outcome !== 'retryMismatch') setRetryId('');
-      if (!id && (accepted || outcome === 'pending')) {
+      if (consumed) {
         if (outcome === 'pending') setRetryDraft(draft);
         replaceFiles([]);
-        setDraft('');
         setNewMessage(false);
       }
     } catch (cause) {
@@ -200,13 +209,14 @@ export function ChatComposer({ delivery, active, archived, privateFiles = false,
     }
   }
 
-  const sendDisabled = busy || !canSend || (!draft.trim() && !attachments.length);
+  const sendDisabled = busy || !canSend || !form.ready || !!form.error || (!draft.trim() && !attachments.length);
   return <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
     borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}
     contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: shortKeyboard ? 0 : 6, gap: 5 }}>
     {result && messages[result] && <Text accessibilityLiveRegion="polite" style={styles.body}>{messages[result]}</Text>}
     {!!fileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{fileNotice}</Text>}
     {readError && <Text accessibilityRole="alert" style={styles.notice}>无法确认会话状态，消息未提交。</Text>}
+    {!!form.error && <Button title={form.error + ' 重试'} secondary onPress={form.retry} />}
     {storageError ? <>
       <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存本机发送记录。</Text>
       <Button title="重新读取发送记录" secondary onPress={() => { setAttempts(undefined); setReload(reload + 1); }} />
@@ -230,7 +240,7 @@ export function ChatComposer({ delivery, active, archived, privateFiles = false,
           </> : <Button title="重试原消息" secondary disabled={busy || !canSend} onPress={() => { setRetryId(attempt.id); setResult(undefined); }} />)}
       </View>)}
       {active && canStartNew && !composing && <Button title="撰写新消息" secondary disabled={busy || !canSend}
-        onPress={() => { setNewMessage(true); setDraft(''); setResult(undefined); }} />}
+        onPress={() => { setNewMessage(true); setResult(undefined); }} />}
       {active && composing && <>
         {!!attempts?.length && <Text style={styles.rowCaption}>请输入不同的新消息。原发送仍可核对。</Text>}
         {attachments.map(entry => <View key={entry.key} style={styles.rowMeta}>
@@ -252,11 +262,11 @@ export function ChatComposer({ delivery, active, archived, privateFiles = false,
             <UiIcon icon={Paperclip} color={colors.text} />
           </Pressable>}
           <TextInput accessibilityLabel="聊天消息" placeholder="聊天消息" placeholderTextColor={colors.muted}
-            value={draft} editable={!busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
+            value={draft} editable={form.ready && !busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
             selectionColor={colors.focus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             style={[styles.input, focused && styles.inputFocused, { flex: 1, minHeight: 48, maxHeight: 104 },
               shortKeyboard && { height: 48, paddingVertical: 0, includeFontPadding: false }]}
-            onChangeText={(text) => setDraft(text.replaceAll('\0', ''))} />
+            onChangeText={(text) => form.change({text:text.replaceAll('\0', '')})} />
           <Pressable accessibilityRole="button" accessibilityLabel={busy ? '正在处理…' : '发送消息'}
             accessibilityState={{ disabled: sendDisabled, busy }} disabled={sendDisabled} onPress={() => void act()}
             style={({ pressed }) => [styles.button, { width: 48, paddingHorizontal: 0, borderRadius: 12 },

@@ -506,7 +506,7 @@ function WorkspaceHub({
               invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               statusDelivery={statusDelivery}
-              runJournal={runJournal}
+              runJournal={runJournal} editDraftStorage={{ origin, storageFor }}
               openCommentStorage={openCommentStorage}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
               discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}

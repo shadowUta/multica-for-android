@@ -9,7 +9,7 @@ import type { CommentDelivery } from './commentDelivery';
 import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
 import { IssueTools } from './IssueTools';
-import { IssueEditor } from './IssueEditor';
+import { IssueEditor, type IssueDraftStorage } from './IssueEditor';
 import type { RunCommandJournal } from './runControls';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 import {
@@ -208,7 +208,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
-    openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, runJournal,
+    openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, runJournal, editDraftStorage,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -287,7 +287,7 @@ export function IssueScreen({
         {resources && <Button title={resources.open ? '收起附件与关联' : '附件与关联'} secondary icon={Paperclip}
           expanded={resources.open} disabled={resources.disabled} onPress={resources.toggle} />}
       </View>}
-      {canOpenPreview && issue && <IssueEditor key={issue.id + ':' + issueProjectId} scope={{ workspace, connection, userId }}
+      {canOpenPreview && issue && editDraftStorage && <IssueEditor draftStorage={editDraftStorage} invalidation={invalidation} key={issue.id + ':' + issueProjectId} scope={{ workspace, connection, userId }}
         issue={issue} onRefresh={onInvalidate} onChanged={(updated) => {
           if (updated.projectId !== issue.projectId) onIssueMoved?.(updated.projectId ?? null);
           onInvalidate();
@@ -315,6 +315,7 @@ export function IssueScreen({
 }
 
 type IssueScreenProps = {
+  editDraftStorage?: IssueDraftStorage;
   onIssueMoved?: (projectId: string | null) => void;
   runJournal?: RunCommandJournal;
   workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;

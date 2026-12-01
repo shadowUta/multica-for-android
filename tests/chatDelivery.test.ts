@@ -13,6 +13,29 @@ const second = '30000000-0000-4000-8000-000000000003';
 const scope = { origin, workspace, sessionId, userId: 'member' };
 const active = () => true;
 
+test('receipt recovery clears only the original draft version before dropping its durable send record',async()=>{
+  const server=testDelivery();
+  const original={...submission('Original text'),draftVersion:second};
+  const retired:string[]=[];
+  const clear=async(version:string)=>{
+    assert.equal((await server.make().load())[0].draftVersion,second);
+    retired.push(version);
+  };
+  server.setAnswer(fail(lost));
+  assert.equal(await server.make().submit({...original,clearDraft:clear}),'pending');
+  assert.deepEqual(retired,[]);
+  assert.ok(![...server.saved.values()].some(v=>v.includes('Original text')));
+  server.setAnswer(fail(absent));
+  assert.equal(await server.make().reconcile(first,active,original.fingerprint,clear),'receiptMissing');
+  assert.deepEqual(retired,[second]);
+  assert.equal(await server.make().retry(first,'Changed text',original.fingerprint,active,clear),'retryMismatch');
+  server.setAnswer(fail(found));
+  assert.equal(await server.make().reconcile(first,active,original.fingerprint,clear),'sent');
+  assert.deepEqual(retired,[second,second]);
+  assert.deepEqual(await server.make().load(),[]);
+  assert.deepEqual(server.posted,[{content:'Original text',submission_id:first},{content:'',submission_id:first},{content:'',submission_id:first}]);
+});
+
 test('chat uploads recheck this session’s file-access capability before transferring bytes', async () => {
   let access: string | null = null, sends = 0;
   const connection: WorkspaceConnection = {
