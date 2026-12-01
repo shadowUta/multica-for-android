@@ -6,6 +6,9 @@ import { displayTime, MessageMetadata } from './MessageMetadata';
 import { AuthError } from './auth';
 import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
 import { ChatComposer } from './ChatComposer';
+import { NewChat } from './NewChat';
+import { dispatchKey } from './dispatch';
+import { InboxBulkRead } from './InboxBulkRead';
 import { AttachmentActions } from './AttachmentActions';
 import { allowsChatDelivery, displayChatBody, makeChatDelivery } from './chatDelivery';
 import type { SessionStorage } from './session';
@@ -135,6 +138,8 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
     returnOffset={listOffset.current} style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
     <ReadStatus {...snapshot} label="收件箱" onRefresh={() => void refresh()}
       summary={data && `服务端未读 ${data.unread} 条`} />
+    {data && !snapshot.error && <InboxBulkRead connection={connection} workspace={workspaceScope}
+      unread={data.unread} refresh={refresh} disabled={snapshot.loading} />}
     {all?.length === 0 && <EmptyState>收件箱暂无通知。</EmptyState>}
     {!!items?.length && <View style={styles.rowGroup}>{items.map((item) => {
       const active = expanded === item.id;
@@ -166,6 +171,9 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
             <Text style={styles.rowCaption}>{displayTime(item.createdAt)}</Text>
           </View>
         </ActionPressable>
+        {item.issueId && !item.read && items.find(row => row.issueId === item.issueId && !row.read)?.id === item.id &&
+          <InboxBulkRead connection={connection} workspace={workspaceScope} issueId={item.issueId} unread={1}
+            refresh={refresh} disabled={snapshot.loading || !!snapshot.error} />}
         {active && (!!item.body || canMark || !!receipt) && <View style={styles.inboxContent}>
           {!!item.body && <Text selectable style={styles.body}>{item.body}</Text>}
           {canMark && <View style={styles.actions}>
@@ -202,6 +210,8 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   const { styles } = useContext(ThemeContext);
   const workspaceScope = usePersonalWorkspace(workspace);
   const places = useMemo(() => new Map<string, ChatPlace>(), [connection, workspaceScope, userId]);
+  const creationKey = origin && 'chatCreate.' + dispatchKey(origin, userId, workspace.id, '');
+  const creationStorage = useMemo(() => creationKey && storageFor?.(creationKey), [creationKey, storageFor]);
   const permissions = useSyncExternalStore(access.subscribe, access.snapshot);
   const read = useCallback(async () => {
     const observed = access.snapshot();
@@ -255,6 +265,8 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
+    {creationStorage && <NewChat key={creationKey} connection={connection} workspace={workspaceScope} userId={userId}
+      storage={creationStorage} onCreated={onOpen} refresh={refresh} disabled={!snapshot.data || !!snapshot.error} />}
     {!snapshot.error && all?.length === 0 && <Text style={styles.body}>当前账号暂无可见会话。</Text>}
     {all?.slice(index * listPageSize, (index + 1) * listPageSize).map((item) => (
       <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ disabled: !!snapshot.error }}

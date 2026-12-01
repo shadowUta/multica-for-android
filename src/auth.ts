@@ -1,4 +1,4 @@
-import { allowsLocalIssueRequest, isLocalCommentOrigin } from './commentDeployment.ts';
+import { allowsLocalIssueRequest, operationId } from './commentDeployment.ts';
 import { allowsAttachmentUpload, type AttachmentTarget } from './attachmentPolicy.ts';
 
 export type User = { id: string; name: string; email: string };
@@ -234,11 +234,12 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     }
     const commentPost = method === 'POST' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments$/.test(path);
     const commentReceipt = method === 'GET' && /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\/idempotent(?:\?parent_id=[A-Za-z0-9_-]+)?$/.test(path);
-    // The pinned OSS write route does not enforce the Android member policy.
-    if (commentPost) throw new AuthError('forbidden');
-    if (commentReceipt || options.idempotencyKey !== undefined) {
-      if (!commentReceipt || !isLocalCommentOrigin(origin) || !options.token || !options.slug ||
-          !options.idempotencyKey || !/^[0-9a-f-]{36}$/.test(options.idempotencyKey)) throw new AuthError('forbidden');
+    const autopilot = method === 'POST' && path.match(/^\/api\/autopilots\/([^/]+)\/(?:trigger|deliveries\/([^/]+)\/replay)$/);
+    const keyedAutopilot = !!autopilot && operationId.test(autopilot[1]) &&
+      (autopilot[2] === undefined || operationId.test(autopilot[2]));
+    if (commentPost || commentReceipt || autopilot || options.idempotencyKey !== undefined) {
+      if (!(commentPost || commentReceipt || keyedAutopilot) || !options.token || !options.slug ||
+          !options.idempotencyKey || !operationId.test(options.idempotencyKey)) throw new AuthError('forbidden');
       headers['Idempotency-Key'] = options.idempotencyKey;
     }
 
@@ -260,7 +261,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
         if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') ||
-             threadNotFound || commentReceipt || localIssueRequest || chatSubmission) &&
+             threadNotFound || commentReceipt || commentPost || keyedAutopilot || localIssueRequest || chatSubmission) &&
             status >= 400 && status < 500) {
           let body: unknown;
           try {
@@ -274,6 +275,8 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         throw new AuthError(kind);
       }
       if (chatSubmission && response.status !== 201) throw new AuthError('protocol');
+      if (commentPost && response.status !== 201 &&
+          !(response.status === 200 && response.headers?.get('Idempotent-Replayed') === 'true')) throw new AuthError('protocol');
       if (response.status === 204) {
         options.readHeaders?.(response.headers);
         return null;

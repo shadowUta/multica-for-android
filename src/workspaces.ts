@@ -67,7 +67,7 @@ export function readRuntime(row: Record<string, unknown>, workspace: Workspace, 
   };
 }
 
-export function readAgent(row: Record<string, unknown>, workspace: Workspace, userId: string): Agent {
+export function readAgent(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string): Agent {
   if (row.workspace_id) assertWorkspace(row, workspace);
   const callable = row.workspace_id === workspace.id && !row.archived_at && (
     row.owner_id === userId || (row.permission_mode === 'public_to' &&

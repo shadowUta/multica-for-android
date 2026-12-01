@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { AuthError } from './auth';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { RunDetails, runStatusName, useRunAccess } from './RunDetails';
+import type { RunCommandJournal } from './runControls';
 import { getTeamAgent, listTeamAgentRuns, loadTeamRun, type TeamAgentScope, type TeamRunTarget } from './team';
 import { isAccessError, isRetryableReadError, useRead } from './useRead';
 import { runtimeStatus, type Devices, type Workspace, type WorkspaceConnection } from './workspaces';
@@ -14,11 +15,12 @@ export type TeamPage =
 
 export type TeamVisit = { page: TeamPage; y: number };
 type TeamProps = {
+  runJournal?: RunCommandJournal;
   workspace: Workspace; userId: string; connection: WorkspaceConnection; invalidation: number;
   catalog: ReturnType<typeof useRead<Devices>>; page?: TeamPage;
   open: (page: TeamPage) => void; changePage: (page: TeamPage) => void;
 };
-type TeamReads = Pick<TeamProps, 'workspace' | 'userId' | 'connection' | 'invalidation'>;
+type TeamReads = Pick<TeamProps, 'workspace' | 'userId' | 'connection' | 'invalidation' | 'runJournal'>;
 
 function TeamRow({ title, caption, label, disabled, onPress }: {
   title: string; caption?: string; label?: string; disabled?: boolean; onPress: () => void;
@@ -157,7 +159,7 @@ function TeamAgent({ workspace, userId, connection, invalidation, page, open, ch
   </>;
 }
 
-function TeamRun({ workspace, userId, connection, invalidation, scope, target, devices, enabled }: TeamReads & {
+function TeamRun({ workspace, userId, connection, invalidation, scope, target, devices, enabled, runJournal }: TeamReads & {
   scope: TeamAgentScope; target: TeamRunTarget; devices?: Devices; enabled: boolean;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -179,6 +181,7 @@ function TeamRun({ workspace, userId, connection, invalidation, scope, target, d
       else void snapshot.refresh();
     }} />}
     <RunDetails run={visible?.runs[0]} devices={devices} connection={connection} workspace={workspace}
+      userId={userId} runJournal={runJournal}
       issueId={target.issueId} invalidation={invalidation + manualRefresh} verifyRun={verifyRun} allowsRun={allowsRun}
       accessLost={isAccessError(snapshot.error)} summary={visible && <View style={styles.detailSummary}>
         <Text style={styles.rowCaption}>{visible.issue.identifier}</Text>

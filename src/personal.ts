@@ -1,5 +1,5 @@
 import { AuthError, object } from './auth.ts';
-import { assertWorkspace, requiredString, rows, textField, type WorkspaceScope, type WorkspaceConnection } from './workspaces.ts';
+import { assertWorkspace, readAgent, requiredString, rows, textField, type WorkspaceScope, type WorkspaceConnection } from './workspaces.ts';
 
 function resourceId(value: unknown) {
   const id = requiredString(value);
@@ -81,6 +81,23 @@ function readSession(row: Record<string, unknown>, workspace: WorkspaceScope, us
 export async function listChatSessions(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string) {
   return unique(rows(await connection.request('/api/chat/sessions', 'GET', workspace.slug))
     .map((row) => readSession(row, workspace, userId)));
+}
+
+export async function listChatAgents(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string) {
+  const [members, agents] = await Promise.all([
+    connection.request('/api/workspaces/' + resourceId(workspace.id) + '/members', 'GET', workspace.slug),
+    connection.request('/api/agents', 'GET', workspace.slug),
+  ]);
+  const member = rows(members).find(row => row.user_id === userId && row.workspace_id === workspace.id);
+  if (!member || !['member', 'admin', 'owner'].includes(textField(member.role))) throw new AuthError('forbidden');
+  return unique(rows(agents).map(row => readAgent(row, workspace, userId)).filter(agent => agent.callable));
+}
+
+export async function createChatSession(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string, agentId: string) {
+  const response = object(await connection.request('/api/chat/sessions', 'POST', workspace.slug, { agent_id: resourceId(agentId) }));
+  const session = readSession(response, workspace, userId);
+  if (response.agent_id !== agentId || !session.active || response.project_id != null) throw new AuthError('protocol');
+  return session;
 }
 
 export type ChatCursor = { createdAt: string; id: string };

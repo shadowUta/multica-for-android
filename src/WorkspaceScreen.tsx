@@ -11,7 +11,7 @@ import X from 'lucide-react-native/icons/x';
 import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
 import { CreateIssueScreen } from './CreateIssueScreen';
-import { allowsCommentReceipts, allowsLocalCommentContract } from './commentDeployment';
+import { workspaceCommentSubmit } from './commentDelivery';
 import { dispatchKey } from './dispatch';
 import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
 import { IssueDetailScroll, type ReadingPlace } from './IssueDetailScroll';
@@ -138,6 +138,10 @@ function WorkspaceHub({
   const searchVisible = tab === 'search' && !issueId;
   const storageKey = dispatchKey(origin, userId, workspace.id, issueId);
   const dispatchStorage = useMemo(() => storageFor(storageKey), [storageFor, storageKey]);
+  const runJournal = useCallback((issue: string, run: string) => {
+    const key = 'run.' + dispatchKey(origin, userId, workspace.id, JSON.stringify([issue, run]));
+    return { key, storage: storageFor(key) };
+  }, [origin, userId, workspace.id, storageFor]);
   const statusDelivery = useMemo<StatusDelivery | undefined>(() => {
     const key = 'transition.' + storageKey;
     const delivery = { origin, workspace, connection, userId, issueId, key, storage: storageFor(key) };
@@ -145,8 +149,8 @@ function WorkspaceHub({
   }, [origin, workspace, connection, userId, issueId, storageKey, storageFor]);
   const openCommentStorage = useCallback((projectId: string | null) => {
     const key = 'comment.' + dispatchKey(origin, userId, workspace.id, JSON.stringify([issueId, projectId]));
-    return { origin, key, storage: storageFor(key) };
-  }, [origin, userId, workspace.id, issueId, storageFor]);
+    return { origin, key, storage: storageFor(key), submit: workspaceCommentSubmit(connection, workspace, issueId) };
+  }, [origin, userId, workspace, issueId, storageFor, connection]);
   const creationKey = 'create.' + dispatchKey(origin, userId, workspace.id, '');
   const creationScope = useMemo(() => ({
     connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),
@@ -359,7 +363,8 @@ function WorkspaceHub({
     setQuery('');
     setStatus(issue.status);
     changePage(0);
-    openIssue(issue.id);
+    if (projectId && projectId !== issue.projectId) setProjectId(issue.projectId ?? '');
+    openIssue(issue.id, issue.projectId ?? null);
     onInvalidate();
   }
 
@@ -398,7 +403,7 @@ function WorkspaceHub({
   const showBack = !creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) ||
     (!issueId && fromSearch) || (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession));
   const projectName = project.data?.title;
-  const canCreate = !creating && tab === 'issues' && listVisible && !runId && !projectId;
+  const canCreate = !creating && tab === 'issues' && listVisible && !runId && projectAvailable && !project.error;
   useImperativeHandle(ref, () => ({
     back,
     navigate: (next) => { if (showingWorkspace || next !== tab) navigate(next); },
@@ -414,7 +419,7 @@ function WorkspaceHub({
 
   return (
     <ReadingChoices.Provider value={readingChoices}>
-      {creating && <CreateIssueScreen scope={creationScope} onCreated={showCreated} onBusy={setCreateBusy} />}
+      {creating && <CreateIssueScreen scope={creationScope} initialProject={project.data} onCreated={showCreated} onBusy={setCreateBusy} />}
       <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating}
         importantForAccessibility={!showingWorkspace || creating ? 'no-hide-descendants' : 'auto'}>
@@ -476,11 +481,13 @@ function WorkspaceHub({
             style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId} fontScale={fontScale}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
+              onIssueMoved={(next) => { setIssueScope({ projectId: next }); if (projectId) setProjectId(next ?? ''); }}
               runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
               invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}
               statusDelivery={statusDelivery}
-              openCommentStorage={allowsCommentReceipts(origin, workspace.id) || allowsLocalCommentContract(origin, workspace.id, issueId) ? openCommentStorage : undefined}
+              runJournal={runJournal}
+              openCommentStorage={openCommentStorage}
               setDispatching={setDispatching} onInvalidate={onInvalidate}
               discussionAnchor={tab === 'inbox' && !relatedBack.length ? inboxComment : undefined}
               resources={{ open: resourcesOpen, disabled: dispatching, onIssue: openRelated,
@@ -506,6 +513,7 @@ function WorkspaceHub({
             style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
             <TeamScreen key={teamView + (teamPage?.kind === 'run' ? ':' + teamPage.target.id : '')}
               workspace={workspace} connection={connection} userId={userId} catalog={devices}
+              runJournal={runJournal}
               invalidation={invalidation} page={teamPage} open={openTeam} changePage={changeTeamPage} />
           </IssueDetailScroll>
         )}

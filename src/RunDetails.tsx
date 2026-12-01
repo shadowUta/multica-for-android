@@ -5,6 +5,8 @@ import { AuthError } from './auth';
 import { Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { RunOutputParagraphContext } from './IssueDetailScroll';
 import { loadRunMessages, type Run } from './issues';
+import { RunCommandActions } from './RunCommandActions';
+import type { RunCommandJournal } from './runControls';
 import { isAccessError, useRead } from './useRead';
 import type { Devices, Workspace, WorkspaceConnection } from './workspaces';
 
@@ -133,13 +135,17 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation, veri
 }
 
 export function RunDetails({ run, selectedRuntimeId, devices, connection, workspace, issueId, invalidation,
-  verifyRun, allowsRun, onOutputDenied, accessLost, summary }: Pick<RunAccess, 'verifyRun' | 'allowsRun'> & {
+  verifyRun, allowsRun, onOutputDenied, accessLost, summary, userId, runJournal }: Pick<RunAccess, 'verifyRun' | 'allowsRun'> & {
   run?: Run; selectedRuntimeId?: string | null; devices?: Devices; connection: WorkspaceConnection;
   workspace: Workspace; issueId: string; invalidation: number; onOutputDenied?: RunAccess['revokeRunAccess'];
-  accessLost?: boolean; summary?: ReactNode;
+  accessLost?: boolean; summary?: ReactNode; userId?: string; runJournal?: RunCommandJournal;
 }) {
   const { styles } = useContext(ThemeContext);
   const reportedRuntime = devices?.runtimes.find((item) => item.id === run?.runtimeId);
+  const runId = run?.id;
+  const commandScope = useMemo(() => userId && runJournal && runId ?
+    { connection, workspace, userId, issueId, runId, ...runJournal(issueId, runId) } : undefined,
+  [connection, workspace, userId, issueId, runId, runJournal]);
   return (
     <View style={styles.form}>
       <RunMessages connection={connection} workspace={workspace} issueId={issueId} runId={run?.id}
@@ -152,6 +158,9 @@ export function RunDetails({ run, selectedRuntimeId, devices, connection, worksp
             运行状态 · {runStatusName(run.status)}
           </Text>
           <Text selectable style={styles.body}>Run ID {run.id}</Text>
+          {!accessLost && commandScope && <RunCommandActions key={commandScope.key} scope={commandScope} status={run.status}
+            verify={async () => { if (!allowsRun(run.id, await verifyRun(run.id))) throw new AuthError('missing'); }}
+            refresh={() => { void verifyRun(run.id).catch(() => {}); }} />}
           {!!run.agentId && <Text selectable style={styles.body}>智能体 ID {run.agentId}</Text>}
           {!!selectedRuntimeId && <Text selectable style={styles.body}>提交时所选 Runtime {selectedRuntimeId}</Text>}
           {selectedRuntimeId === null && <Text style={styles.body}>同一智能体有多条可能关联的设备记录，提交时所选 Runtime 无法唯一确定。</Text>}
