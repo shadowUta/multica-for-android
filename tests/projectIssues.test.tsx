@@ -348,6 +348,8 @@ test('project pages and issue filters use server scope, ignoring an earlier proj
 test('a guest can read and page discussions while run access is denied', async () => {
   let finishRuns: (() => void) | undefined;
   let commentsDenied = false;
+  const author = 'discussion-author-with-a-long-account-identifier';
+  const timestamp = '2026-11-26T10:00:00.123456Z';
   const request = jest.fn<WorkspaceConnection['request']>(async (path, _method, _slug, _body, headers) => {
     if (path === '/api/issues/1') return issue('1', 'a');
     if (path.endsWith('/active-task')) return { tasks: [] };
@@ -362,7 +364,7 @@ test('a guest can read and page discussions while run access is denied', async (
       headers?.({ get: (name) => name.endsWith('-Id') ? 'root' : '2026-11-26T10:00:00Z' });
       return [
         { id: 'root', issue_id: '1', content: '', deleted_at: '2026-11-26T10:00:00Z' },
-        { id: 'reply', issue_id: '1', content: 'Visible reply', parent_id: 'root' },
+        { id: 'reply', issue_id: '1', content: 'Visible reply', parent_id: 'root', author_id: author, created_at: timestamp },
       ];
     }
     throw new Error(path);
@@ -373,6 +375,11 @@ test('a guest can read and page discussions while run access is denied', async (
   await app.findByText('Visible reply');
   expect(app.getByText('Readable body')).toBeVisible();
   expect(app.getByText('已删除的评论')).toBeVisible();
+  const localTime = new Date('2026-11-26T10:00:00.123Z').toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+  expect(app.getByLabelText([author, '回复已删除的评论', localTime].join('，'))).toBeVisible();
+  expect(app.queryByText(timestamp)).toBeNull();
   await act(async () => { finishRuns?.(); });
   await app.findByText('当前账号无权访问，或资源已移除。');
   expect(app.queryByText('暂无运行记录。')).toBeNull();

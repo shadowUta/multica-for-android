@@ -13,19 +13,34 @@ export function allowsCommentReceipts(origin: string, workspaceId: string) {
 const labWorkspace = '93000000-0000-4000-8000-000000000001';
 const labIssue = '93000000-0000-4000-8000-000000000002';
 export const localCommentPath = `/v1/workspaces/${labWorkspace}/issues/${labIssue}`;
+export const localStatusPath = localCommentPath + '/transitions';
 export const operationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-export function allowsLocalCommentContract(origin: string, workspaceId: string, issueId: string) {
-  return process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS === '1' &&
-    origin === 'https://127.0.0.1:19893' && workspaceId === labWorkspace && issueId === labIssue;
+function matchesLab(origin: string, workspaceId: string, issueId: string) {
+  return origin === 'https://127.0.0.1:19893' && workspaceId === labWorkspace && issueId === labIssue;
 }
 
-export function allowsLocalCommentRequest(origin: string, path: string, method: string, body?: object) {
-  if (!allowsLocalCommentContract(origin, labWorkspace, labIssue) || !path.startsWith(localCommentPath + '/')) return false;
-  const action = path.slice(localCommentPath.length + 1);
-  if (action === 'preview') {
-    const draft = body as Record<string, unknown> | undefined;
-    return method === 'POST' && draft?.kind === 'comment' && typeof draft.content === 'string' &&
+export function allowsLocalCommentContract(origin: string, workspaceId: string, issueId: string) {
+  return process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS === '1' && matchesLab(origin, workspaceId, issueId);
+}
+
+export function allowsLocalStatusContract(origin: string, workspaceId: string, issueId: string) {
+  return process.env.EXPO_PUBLIC_LOCAL_TRANSITIONS === '1' && matchesLab(origin, workspaceId, issueId);
+}
+
+export function allowsLocalIssueRequest(origin: string, path: string, method: string, body?: object) {
+  const transition = path.startsWith(localStatusPath + '/');
+  const prefix = transition ? localStatusPath : localCommentPath;
+  const enabled = transition ? allowsLocalStatusContract : allowsLocalCommentContract;
+  if (!enabled(origin, labWorkspace, labIssue) || !path.startsWith(prefix + '/')) return false;
+  const action = path.slice(prefix.length + 1);
+  if (action === 'preview' && method === 'POST' && body) {
+    const draft = body as Record<string, unknown>;
+    if (transition) {
+      return draft.kind === 'transition' && typeof draft.target === 'string' && !!draft.target.trim() &&
+        Object.keys(draft).length === 2;
+    }
+    return draft.kind === 'comment' && typeof draft.content === 'string' &&
       (draft.parent === null || typeof draft.parent === 'string') && Object.keys(draft).length === 3;
   }
   const [route, key, ...extra] = action.split('/');

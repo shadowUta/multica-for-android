@@ -12,6 +12,8 @@ import { listIssueStatuses, type Issue } from './issues';
 import { isAccessError, isRetryableReadError, useRead } from './useRead';
 import { markdownSummary, readMarkdown } from './reading';
 import { restoreScreenReaderFocus } from './sidebarFocus';
+import { LocalStatusPreview } from './LocalStatusPreview';
+import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
@@ -50,13 +52,26 @@ function sameCommentPreview(a: Awaited<ReturnType<typeof previewComment>>, b: ty
   return a.blocked === b.blocked && JSON.stringify(agents(a)) === JSON.stringify(agents(b));
 }
 
-export function IssuePreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion,
-  delivery, attempts, onDelivery, openerRef }: {
+type IssuePreviewProps = {
   action: PreviewAction; scope: IssuePreviewScope; onClose: () => void; scopeUnavailable?: boolean;
   openerRef: RefObject<View | null>;
   verifyDiscussion?: () => Promise<DiscussionComment | undefined>;
   delivery?: CommentDelivery; attempts?: CommentAttempt[]; onDelivery?: (result: 'sent' | 'pending') => void;
-}) {
+  statusDelivery?: StatusDelivery; onStatusChanged?: () => void;
+};
+
+export function IssuePreview(props: IssuePreviewProps) {
+  const { statusDelivery, action, scope } = props;
+  if (action.kind === 'status' && statusDelivery && localStatusEnabled(statusDelivery)) {
+    return <LocalStatusPreview key={statusDelivery.key} delivery={statusDelivery} scope={scope}
+      onClose={props.onClose} openerRef={props.openerRef} onStatusChanged={props.onStatusChanged}
+      unavailable={props.scopeUnavailable} />;
+  }
+  return <WorkflowPreview {...props} />;
+}
+
+function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, verifyDiscussion,
+  delivery, attempts, onDelivery, openerRef }: IssuePreviewProps) {
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
   const local = usesLocalContract(delivery);
@@ -294,7 +309,7 @@ export function IssuePreview({ action, scope, onClose, scopeUnavailable = false,
     else close();
   }}>
     <SafeAreaView style={styles.root} accessibilityViewIsModal>
-      <ScrollView contentContainerStyle={styles.paneContent} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled">
         <View style={styles.actions}><Button title={draftState === 'saveError' ? '放弃未保存的修改并关闭' : '关闭预览'} secondary disabled={closingDisabled} ref={closeButton} onPress={close} /></View>
         <Text accessibilityRole="header" style={styles.name}>{title}</Text>
         <Text style={styles.body}>{canSend

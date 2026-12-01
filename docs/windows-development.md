@@ -111,9 +111,9 @@ $env:AETHERA94_OPENSSL = (Get-Command openssl.exe -ErrorAction Stop).Source
 python -B -m unittest discover -v -s dev/issue-contract
 ```
 
-预期 **20 项**测试通过，创建临时 SQLite，使用临时 TLS 和合成会话。手机联调时将 [脱敏变量模板](../.env.example) 复制为 `.env.local`，取消注释 `EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS=1` 后重建 APK。以新目录生成自签测试 CA、部署回环服务，按专用 AVD 指南建立 `adb reverse tcp:19893 tcp:19893` 并临时挂入 CA。登录使用合成邮箱和服务终端发出的验证码。证书私钥、数据库、日志和验证码只留在隔离测试环境。完成后关闭服务，重启或丢弃专用 AVD，日常构建清除专项变量。[TLS、ADB、登录与对账命令](../dev/issue-contract/android-acceptance.md)
+预期 **23 项**测试通过，创建临时 SQLite，使用临时 TLS 和合成会话。手机联调时将 [脱敏变量模板](../.env.example) 复制为 `.env.local`，取消注释 `EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS=1` 后重建 APK。以新目录生成自签测试 CA、部署回环服务，按专用 AVD 指南建立 `adb reverse tcp:19893 tcp:19893` 并临时挂入 CA。登录使用合成邮箱和服务终端发出的验证码。证书私钥、数据库、日志和验证码只留在隔离测试环境。完成后关闭服务，重启或丢弃专用 AVD，日常构建清除专项变量。[TLS、ADB、登录与对账命令](../dev/issue-contract/android-acceptance.md)
 
-变量仅在构建时供 Expo 内联，`EXPO_PUBLIC_*` 不可承载密钥。AETHERA-93 写入仅限指定地址 `https://127.0.0.1:19893` 上的合成工作区和议题。普通部署保留发评及回复触发预览和状态交接预览。符合原 AETHERA-35 隔离绑定时可核对旧评论回执。客户端改议题状态是下一开发项。
+变量仅在构建时供 Expo 内联，`EXPO_PUBLIC_*` 不可承载密钥。AETHERA-93 写入仅限指定地址 `https://127.0.0.1:19893` 上的合成工作区和议题。普通部署保留发评及回复触发预览和状态交接预览。符合原 AETHERA-35 隔离绑定时可核对旧评论回执。另启用 `EXPO_PUBLIC_LOCAL_TRANSITIONS=1` 并以 `--transitions` 启动同一回环服务，可在该合成议题预览、确认状态变更并查询原操作回执。
 
 ## 可选 Multica 开发 Runtime
 

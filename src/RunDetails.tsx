@@ -118,8 +118,7 @@ function RunMessages({ connection, workspace, issueId, runId, invalidation, veri
     {/* History metadata and output use the same authorization, including when a refresh is pending. */}
     {visible && children}
     <View style={styles.detailSection}>
-      <Text accessibilityRole="header" style={styles.name}>运行输出</Text>
-      <ReadStatus {...messages} label="输出" onRefresh={() => void messages.refresh()} />
+      <ReadStatus {...messages} heading="运行输出" label="输出" onRefresh={() => void messages.refresh()} />
       {visible?.length === 0 && <EmptyState>暂无运行消息。</EmptyState>}
       {!!visible?.length && <Text style={styles.body}>
         已显示 {Math.min(visibleCount, visible.length)} / {visible.length} 条消息

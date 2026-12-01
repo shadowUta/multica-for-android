@@ -91,15 +91,22 @@ export function ReadingBody({ source, item, label, log, target, anchorRef, onLay
   const title = expanded ? '收起' : '展开全文';
   const hasFooter = !!renderFooterAction;
   const summary = useMemo(() => hasFooter ? markdownSummary(blocks, 80) : '', [blocks, hasFooter]);
+  const excerpt = useMemo(() => {
+    const first = blocks[0];
+    return count === 0 && first?.token.type === 'paragraph_open' && first.literal === undefined
+      ? markdownSummary([first], 120) : '';
+  }, [blocks, count]);
   const footerAction = renderFooterAction?.(summary);
   const shownBlocks = expanded ? blocks : blocks.slice(0, count);
   const targetNode = item && long ? firstReadableNode(shownBlocks) : undefined;
   return <View ref={setAnchor} onLayout={onLayout} collapsable={false} style={styles.readingStack}>
     {log ? (expanded || preview ? <Code value={expanded ? source : preview} focusRef={firstText} /> : null) :
-      shownBlocks.map((node, i) => <Block key={i} node={node} targetNode={targetNode} textRef={firstText} />)}
-    {long && !expanded && (log ? !preview : !count) && <Text ref={firstText} style={styles.rowCaption}>
-      {log ? '长日志' : '长内容'} · {source.length} 字符
-    </Text>}
+      shownBlocks.map((node, i) => node.token.type === 'heading_open' && i > 0
+        ? <View key={i} style={styles.readingSectionStart}><Block node={node} targetNode={targetNode} textRef={firstText} /></View>
+        : <Block key={i} node={node} targetNode={targetNode} textRef={firstText} />)}
+    {long && !expanded && (log ? !preview : !count) && (excerpt
+      ? <Text ref={firstText} selectable style={styles.prose}>{excerpt}</Text>
+      : <Text ref={firstText} style={styles.rowCaption}>{log ? '长日志' : '长内容'} · {source.length} 字符</Text>)}
     {((item && long) || footerAction) && <View style={styles.actions} testID="reading-actions">
       {item && long && <Button ref={disclosureButton} secondary title={title}
         accessibilityLabel={title + ' · ' + label} expanded={expanded} onPress={() => {

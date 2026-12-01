@@ -88,9 +88,9 @@ export function EmptyState({ children }: { children: ReactNode }) {
   return <Text accessibilityLiveRegion="polite" style={[styles.body, styles.emptyState]}>{children}</Text>;
 }
 
-export function ReadStatus({ error, loading, updated, onRefresh, label, summary }: {
+export function ReadStatus({ error, loading, updated, onRefresh, label, summary, heading }: {
   error?: string; loading: boolean; updated: number; onRefresh: () => void;
-  label?: string; summary?: string;
+  label?: string; summary?: string; heading?: string;
 }) {
   const { styles } = useContext(ThemeContext);
   const accessLost = error === 'forbidden' || error === 'missing';
@@ -103,6 +103,7 @@ export function ReadStatus({ error, loading, updated, onRefresh, label, summary 
       </Text>}
       <View style={styles.syncRow}>
         <View style={styles.syncSummary}>
+          {heading && <Text accessibilityRole="header" style={styles.name}>{heading}</Text>}
           {summary && <Text accessibilityLiveRegion="polite" style={styles.label}>{summary}</Text>}
           {loading && !updated && !error && <Text accessibilityLiveRegion="polite" style={styles.rowCaption}>
             正在读取{label ?? '数据'}…

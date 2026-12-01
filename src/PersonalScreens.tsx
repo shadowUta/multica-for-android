@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { Keyboard, Pressable, View } from 'react-native';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import { ReadingBody } from './ReadingBody';
+import { displayTime, MessageMetadata } from './MessageMetadata';
 import { AuthError } from './auth';
 import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
 import { ChatComposer } from './ChatComposer';
@@ -271,17 +272,12 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   </IssueDetailScroll>;
 }
 
-function displayTime(value: string) {
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
-}
-
 function ChatHistory({ connection, workspace, userId, invalidation, sessionId, access, permission, origin, storageFor, fontScale, places, onHeader }: Scope & {
   sessionId: string; access: WorkspaceChatAccess; permission?: ChatPermission;
   places: Map<string, ChatPlace>; onHeader?: PublishHeader;
   origin?: string; storageFor?: (key: string) => SessionStorage;
 }) {
-  const { colors, styles } = useContext(ThemeContext);
+  const { styles } = useContext(ThemeContext);
   const scroll = useRef<IssueDetailScroll>(null);
   const frame = useRef<View>(null);
   const [keyboardOverlap, setKeyboardOverlap] = useState(0);
@@ -378,18 +374,15 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
         if (!cursor) { place.atEnd = near; setNearEnd(near); }
       }}
       onLeave={remember} style={styles.workspaceFrame}
-      contentContainerStyle={[styles.paneContent, { maxWidth: 760, width: '100%', alignSelf: 'center', gap: 16 }]}>
+      contentContainerStyle={[styles.paneContent, styles.chatThread]}>
       {canGoOlder && <Button title="更早的消息" secondary disabled={snapshot.loading || !!error}
         onPress={() => changePage([...pages, next])} />}
       {data.messages.length === 0 && <Text style={styles.body}>{cursor ? '这一页暂无消息。' : '此会话暂无消息。'}</Text>}
       {data.messages.map((message) => {
         const own = message.role === 'user';
         const role = own ? '你' : message.role === 'assistant' ? '智能体' : message.role;
-        return <ReadingRow key={message.id} id={message.id} style={[{ gap: 6 }, own && {
-          alignSelf: 'flex-end', maxWidth: '94%', borderRadius: 14, backgroundColor: colors.secondary,
-          paddingHorizontal: 14, paddingVertical: 10,
-        }]}>
-          <Text style={[styles.rowCaption, { fontWeight: '500' }]}>{role} · {displayTime(message.createdAt)}</Text>
+        return <ReadingRow key={message.id} id={message.id} style={[styles.chatEntry, own && styles.chatOwnEntry]}>
+          <MessageMetadata author={role} createdAt={message.createdAt} />
           <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息"
             source={message.kind === 'wakeup' ? '定时唤起' : message.kind === 'no_response' ? message.content || '未收到回复' : message.content} />
         </ReadingRow>;

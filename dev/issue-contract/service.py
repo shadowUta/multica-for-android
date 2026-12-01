@@ -44,10 +44,31 @@ def password_hash(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
 
 
+def ensure_transition_invalidation(db):
+    # Invalidate at the workflow edit itself, so a read-only receipt check can return a
+    # final answer even if a later edit restores the original assignee and queue.
+    db.execute("""CREATE TABLE IF NOT EXISTS invalidated_transition (
+                      operation TEXT PRIMARY KEY REFERENCES plan(id))""")
+    invalidate = """
+        INSERT OR IGNORE INTO invalidated_transition
+        SELECT id FROM plan WHERE workspace=OLD.workspace AND result IS NULL
+          AND json_extract(snapshot, '$.draft.kind')='transition'
+          AND json_extract(snapshot, '$.draft.target')=OLD.target;
+    """
+    db.execute(f"""CREATE TRIGGER IF NOT EXISTS invalidate_changed_transition AFTER UPDATE ON workflow
+                   WHEN NEW.version IS NOT OLD.version OR NEW.handler IS NOT OLD.handler
+                     OR NEW.enqueue IS NOT OLD.enqueue OR NEW.target IS NOT OLD.target
+                     OR NEW.workspace IS NOT OLD.workspace
+                   BEGIN {invalidate} END""")
+    db.execute(f"""CREATE TRIGGER IF NOT EXISTS invalidate_removed_transition AFTER DELETE ON workflow
+                   BEGIN {invalidate} END""")
+
+
 def initialize(path, workspace="lab", issue="sample", *, setup=None):
     credentials = {}
     with closing(sqlite3.connect(path)) as db, db:
         db.executescript(SCHEMA)
+        ensure_transition_invalidation(db)
         for actor, role in [("alice", "member"), ("bob", "member"), ("visitor", "guest")]:
             salt = secrets.token_bytes(16)
             password = secrets.token_urlsafe(20)
@@ -121,7 +142,7 @@ def snapshot(db, issue, draft):
     raise Failure(400, "invalid_draft")
 
 
-def route(db, method, path, auth, body, *, comments_only=False):
+def route(db, method, path, auth, body, *, required_kind=None):
     if method == "POST" and path == "/login":
         return login(db, body)
     match = re.fullmatch(r"/v1/workspaces/([\w-]+)/issues/([\w-]+)/(preview|confirm|receipt)(?:/([a-f0-9-]{36}))?", path)
@@ -138,7 +159,7 @@ def route(db, method, path, auth, body, *, comments_only=False):
     if not issue:
         raise Failure(404, "issue_unavailable")
     if action == "preview" and method == "POST" and key is None:
-        if comments_only and body.get("kind") != "comment":
+        if required_kind and body.get("kind") != required_kind:
             raise Failure(400, "invalid_draft")
         view = snapshot(db, issue, body)
         key = str(uuid.uuid4())
@@ -153,16 +174,28 @@ def route(db, method, path, auth, body, *, comments_only=False):
         raise Failure(404, "operation_unavailable")
     view = json.loads(plan["snapshot"])
     draft = view["draft"]
-    if comments_only and draft["kind"] != "comment":
+    if required_kind and draft["kind"] != required_kind:
         raise Failure(404, "operation_unavailable")
     if plan["result"] is not None:
         return 200, json.loads(plan["result"])
-    if action == "receipt":
+    if action == "receipt" and required_kind != "transition":
         raise Failure(404, "no_receipt")
     if plan["expires"] <= time.time():
         raise Failure(409, "preview_expired")
-    if view != snapshot(db, issue, draft):
+    if draft["kind"] == "transition" and db.execute(
+        "SELECT 1 FROM invalidated_transition WHERE operation=?", (key,)
+    ).fetchone():
         raise Failure(409, "preview_changed")
+    try:
+        current = snapshot(db, issue, draft)
+    except Failure as error:
+        if error.reason == "transition_unavailable":
+            raise Failure(409, "preview_changed") from error
+        raise
+    if view != current:
+        raise Failure(409, "preview_changed")
+    if action == "receipt":
+        raise Failure(404, "no_receipt")
     result = {"operation": key, "actor": actor, "workspace": workspace, "issue": issue_id,
               "revision": issue["revision"]+1, "kind": draft["kind"]}
     if draft["kind"] == "comment":
@@ -172,7 +205,8 @@ def route(db, method, path, auth, body, *, comments_only=False):
         db.execute("UPDATE issue SET status=?, handler=? WHERE id=?", (draft["target"], view["handler"], issue_id))
         for handler in view["queue"]:
             db.execute("INSERT INTO queue VALUES(?,?)", (key, handler))
-        result.update(status=draft["target"], handler=view["handler"], queue=view["queue"])
+        result.update({"from": view["from"], "workflow_version": view["workflow_version"],
+                       "status": draft["target"], "handler": view["handler"], "queue": view["queue"]})
     db.execute("UPDATE issue SET revision=revision+1 WHERE id=?", (issue_id,))
     db.execute("UPDATE plan SET result=? WHERE id=?", (encoded(result), key))
     return 201, result
@@ -200,16 +234,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         try:
+            if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                raise Failure(400, "unsupported_transfer_encoding")
             length = int(self.headers.get("Content-Length", 0))
             if length < 0 or length > 65536:
+                self.close_connection = True
                 raise Failure(413, "body_too_large")
-            body = json.loads(self.rfile.read(length)) if length else {}
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                self.close_connection = True
+                raise Failure(400, "incomplete_body")
+            body = json.loads(raw) if raw else {}
             if not isinstance(body, dict):
                 raise Failure(400, "json_object_required")
             status, result = self.process(body, length)
         except Failure as error:
             status, result = error.status, {"error": error.reason}
         except (ValueError, UnicodeError, RecursionError):
+            self.close_connection = True
             status, result = 400, {"error": "invalid_body"}
         except sqlite3.Error:
             status, result = 503, {"error": "database_unavailable"}

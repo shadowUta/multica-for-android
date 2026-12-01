@@ -1,4 +1,4 @@
-# Android 本地评论和定向回复验收
+# Android 本地议题写入验收
 
 服务监听 `https://127.0.0.1:19893`。合成工作区为 `93000000-0000-4000-8000-000000000001`（Android Local Lab），议题为 `93000000-0000-4000-8000-000000000002`（LOCAL-93），Bob 的直接父评论为 `93000000-0000-4000-8000-000000000003`。Android 候选需启用 `EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS=1`。
 
@@ -62,6 +62,16 @@ python -B dev/issue-contract/android_admin.py --db $db ledger --operation $opera
 故障开关消耗一次，匹配指定操作与来源。默认匹配 Android 客户端请求头。主机探针可通过 `X-AETHERA94-Source: python` 或 `node` 记录自身来源，对应使用 `fault ... --source python` 或 `--source node`。来源字段用于回溯测试步骤。
 
 `ledger` 从一个 SQLite 快照读取 HTTP 事件、权限变更、评论、回执和队列。每个操作有独立计数及预览、落库、回执的正文 SHA-256。HTTP 事件记录方法、操作编号、模拟故障、入站正文长度及提交的正文 SHA-256，省去原始路径、正文、认证头及验证码。`body_bytes=0` 表示无正文。`status` 是服务路由结果。发生 `drop-after` 或 `timeout-after` 时，201 仅表示已提交，响应没有送达。`drop-before` 的 `status` 为 `null`。全库计数单列种子评论，便于从每个独立操作核对新增。评论写入不产生执行记录或队列意图。
+
+## 状态流转
+
+在同一合成工作区测试状态流转时，设置 `EXPO_PUBLIC_LOCAL_TRANSITIONS=1` 并重新构建 Android 候选。启动上面的 HTTPS 服务时追加 `--transitions`。该模式也可打开旧的评论专项数据库。每轮独立计数使用新库。
+
+在 LOCAL-93 的状态预览中从 Todo 选择 Review。预览快照包含议题修订、工作流版本、原状态、目标状态、接手者 `review-agent` 和一条持久队列意向。确认后返回议题核对状态和指派，再从 Review 转回 Todo，核对指派清空。两步各有一份回执，第二步的队列为空。SQLite 的队列仅用于记录意向，本地服务没有运行时消费者。
+
+流转请求使用 `/v1/workspaces/{workspace}/issues/{issue}/transitions/`。预览向 `preview` 提交 `{"kind":"transition","target":"review"}`。确认向 `confirm/{operation}` 发空正文 POST，查回执向 `receipt/{operation}` 发 GET。只有该合成成员可查自己的操作。旧的评论路径继续按评论类型校验操作号。
+
+对于入库前断线，在操作仍有效时查回执得到 404 `no_receipt`。若议题修订或工作流已变，GET 返回 409 `preview_changed`，过期返回 409 `preview_expired`。两种结果都可以让用户重新预览并确认。已提交过的操作始终返回原回执，之后的流转和工作流编辑也可以与其区分。可复用上面的 `fault`、`role` 和 `ledger` 命令测试断线、重启与撤权。`issue_state` 显示当前状态、接手者与修订。每笔流转的 `queued_handlers` 从 SQLite 队列读取，可与原预览和成功回执对照。
 
 ## 自动化验证
 
