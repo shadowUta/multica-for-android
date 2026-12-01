@@ -545,7 +545,10 @@ test.each([null, 'parent'])('local confirmation retains the exact draft after de
   expect(ui.journal()).toBeNull();
 });
 
-test.each([null, 'parent'])('cold-started %s draft survives no receipt and needs a new confirmation after expiry', async (parent) => {
+test.each([
+  [null, 'preview_expired'], ['parent', 'preview_expired'],
+  [null, 'preview_changed'], ['parent', 'preview_changed'],
+] satisfies [string | null, string][])('cold-started %s draft survives no receipt and needs a new confirmation after %s', async (parent, reason) => {
   AppState.currentState = 'active';
   const content = '  First line\n' + '原稿正文'.repeat(70) + '  ';
   const opener = parent ? '预览回复 · Selected discussion' : '预览评论';
@@ -572,7 +575,7 @@ test.each([null, 'parent'])('cold-started %s draft survives no receipt and needs
       if (path === base + '/confirm/' + oldKey) {
         if (++confirms === 1) throw new AuthError('network');
         if (confirms === 2) throw new AuthError('forbidden', { status: 403, body: { error: 'member_required' } });
-        throw new AuthError('conflict', { status: 409, body: { error: 'preview_expired' } });
+        throw new AuthError('conflict', { status: 409, body: { error: reason } });
       }
       if (path === base + '/confirm/' + newKey) return { operation: newKey, kind: 'comment', id: 'sent', content, parent,
         issue: ui.issue.id, workspace: ui.workspace.id, actor: 'viewer', revision: ui.issue.revision + 1 };
@@ -601,8 +604,10 @@ test.each([null, 'parent'])('cold-started %s draft survives no receipt and needs
   expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue(content);
   expect(ui.app.getByRole('button', { name: '查看预览' })).toBeDisabled();
   await ui.press('关闭预览');
+  if (reason === 'preview_changed') ui.issue.revision++;
   await ui.press('再次确认原操作');
-  await ui.app.findByText('原操作已过期。可打开草稿重新预览，再确认发送。');
+  await ui.app.findByText(reason === 'preview_changed' ? '议题已更新。可打开草稿重新预览，再确认发送。'
+    : '原操作已过期。可打开草稿重新预览，再确认发送。');
   expect(ui.journal()).toEqual([]);
   await ui.press(opener);
   expect(await ui.app.findByLabelText('评论内容')).toHaveDisplayValue(content);

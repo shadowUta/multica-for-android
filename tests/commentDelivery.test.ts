@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readCommentDraft, saveCommentDraft } from '../src/commentJournal.ts';
 import { AuthError, makeApi } from '../src/auth.ts';
-import { previewLocalComment, readCommentAttempts, recoverComment, sendComment, type CommentDelivery } from '../src/commentDelivery.ts';
+import { ChangedCommentPreview, previewLocalComment, readCommentAttempts, recoverComment, sendComment, type CommentDelivery } from '../src/commentDelivery.ts';
 
 const origin = 'https://127.0.0.1:19483';
 const workspaceId = '12345678-0000-4000-8000-000000000001';
@@ -233,3 +233,36 @@ test('0.4.39 pending records restore per parent and old receipts cannot clear a 
     await assert.rejects(readCommentDraft({ ...local, ...wrong }, null), { kind: 'forbidden' });
   }
 });
+
+for (const parentId of [null, 'parent']) {
+  test(`only an exact changed-preview reconfirmation retires the original ${parentId ? 'reply' : 'comment'}`, async () => {
+    process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS = '1';
+    const { scope } = fixture();
+    const local = { ...scope, origin: 'https://127.0.0.1:19893', issueId: '93000000-0000-4000-8000-000000000002',
+      workspace: { ...scope.workspace, id: '93000000-0000-4000-8000-000000000001' } };
+    const original = { ...draft, parentId, key, scope: local.key, previewRevision: 1 };
+    const other = { ...original, key: nextKey, parentId: parentId ? null : 'parent' };
+    await local.storage.write(JSON.stringify([original, other]));
+    const newer = { parentId, content: '  Independently edited text  ', version: '12345678-0000-4000-8000-000000000009' };
+    await saveCommentDraft(local, newer);
+    const changed = new AuthError('conflict', { status: 409, body: { error: 'preview_changed' } });
+    let response = changed;
+    local.connection = { ...scope.connection, request: async (path) => {
+      if (path.endsWith('/members')) return [{ user_id: local.userId, role: 'member', workspace_id: local.workspace.id }];
+      throw response;
+    } };
+    const reconfirm = () => recoverComment(local, key, prepare, current, 'confirm');
+    await assert.rejects(recoverComment(local, key, prepare, current), (error) => error === changed);
+    for (const failure of [new AuthError('conflict', { status: 409, body: { error: 'unknown_conflict' } }),
+      new AuthError('missing', { status: 404, body: { error: 'no_receipt' } }),
+      new AuthError('forbidden', { status: 403, body: { error: 'preview_changed' } }), new AuthError('network')]) {
+      response = failure;
+      await assert.rejects(reconfirm(), (error) => error === failure);
+      assert.deepEqual(await readCommentAttempts(local), [original, other]);
+    }
+    response = changed;
+    await assert.rejects(reconfirm(), ChangedCommentPreview);
+    assert.deepEqual(await readCommentAttempts(local), [other]);
+    assert.deepEqual(await readCommentDraft(local, parentId), newer);
+  });
+}

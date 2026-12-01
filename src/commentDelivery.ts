@@ -152,7 +152,7 @@ export function sendComment(
         if ((error.http.status === 409 && (reason === 'preview_expired' || reason === 'preview_changed')) ||
             (error.http.status === 404 && reason === 'parent_unavailable')) {
           await replaceCommentAttempts(scope, attempts);
-          if (isExpiredCommentPreview(error)) throw new ExpiredCommentPreview('conflict');
+          if (reason === 'preview_expired') throw new ExpiredCommentPreview('conflict');
           throw error;
         }
       }
@@ -163,10 +163,14 @@ export function sendComment(
 
 export class ExpiredCommentPreview extends AuthError {}
 
-function isExpiredCommentPreview(error: unknown) {
-  return error instanceof AuthError && error.http?.status === 409 &&
-    !!error.http.body && typeof error.http.body === 'object' &&
-    'error' in error.http.body && error.http.body.error === 'preview_expired';
+export class ChangedCommentPreview extends AuthError {}
+
+function invalidatedPreview(error: unknown) {
+  if (!(error instanceof AuthError) || error.http?.status !== 409) return;
+  const body = error.http.body;
+  if (!body || typeof body !== 'object' || !('error' in body)) return;
+  if (body.error === 'preview_expired') return new ExpiredCommentPreview('conflict', error.http);
+  if (body.error === 'preview_changed') return new ChangedCommentPreview('conflict', error.http);
 }
 
 export function recoverComment(
@@ -191,9 +195,11 @@ export function recoverComment(
       try {
         id = await localResult(scope, attempt, action);
       } catch (error) {
-        if (action === 'confirm' && isExpiredCommentPreview(error)) {
+        // Confirm returns an existing receipt before checking expiry or a changed snapshot.
+        const invalidation = action === 'confirm' && invalidatedPreview(error);
+        if (invalidation) {
           await replaceCommentAttempts(scope, attempts.filter((entry) => entry.key !== key));
-          throw new ExpiredCommentPreview('conflict');
+          throw invalidation;
         }
         throw error;
       }
