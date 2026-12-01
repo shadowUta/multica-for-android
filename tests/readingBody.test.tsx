@@ -112,6 +112,14 @@ test('log previews end on a complete line and the expanded text retains literal 
   expect(app.getByText(value, { normalizer: (s) => s }).props.selectable).toBe(true);
 });
 
+test('an oversized opening paragraph shows a readable excerpt and expands to the complete original', () => {
+  const opening = '先核对设备，再确认议题。'.repeat(65);
+  const view = render(<ReadingBody item="description:issue" source={opening} label="议题正文" />);
+  expect(view.getByText(opening.slice(0, 120) + '…')).toBeTruthy();
+  fireEvent.press(view.getByRole('button', { name: '展开全文 · 议题正文' }));
+  expect(view.getByText(opening).props.selectable).toBe(true);
+});
+
 test.each([
   ['| A | B |\n| --- | --- |\n| first | second | EXTRA_CELL |', 'EXTRA_CELL'],
   ['> '.repeat(24) + 'DEEP_QUOTE', 'DEEP_QUOTE'],

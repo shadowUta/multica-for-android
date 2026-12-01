@@ -113,8 +113,160 @@ function setup(role = 'member', delivery?: 'synthetic' | 'readonly' | 'local', l
 const initialAppState = AppState.currentState;
 afterEach(() => {
   delete process.env.EXPO_PUBLIC_AETHERA93_LOCAL_COMMENTS;
+  delete process.env.EXPO_PUBLIC_LOCAL_TRANSITIONS;
   AppState.currentState = initialAppState;
   jest.useRealTimers();
+});
+
+function statusFixture() {
+  AppState.currentState = 'active';
+  process.env.EXPO_PUBLIC_LOCAL_TRANSITIONS = '1';
+  const state = {
+    stored: null as string | null, revision: 3, status: 'todo', version: 1, dropResponse: false,
+    receipt: undefined as Record<string, unknown> | undefined,
+    requests: [] as string[],
+  };
+  let sequence = 0;
+  function open() {
+    const ui = setup('member', 'local');
+    const { connection, workspace, issue, request } = ui;
+    const read = request.getMockImplementation()!;
+    const base = `/v1/workspaces/${workspace.id}/issues/${issue.id}/transitions/`;
+    let operation = '';
+    let version = 0;
+    const sync = () => Object.assign(issue, { status: state.status, revision: state.revision });
+    sync();
+    request.mockImplementation(async (...args) => {
+      const [path, method, , body] = args;
+      if (!path.startsWith(base)) {
+        if (path === '/api/issues/' + issue.id) sync();
+        return read(...args);
+      }
+      const action = path.slice(base.length);
+      state.requests.push(method + ' ' + action);
+      if (action === 'preview') {
+        operation = '12345678-0000-4000-8000-' + String(++sequence).padStart(12, '0');
+        version = state.version;
+        expect(body).toEqual({ kind: 'transition', target: 'review' });
+        return { operation, preview: { workspace: workspace.id, issue: issue.id, revision: state.revision,
+          from: state.status, workflow_version: version, handler: 'reviewer', queue: ['reviewer'], draft: body } };
+      }
+      if (action === 'confirm/' + operation) {
+        expect(JSON.parse(state.stored!)).toMatchObject({ operation, revision: state.revision, workflowVersion: version });
+        if (version !== state.version) throw new AuthError('conflict', { status: 409, body: { error: 'preview_changed' } });
+        state.receipt = { kind: 'transition', operation, actor: 'viewer', workspace: workspace.id, issue: issue.id,
+          revision: ++state.revision, from: state.status, status: 'review', workflow_version: version, handler: 'reviewer', queue: ['reviewer'] };
+        state.status = 'review';
+        if (state.dropResponse) throw new AuthError('network');
+        return state.receipt;
+      }
+      if (action === 'receipt/' + state.receipt?.operation) return state.receipt;
+      throw new Error(path);
+    });
+    const statusDelivery = { origin: 'https://127.0.0.1:19893', connection, workspace, userId: 'viewer', issueId: issue.id,
+      key: 'status-journal', storage: { read: async () => state.stored, write: async (value: string) => { state.stored = value; } } };
+    ui.rerender({ statusDelivery });
+    return ui;
+  }
+  return { state, open };
+}
+
+async function previewTransition(ui: ReturnType<typeof setup>) {
+  await ui.press('更改议题状态');
+  await ui.press('独立复核');
+  await ui.press('查看预览');
+  await ui.app.findByText('状态变更 待办 → 独立复核');
+}
+
+test('the status entry shows both versions and queue effects and requires fresh confirmation when the workflow changes', async () => {
+  const fixture = statusFixture();
+  const { state } = fixture;
+  const ui = fixture.open();
+  await previewTransition(ui);
+  expect(ui.app.getByText('议题修订 3 · 工作流版本 1')).toBeVisible();
+  expect(ui.app.getByText('变更后负责人 Review agent')).toBeVisible();
+  expect(ui.app.getByText('预计排队运行 Review agent')).toBeVisible();
+  expect(state.requests).toEqual(['POST preview']);
+  state.version++;
+  await ui.press('确认更改状态');
+  await ui.app.findByText('议题或工作流已变化，或预览已过期。请重新查看预览。');
+  expect(ui.app.queryByRole('button', { name: '确认更改状态' })).toBeNull();
+  expect(state.status).toBe('todo');
+  await ui.press('查看预览');
+  expect(await ui.app.findByText('议题修订 3 · 工作流版本 2')).toBeVisible();
+  const confirm = ui.app.getByRole('button', { name: '确认更改状态' });
+  await act(async () => { fireEvent.press(confirm); fireEvent.press(confirm); });
+  await ui.app.findByText('服务已确认状态变更。');
+  expect(state.requests.map(path => path.split('/')[0])).toEqual(['POST preview', 'POST confirm', 'POST preview', 'POST confirm']);
+  expect(JSON.parse(state.stored!)).toBeNull();
+  await ui.press('关闭预览');
+  expect(await ui.app.findByText('议题状态 review')).toBeVisible();
+});
+
+test('a cold status screen reconciles a lost confirm response using only the original receipt', async () => {
+  const fixture = statusFixture();
+  const { state } = fixture;
+  state.dropResponse = true;
+  let ui = fixture.open();
+  await previewTransition(ui);
+  await ui.press('确认更改状态');
+  await ui.app.findByText('状态变更结果待核对。请按原操作查询回执。');
+  const operation = JSON.parse(state.stored!).operation;
+  ui.app.unmount();
+  ui = fixture.open();
+  await ui.press('更改议题状态');
+  await ui.app.findByText('服务已确认状态变更。');
+  expect(state.requests).toEqual(['POST preview', 'POST confirm/' + operation, 'GET receipt/' + operation]);
+  expect(JSON.parse(state.stored!)).toBeNull();
+});
+
+test('an updated issue or revoked membership invalidates the displayed status confirmation', async () => {
+  const { state, open } = statusFixture();
+  const ui = open();
+  await previewTransition(ui);
+  state.revision++;
+  await act(async () => ui.rerender());
+  await ui.app.findByText('议题已更新，请重新查看预览。');
+  expect(ui.app.queryByRole('button', { name: '确认更改状态' })).toBeNull();
+  await ui.press('查看预览');
+  await ui.app.findByText('议题修订 4 · 工作流版本 1');
+  ui.service.role = 'guest';
+  await act(async () => ui.rerender());
+  await waitFor(() => expect(ui.app.queryByRole('button', { name: '确认更改状态' })).toBeNull());
+  await ui.press('关闭预览');
+  await ui.press('更改议题状态');
+  expect(await ui.app.findByRole('button', { name: '刷新状态变更权限' })).toBeVisible();
+  expect(ui.app.queryByRole('button', { name: '查看预览' })).toBeNull();
+  expect(state.requests).toEqual(['POST preview', 'POST preview']);
+});
+
+test('a denied receipt hides stored transition details while a new membership check is outstanding', async () => {
+  const { open, state } = statusFixture();
+  state.dropResponse = true;
+  const ui = open();
+  await previewTransition(ui);
+  await ui.press('确认更改状态');
+  await ui.app.findByText('状态变更结果待核对。请按原操作查询回执。');
+  const read = ui.request.getMockImplementation()!;
+  let denied = false;
+  let finishCheck: (() => void) | undefined;
+  ui.request.mockImplementation(async (...args) => {
+    if (args[0].includes('/transitions/receipt/')) {
+      denied = true;
+      throw new AuthError('forbidden');
+    }
+    if (denied && args[0].endsWith('/members')) await new Promise<void>(resolve => { finishCheck = resolve; });
+    return read(...args);
+  });
+  await ui.press('核对状态变更回执');
+  await ui.press('刷新状态变更权限');
+  await waitFor(() => expect(finishCheck).toBeDefined());
+  expect(ui.app.queryByText('变更后负责人 Review agent')).toBeNull();
+  expect(ui.app.queryByText('预计排队运行 Review agent')).toBeNull();
+  expect(ui.app.queryByRole('button', { name: '查看预览' })).toBeNull();
+  expect(JSON.parse(state.stored!)).toMatchObject({ target: 'review' });
+  ui.service.role = 'guest';
+  await act(async () => finishCheck?.());
 });
 
 async function draftPreview(ui: ReturnType<typeof setup>, text: string, open = true) {

@@ -1,4 +1,4 @@
-"""HTTPS fixture for Android's local comment and direct reply acceptance tests."""
+"""HTTPS fixture for Android issue comments, direct replies and opt-in transitions."""
 import argparse
 import hmac
 import re
@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from service import (
-    Failure, Handler, initialize, insert_comment, issue_session, password_hash, route,
+    Failure, Handler, ensure_transition_invalidation, initialize, insert_comment, issue_session, password_hash, route,
     session_actor, timestamp, token_digest,
 )
 
@@ -27,6 +27,8 @@ SLUG = "aethera94"
 EMAILS = {f"{actor}@aethera94.invalid": actor for actor in ("alice", "bob", "visitor")}
 NAMES = {"alice": "Alice (test)", "bob": "Bob (test)", "visitor": "Visitor (test)"}
 CONTRACT = f"/v1/workspaces/{WORKSPACE}/issues/{ISSUE}/"
+TRANSITIONS = CONTRACT + "transitions/"
+STATUS_NAMES = {"todo": "Todo", "review": "Review"}
 ISSUE_API = f"/api/issues/{ISSUE}"
 MEMBERS = f"/api/workspaces/{WORKSPACE}/members"
 OPERATION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -110,10 +112,10 @@ def issue_response(db):
     issue = db.execute("SELECT * FROM issue WHERE id=? AND workspace=?", (ISSUE, WORKSPACE)).fetchone()
     return {
         "id": issue["id"], "workspace_id": issue["workspace"], "revision": issue["revision"],
-        "status": issue["status"], "status_name": "Todo", "project_id": None,
+        "status": issue["status"], "status_name": STATUS_NAMES.get(issue["status"], issue["status"]), "project_id": None,
         "identifier": "LOCAL-93", "title": "Android comment acceptance",
         "description": "Synthetic issue for root comments and direct replies.",
-        "assignee_id": None, "assignee_type": None,
+        "assignee_id": issue["handler"], "assignee_type": "agent" if issue["handler"] is not None else None,
     }
 
 
@@ -203,7 +205,7 @@ def discussion(db, query, response_headers):
     return [comment_response(row) for row in prefix + page]
 
 
-def read_workspace(db, path, query, headers):
+def read_workspace(db, path, query, headers, transitions):
     if path == MEMBERS:
         members = db.execute("SELECT actor, role FROM member WHERE workspace=? ORDER BY actor", (WORKSPACE,))
         return [{**user(row["actor"]), "user_id": row["actor"],
@@ -217,7 +219,8 @@ def read_workspace(db, path, query, headers):
     if path == ISSUE_API + "/active-task":
         return {"tasks": []}
     if path == "/api/issue-statuses":
-        return {"statuses": [{"key": "todo", "name": "Todo", "workspace_id": WORKSPACE}]}
+        keys = STATUS_NAMES if transitions else (issue_response(db)["status"],)
+        return {"statuses": [{"key": key, "name": STATUS_NAMES[key], "workspace_id": WORKSPACE} for key in keys]}
     if path in ("/api/projects", "/api/projects/search"):
         return {"projects": [], "total": 0, "has_more": False}
     if path == "/api/inbox/unread-count":
@@ -227,7 +230,7 @@ def read_workspace(db, path, query, headers):
     raise Failure(404, "route_unavailable")
 
 
-def android_route(db, method, url, auth, body, actor, slug, deliveries, response_headers):
+def android_route(db, method, url, auth, body, actor, slug, deliveries, response_headers, transitions, length):
     path = url.path
     if method == "POST" and path == "/auth/send-code":
         return send_code(db, body, deliveries)
@@ -250,10 +253,17 @@ def android_route(db, method, url, auth, body, actor, slug, deliveries, response
     # The app can read the membership directory by workspace ID without a slug.
     if slug != SLUG and not (slug is None and method == "GET" and path == MEMBERS):
         raise Failure(403, "workspace_required")
+    if path.startswith(TRANSITIONS):
+        action = CONTRACT_PATH.fullmatch(path[len(TRANSITIONS):])
+        if not transitions or not action or url.query:
+            raise Failure(404, "route_unavailable")
+        if action[1] != "preview" and length:
+            raise Failure(400, "invalid_operation")
+        return route(db, method, CONTRACT + action[0], auth, body, required_kind="transition")
     if path.startswith(CONTRACT) and CONTRACT_PATH.fullmatch(path[len(CONTRACT):]) and not url.query:
-        return route(db, method, path, auth, body, comments_only=True)
+        return route(db, method, path, auth, body, required_kind="comment")
     if method == "GET" and not body:
-        return 200, read_workspace(db, path, parse_qs(url.query), response_headers)
+        return 200, read_workspace(db, path, parse_qs(url.query), response_headers, transitions)
     raise Failure(404, "route_unavailable")
 
 
@@ -266,7 +276,8 @@ def request_source(headers):
 
 def request_action(method, path):
     if path.startswith(CONTRACT):
-        match = CONTRACT_PATH.fullmatch(path[len(CONTRACT):])
+        prefix = TRANSITIONS if path.startswith(TRANSITIONS) else CONTRACT
+        match = CONTRACT_PATH.fullmatch(path[len(prefix):])
         if match:
             return match.groups()
         return "contract_other", None
@@ -278,10 +289,12 @@ def request_action(method, path):
 
 
 class AndroidHandler(Handler):
-    def setup(self):
-        super().setup()
+    protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self):
         self.response_headers = {}
         self.fault = None
+        super().handle_one_request()
 
     def process(self, body, length):
         deliveries = []
@@ -295,7 +308,8 @@ class AndroidHandler(Handler):
             db.execute("SAVEPOINT request")
             try:
                 status, result = android_route(db, self.command, url, auth, body, actor,
-                                               self.headers.get("X-Workspace-Slug"), deliveries, self.response_headers)
+                                               self.headers.get("X-Workspace-Slug"), deliveries, self.response_headers,
+                                               self.server.transitions, length)
             except Failure as error:
                 db.execute("ROLLBACK TO request")
                 status, result = error.status, {"error": error.reason}
@@ -339,6 +353,8 @@ class AndroidHandler(Handler):
         super().deliver(status, result)
 
     def end_headers(self):
+        if self.close_connection:
+            self.send_header("Connection", "close")
         for name, value in self.response_headers.items():
             self.send_header(name, value)
         super().end_headers()
@@ -351,12 +367,17 @@ def print_code(email, code):
     print(f"One-time local code for {email}: {code}", flush=True)
 
 
-def android_server(database, cert, key, *, port=PORT, deliver_code=print_code, fault_delay=TIMEOUT_DELAY):
+def android_server(database, cert, key, *, port=PORT, deliver_code=print_code, fault_delay=TIMEOUT_DELAY,
+                   transitions=False):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert, key)
-    with closing(connect(database, read_only=True)) as db:
+    with closing(connect(database, read_only=not transitions)) as db, db:
         db.execute("SELECT 1 FROM http_event LIMIT 1")
+        if transitions:
+            ensure_transition_invalidation(db)
+            db.executemany("INSERT OR IGNORE INTO workflow VALUES (?,?,1,?,?)",
+                           [(WORKSPACE, "todo", None, 0), (WORKSPACE, "review", "review-agent", 1)])
     http = ThreadingHTTPServer(("127.0.0.1", port), AndroidHandler)
     try:
         http.socket = context.wrap_socket(http.socket, server_side=True, do_handshake_on_connect=False)
@@ -366,6 +387,7 @@ def android_server(database, cert, key, *, port=PORT, deliver_code=print_code, f
     http.database = database
     http.deliver_code = deliver_code
     http.fault_delay = fault_delay
+    http.transitions = transitions
     return http
 
 
@@ -374,10 +396,11 @@ def main():
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--cert", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--transitions", action="store_true", help="enable isolated status transition endpoints")
     args = parser.parse_args()
     if not args.db.exists():
         initialize_android(args.db)
-    with android_server(args.db, args.cert, args.key) as http:
+    with android_server(args.db, args.cert, args.key, transitions=args.transitions) as http:
         print(f"Android fixture at https://127.0.0.1:{http.server_port}, parent {PARENT}", flush=True)
         try:
             http.serve_forever()
