@@ -66,6 +66,13 @@ async function main(){
   await assert.rejects(api.createConfiguredAgent(network,newFields,lost,yes),api.AgentWriteUncertain);
   assert.equal((await api.recoverAgentCreation(s,lost,yes)).name,newFields.name);assert.equal(posted,1);
   evidence.checks.uncertainCreate={posted:1,verifiedByRead:true,privateInstructionsAbsentFromJournal:true};
+
+  // Archived agents keep their workspace-unique name outside the active directory.
+  await s.connection.request('/api/agents/'+created.id+'/archive','POST',slug,{});
+  const reserved=memory();
+  await assert.rejects(api.createConfiguredAgent(s,{...fields,name:updated.name},reserved,yes),{kind:'conflict'});
+  assert.equal(await api.readAgentCreation(reserved),false);
+  evidence.checks.archivedName={serverConflict:true,creationRecordReleased:true};
   fs.writeFileSync(reportFile,JSON.stringify(evidence,null,2)+'\n');
   console.log('Verified',Object.keys(evidence.checks).join(', '),JSON.stringify(evidence.methodCounts));
 }
