@@ -1,8 +1,8 @@
 import { AuthError, object } from './auth.ts';
 import { issuePath, type Issue } from './issues.ts';
-import { assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
+import { assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceScope, type WorkspaceConnection } from './workspaces.ts';
 
-export async function readPreviewMember(connection: WorkspaceConnection, workspace: Workspace, userId: string) {
+export async function readPreviewMember(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string) {
   if (!/^[a-zA-Z0-9_-]+$/.test(workspace.id)) throw new AuthError('protocol');
   const members = rows(await connection.request(`/api/workspaces/${workspace.id}/members`, 'GET', workspace.slug));
   const viewer = members.filter((member) => member.user_id === userId);
