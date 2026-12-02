@@ -166,7 +166,7 @@ export function MemberChatHistory({
               />
             )}
             {!content.messages.length && <EmptyState>{cursor ? '这页没有消息。' : '暂无消息。'}</EmptyState>}
-            {content.messages.map((message) => {
+            {content.messages.map((message, index) => {
               const own = message.senderId === scope.userId;
               const author = own
                 ? '你'
@@ -177,7 +177,7 @@ export function MemberChatHistory({
                   key={message.id}
                   style={[styles.chatEntry, own && styles.chatOwnEntry]}
                 >
-                  <MessageMetadata author={author} createdAt={message.createdAt} />
+                  <MessageMetadata author={author} createdAt={message.createdAt} previousAt={content.messages[index - 1]?.createdAt} />
                   {!!message.content && (
                     <ReadingBody
                       item={'member-chat:' + roomId + ':' + message.id}

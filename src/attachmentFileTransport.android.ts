@@ -41,6 +41,7 @@ export const attachmentFileTransport: AttachmentFileTransport = async (url, { he
           if (!await native.save(id, name, size)) throw new AuthError('protocol');
           if (signal.aborted) throw new AuthError('network');
           return {
+            mediaHandle: id,
             get localUri() { return native.localUri?.(id); },
             documentPage: (format, page) => native.documentPage(id, format, page),
             open: (mime) => native.open(id, mime),

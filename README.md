@@ -1,10 +1,10 @@
 # Multica Android 预览
 
-当前私有预览版为 **0.4.47（versionCode 64）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.46 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.47)
+当前私有预览版为 **0.4.48（versionCode 65）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.47 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.48)
 
 ## 成员聊天服务端扩展
 
-要在 Android 0.4.47 中启用「成员聊天」，工作区管理员需要给自托管 Multica OSS 安装配套扩展。它提供双人私信、群成员管理、消息历史和附件收发。服务端在每次读取消息、预览或下载附件时检查会话成员身份，未加入会话的工作区管理员也无法查看内容。
+要在 Android 预览版中启用「成员聊天」，工作区管理员需要给自托管 Multica OSS 安装配套扩展。它提供双人私信、群成员管理、消息历史和附件收发。服务端在每次读取消息、预览或下载附件时检查会话成员身份，未加入会话的工作区管理员也无法查看内容。Android 0.4.48 继续使用 0.4.47 的服务端扩展。
 
 部署使用固定上游源码构建服务，运行 PostgreSQL 迁移 757，再更新 API 服务。具体命令和双账号验收步骤见安装指南。[下载 0.4.47 服务端扩展](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/member-chat-server-0.4.47.zip) · [安装指南](dev/member-chat/README.md) · [Go 与 SQL 源码](dev/member-chat/overlay/server)
 
@@ -25,7 +25,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 安装与测试
 
-1. 下载 0.4.47 APK，核对 SHA-256 为 `bb25fd40f12fb58427af0f5028b617bf28fd786a9682297f5f9df7f220b36eee`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.47.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/multica-android-preview-0.4.47.apk)
+1. 下载 0.4.48 APK，核对 SHA-256 为 `48bcb8e76ba5fcebbebb2c494cbd63d77dc4571fcbb66ab2eba0d08c88c38829`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.48.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.48/multica-android-preview-0.4.48.apk)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -54,11 +54,15 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 在「附件与关联」中选择议题文件，或点聊天输入框旁的回形针。一次最多选择 16 个文件，单文件上限为 100 MiB。发送后，收件人在议题或消息中点文件名即可预览，点「下载」可通过 Android 系统文件选择器保存独立副本。
 
-应用内可阅读文本、JSON、常见静态图片和分页 PDF。DOCX 按段落显示，XLSX 可切换工作表，PPTX 按幻灯片阅读文字。需要原始版式、旧式二进制 Office 或其他格式时，可选择「用其他应用打开」。
+点消息里的文件名可直接查看 JPEG、PNG、GIF 动图，或播放 Android 能解码的 MP4 视频。扩展名为 `.img` 的附件如果包含可解码的图片，也能直接查看。视频支持暂停、继续和拖动进度。预览时先将文件读入应用专用的临时空间，关闭预览后清理。只有点「下载」并选好位置才会保存独立副本。
+
+应用内还可阅读文本、JSON 和分页 PDF。DOCX 按段落显示，XLSX 可切换工作表，PPTX 按幻灯片阅读文字。
 
 固定 OSS 版本的私聊文件和私聊会话原有不同的服务端访问控制。自托管部署需采用私聊文件授权修复。连接到尚未声明修复的服务时，应用在上传前提示文件可能被工作区其他成员读取，并让发送者确认文件适合工作区共享。[自托管修复与部署说明](dev/server-patches/README.md)
 
 ## 文档、自动化和管理
+
+在「团队」点「新建智能体」，选择运行设备，填写名称、描述和工作指令。模型留空时沿用运行环境的默认模型，并发任务上限可设为 1 到 50。Qoder Cloud 需要在桌面端完成专属绑定，模型由绑定的智能体管理。新建智能体的调用范围默认为私有。打开已有智能体的「智能体配置」，可以查看当前调用范围。智能体所有者、工作区所有者和管理员可以编辑常规配置，保存后应用会回读服务上的实际值。[智能体配置验收记录](dev/agent-settings-evidence.json)
 
 侧栏「文档」可浏览目录、创建和编辑文档、按原文局部替换。支持协作的部署通过短期票据连接文档服务；服务使用修订保存时，客户端保留冲突草稿供对照合并。
 
@@ -79,6 +83,8 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 - 在运行详情可以取消或重新运行。提交前会显示操作影响，结果可在运行历史核对。取消、重跑及重复提交已连接隔离的 OSS 服务和 PostgreSQL 验证。手机蜂窝网络到另一网络上真实设备的派发留待真机验收。[运行与收件箱联调记录](dev/advanced-oss.md)
 
 ## Android 界面
+
+团队、项目、搜索结果和成员会话使用图标卡片。标题下方显示设备状态、项目说明或会话人数等信息。成员会话支持按成员名或群名搜索。聊天记录按本地日期显示时间，每天第一条可见消息保留完整日期，当天后续消息仅显示时分。
 
 登录后的账号、工作区选择和工作区页面共用左上角导航。首次通过「查看工作区」选择工作区，之后可从账号页返回当前工作区，或从侧栏进入任一工作区入口。用「切换工作区」打开选择器，返回时保留当前工作区。议题列表按工作区状态目录的顺序分组；工作区的自定义状态各自成组。选择「状态」可对服务端的所有匹配结果按状态筛选，筛选可和标题搜索一起使用。
 
