@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, AppState, Image, Modal, ScrollView, useWindowDimensions, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert, AppState, Image, useWindowDimensions, View } from 'react-native';
+import { AttachmentPreviewFrame } from './AttachmentPreviewFrame';
 import { AttachmentMedia } from './AttachmentMedia';
 import { attachmentMediaKind, type AttachmentMediaKind } from './attachmentMediaFormat';
 import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type DocumentFormat, type DocumentPage, type StagedAttachment } from './auth';
@@ -10,7 +10,7 @@ import { ActionPressable, Button, Text, ThemeContext } from './controls';
 import type { IssueAttachment } from './related';
 import type { WorkspaceConnection, WorkspaceScope } from './workspaces';
 
-type Preview = { text: string } | { image: string; ratio: number } | { media: AttachmentMediaKind; handle: string }
+type Preview = { text: string } | { image: string } | { media: AttachmentMediaKind; handle: string }
   | { format: DocumentFormat; page?: DocumentPage; staged: StagedAttachment };
 
 export function fileSizeLabel(size: number) {
@@ -47,7 +47,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   disabled?: boolean; onAccessLost?: () => void; fontScale?: number; memberRoomId?: string;
 }) {
   const { styles } = useContext(ThemeContext);
-  const { height, width, fontScale: windowScale } = useWindowDimensions();
+  const { width, fontScale: windowScale } = useWindowDimensions();
   const stacked = width / Math.max(1, fontScale ?? windowScale) < 270;
   const media = attachmentMediaKind(file.name, file.mime);
   const [preview, setPreview] = useState<Preview>();
@@ -167,7 +167,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
         await verifyCurrent();
         if (size && size.width > 0 && size.height > 0 && size.width * size.height <= 24_000_000) {
           previewFile.current = staged;
-          setPreview({ image: staged.localUri, ratio: size.width / size.height });
+          setPreview({ image: staged.localUri });
           staged = undefined;
           return;
         }
@@ -233,37 +233,31 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
     {!!error && <Text style={styles.notice} accessibilityRole="alert">{error}</Text>}
     {!!result && <Text style={styles.body} accessibilityLiveRegion="polite">{result}</Text>}
     {canClear && <Button title="清理已打开的附件" secondary onPress={confirmClear} />}
-    {preview && !disabled && <Modal visible onRequestClose={closePreview}>
-      <SafeAreaView style={styles.root} accessibilityViewIsModal>
-        <ScrollView contentContainerStyle={[styles.paneContent, styles.widePane]}>
-          <View style={styles.actions}><Button title="关闭附件预览" secondary onPress={closePreview} /></View>
-          <Text accessibilityRole="header" style={styles.detailTitle}>附件预览 · {file.name}</Text>
-          {'media' in preview ? <AttachmentMedia handle={preview.handle} kind={preview.media} height={Math.min(760, height * 0.72)}
-            onError={() => {
-              if (previewFile.current?.mediaHandle !== preview.handle) return;
-              closePreview();
-              setError('设备无法解码此媒体。可下载文件后查看。');
-            }} /> : 'format' in preview ? <DocumentReader format={preview.format} initial={preview.page} file={preview.staged}
-            verify={verify} denied={() => { closePreview(); onAccessLost?.(); }} open={memberRoomId !== undefined ? undefined : () => {
-              const staged = preview.staged;
-              void verify().then(() => {
-                if (previewFile.current !== staged || !alive.current) return;
-                staged.open(file.mime);
-                previewFile.current = null; setPreview(undefined);
-              }).catch(cause => {
-                if (previewFile.current !== staged || !alive.current) return;
-                closePreview(); setError(errorMessage(cause));
-                if (cause instanceof AuthError && ['forbidden', 'missing'].includes(cause.kind)) onAccessLost?.();
-              });
-            }} /> : 'text' in preview ? <Text selectable style={styles.prose}>{preview.text || '空文件'}</Text> :
-            <Image accessibilityLabel={file.name} resizeMethod="resize" resizeMode="contain" source={{ uri: preview.image }}
-              style={{ width: '100%', aspectRatio: preview.ratio, maxHeight: Math.min(760, height * 0.72) }}
-              onError={() => {
-                closePreview();
-                setError('图片无法解码。可下载文件后查看。');
-              }} />}
-        </ScrollView>
-      </SafeAreaView>
-    </Modal>}
+    {preview && !disabled && <AttachmentPreviewFrame name={file.name} media={'media' in preview || 'image' in preview} onClose={closePreview}>
+      {'media' in preview ? <AttachmentMedia handle={preview.handle} kind={preview.media}
+        onError={() => {
+          if (previewFile.current?.mediaHandle !== preview.handle) return;
+          closePreview();
+          setError('设备无法解码此媒体。可下载文件后查看。');
+        }} /> : 'format' in preview ? <DocumentReader format={preview.format} initial={preview.page} file={preview.staged}
+        verify={verify} denied={() => { closePreview(); onAccessLost?.(); }} open={memberRoomId !== undefined ? undefined : () => {
+          const staged = preview.staged;
+          void verify().then(() => {
+            if (previewFile.current !== staged || !alive.current) return;
+            staged.open(file.mime);
+            previewFile.current = null; setPreview(undefined);
+          }).catch(cause => {
+            if (previewFile.current !== staged || !alive.current) return;
+            closePreview(); setError(errorMessage(cause));
+            if (cause instanceof AuthError && ['forbidden', 'missing'].includes(cause.kind)) onAccessLost?.();
+          });
+        }} /> : 'text' in preview ? <Text selectable style={styles.prose}>{preview.text || '空文件'}</Text> :
+        <Image accessibilityLabel={file.name} resizeMethod="resize" resizeMode="contain" source={{ uri: preview.image }}
+          style={{ width: '100%', flex: 1 }}
+          onError={() => {
+            closePreview();
+            setError('图片无法解码。可下载文件后查看。');
+          }} />}
+    </AttachmentPreviewFrame>}
   </View>;
 }
