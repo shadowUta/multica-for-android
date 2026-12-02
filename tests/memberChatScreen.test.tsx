@@ -124,6 +124,20 @@ test('a direct conversation selects only one other member, groups name and selec
   expect(create.mock.calls[1][1]).toEqual(input);
 });
 
+test('conversation search finds authorized groups by a member name and clears the filter', async () => {
+  const other = { ...room, id: 'other', title: '旅行计划', members: [alice, chen] };
+  jest.spyOn(api, 'listMemberRooms').mockResolvedValue([room, other]);
+  const view = render(<MemberChatScreen {...base()} />);
+  const search = await view.findByLabelText('搜索成员或群名');
+  fireEvent.changeText(search, chen.name);
+  expect(view.getByText(other.title)).toBeTruthy();
+  expect(view.queryByText(room.title)).toBeNull();
+  fireEvent.changeText(search, '无匹配的名称');
+  expect(view.getByText('没有匹配的会话。')).toBeTruthy();
+  fireEvent.changeText(search, '');
+  expect(view.getByText(room.title)).toBeTruthy();
+});
+
 test('group owner can add and remove upon confirmation; ordinary members can leave', async () => {
   let current = { ...room };
   const read = jest.spyOn(api, 'readMemberRoom').mockImplementation(async () => current);

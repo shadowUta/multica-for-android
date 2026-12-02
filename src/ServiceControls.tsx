@@ -88,8 +88,10 @@ export function SessionNotice({ notice }: { notice?: AuthError['kind'] }) {
   const { styles } = useContext(ThemeContext);
   if (!notice) return null;
   return (
-    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.notice}>
-      {messages[notice]}
-    </Text>
+    <View style={styles.noticeFrame}>
+      <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.noticeText}>
+        {messages[notice]}
+      </Text>
+    </View>
   );
 }

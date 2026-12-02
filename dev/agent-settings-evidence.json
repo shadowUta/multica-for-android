@@ -1,0 +1,37 @@
+{
+  "upstream": "0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f",
+  "mode": "local fixed OSS",
+  "checks": {
+    "createAndEdit": {
+      "privateDefault": true,
+      "realReadback": true,
+      "edited": [
+        "name",
+        "instructions",
+        "model",
+        "max_concurrent_tasks"
+      ]
+    },
+    "access": {
+      "ordinaryReader": true,
+      "ownerEditor": true,
+      "workspaceAdminEditor": true,
+      "memberTargetPreserved": true,
+      "staleBeforeWrite": true
+    },
+    "uncertainCreate": {
+      "posted": 1,
+      "verifiedByRead": true,
+      "privateInstructionsAbsentFromJournal": true
+    },
+    "archivedName": {
+      "serverConflict": true,
+      "creationRecordReleased": true
+    }
+  },
+  "methodCounts": {
+    "GET": 35,
+    "POST": 5,
+    "PUT": 2
+  }
+}

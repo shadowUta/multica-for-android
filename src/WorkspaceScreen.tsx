@@ -411,6 +411,8 @@ function WorkspaceHub({
   }
 
   const teamView = teamPage?.kind === 'runtime' ? 'runtime:' + teamPage.id :
+    teamPage?.kind === 'agent-create' ? 'agent-create' :
+    teamPage?.kind === 'agent-settings' ? 'agent-settings:' + teamPage.scope.agentId :
     teamPage?.kind === 'agent' ? 'agent:' + teamPage.scope.agentId :
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const chat = tab === 'memberChat' && memberConversation && memberHeader?.id === memberConversation ? memberHeader
@@ -421,11 +423,12 @@ function WorkspaceHub({
     tab === 'inbox' && !issueId ? '收件箱' :
     tab === 'memberChat' ? memberConversation ? chat?.title ?? '会话消息' : '成员聊天' :
     tab === 'chat' ? chatSession ? chat?.title ?? '会话消息' : '智能体聊天' :
-    tab === 'devices' ? teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
+    tab === 'devices' ? teamPage?.kind === 'agent-create' ? '新建智能体' : teamPage?.kind === 'agent-settings' ? '智能体配置' :
+      teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
       teamPage ? '设备详情' : '团队' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
   const backLabel = tab === 'devices' && teamPage
-    ? teamPage.kind === 'run' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
+    ? teamPage.kind === 'run' || teamPage.kind === 'agent-settings' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
     : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
     tab === 'inbox' ? '返回收件箱' : tab === 'chat' || tab === 'memberChat' ? '返回会话列表' :
     tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
@@ -547,14 +550,14 @@ function WorkspaceHub({
           workspace={workspace} connection={connection} userId={userId} origin={origin} storageFor={storageFor}
           invalidation={invalidation} fontScale={fontScale} conversationId={memberConversation}
           onOpen={openMemberConversation} onHeader={setMemberHeader} />}
-        {tab === 'devices' && (
+        {tab === 'devices' && (showingWorkspace || (teamPage?.kind !== 'agent-settings' && teamPage?.kind !== 'agent-create')) && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
             returnOffset={teamVisit?.y ?? teamCatalogY.current}
             style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
             <TeamScreen key={teamView + (teamPage?.kind === 'run' ? ':' + teamPage.target.id : '')}
               workspace={workspace} connection={connection} userId={userId} catalog={devices}
-              runJournal={runJournal}
+              runJournal={runJournal} origin={origin} storageFor={storageFor}
               invalidation={invalidation} page={teamPage} open={openTeam} changePage={changeTeamPage} />
           </IssueDetailScroll>
         )}
@@ -564,6 +567,7 @@ function WorkspaceHub({
 }
 
 type AccountPane = {
+  notice?: ReactNode;
   content: (returnToWorkspace: () => void) => ReactNode;
   onBack: () => boolean;
   onLeave: () => void;
@@ -746,6 +750,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   return (
     <WorkspaceFontSizeContext.Provider value={resolveFontSize}>
       <View style={styles.workspaceFrame}>
+        {account?.notice}
         {notificationDestination && header?.creating && <Text style={styles.body} accessibilityLiveRegion="polite">完成议题编辑后将打开收件箱提醒。</Text>}
         {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
         <NavigationShell navigation={shell} title={accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : header?.title ?? '工作区'}

@@ -9,6 +9,7 @@ export function readProject(row: Record<string, unknown>, workspace: Workspace) 
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new AuthError('protocol');
   return {
     id, title: requiredString(row.title), private: row.visibility === 'private',
+    description: typeof row.description === 'string' ? row.description.trim() : undefined,
     workflowId: row.workflow_id == null ? undefined : requiredString(row.workflow_id),
   };
 }
