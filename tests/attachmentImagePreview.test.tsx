@@ -1,6 +1,6 @@
 import { expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Dimensions, Image, StyleSheet } from 'react-native';
+import { Dimensions, Image } from 'react-native';
 import { AttachmentActions } from '../src/AttachmentActions';
 import type { WorkspaceConnection } from '../src/workspaces';
 
@@ -49,14 +49,14 @@ test.each(['image/png', 'image/jpeg'])('%s previews from private storage, follow
     expect(image.props.source).toEqual({ uri: staged.localUri });
     expect(image.props.resizeMode).toBe('contain');
     expect(image.props.resizeMethod).toBe('resize');
-    expect(StyleSheet.flatten(image.props.style).aspectRatio).toBeCloseTo(2 / 3);
     for (const [width, height] of [[360, 800], [800, 360]]) {
       act(() => Dimensions.set({ window: { ...oldWindow, width, height }, screen: { ...oldScreen, width, height } }));
-      await waitFor(() => expect(StyleSheet.flatten(app.getByLabelText('图像').props.style).maxHeight).toBeCloseTo(height * 0.72));
+      expect(app.getByTestId('attachment-media-viewport')).toHaveStyle({ flex: 1 });
+      expect(app.getByLabelText('图像')).toHaveStyle({ width: '100%', flex: 1 });
     }
     expect(staged.open).not.toHaveBeenCalled();
     expect(staged.discard).not.toHaveBeenCalled();
-    fireEvent.press(app.getByText('关闭附件预览'));
+    fireEvent.press(app.getByRole('button', { name: '关闭附件预览' }));
     expect(app.queryByLabelText('图像')).toBeNull();
     app.unmount();
     expect(staged.discard).toHaveBeenCalledTimes(1);
@@ -75,7 +75,7 @@ test.each([
     const { app, staged } = example('image/png', bytes);
     await waitFor(() => expect(staged.open).toHaveBeenCalledWith('image/png'));
     expect(probe).toHaveBeenCalledTimes(Number(readSize));
-    expect(app.queryByText('关闭附件预览')).toBeNull();
+    expect(app.queryByRole('button', { name: '关闭附件预览' })).toBeNull();
     expect(staged.discard).not.toHaveBeenCalled();
   } finally {
     probe.mockRestore();
@@ -89,7 +89,7 @@ test('a failed pixel decode releases the stage and reports the download option',
     fireEvent(await app.findByLabelText('图像'), 'error', { nativeEvent: { error: 'decode failed' } });
     expect(app.getByText('图片无法解码。可下载文件后查看。')).toBeTruthy();
     expect(staged.discard).toHaveBeenCalledTimes(1);
-    expect(app.queryByText('关闭附件预览')).toBeNull();
+    expect(app.queryByRole('button', { name: '关闭附件预览' })).toBeNull();
   } finally {
     probe.mockRestore();
   }

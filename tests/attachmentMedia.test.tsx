@@ -59,7 +59,9 @@ test.each([['clip.MP4', 'video'], ['two.GIF', 'image'], ['photo.png', 'image']])
     expect(staged.discard).toHaveBeenCalledTimes(1);
     open();
     await app.findByTestId(kind + '/private-stage');
-    fireEvent.press(app.getByText('关闭附件预览'));
+    expect(app.getByTestId('attachment-media-viewport')).toHaveStyle({ flex: 1 });
+    expect(app.getByRole('header', { name })).toBeTruthy();
+    fireEvent.press(app.getByRole('button', { name: '关闭附件预览' }));
     expect(staged.discard).toHaveBeenCalledTimes(2);
     expect(staged.open).not.toHaveBeenCalled();
     expect(staged.saveAs).not.toHaveBeenCalled();
