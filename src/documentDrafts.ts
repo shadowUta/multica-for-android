@@ -5,7 +5,7 @@ import type { SessionStorage } from './session.ts';
 
 export type BodyDraft = { base: DocumentBody; title: string; content: string };
 export type ReplacementDraft = { kind: 'replace'; original: string; replacement: string; all: boolean };
-type Record = { kind: 'createTitle'; title: string } | ReplacementDraft | { kind: 'body'; draft: BodyDraft; merge?: BodyDraft };
+type Record = { kind: 'createTitle'; title: string; pending?: boolean } | ReplacementDraft | { kind: 'body'; draft: BodyDraft; merge?: BodyDraft };
 type Pending = { value: Record | null; flushing: Promise<void> };
 const writes = new Map<string, Pending>();
 
@@ -32,7 +32,10 @@ export function documentDrafts(storageFor: (key: string) => SessionStorage, orig
         const decoded: unknown = JSON.parse(raw);
         if (decoded === null) return null;
         const row = object(decoded);
-        if (row.kind === 'createTitle' && typeof row.title === 'string') return { kind: 'createTitle', title: row.title };
+        if (row.kind === 'createTitle' && typeof row.title === 'string') {
+          if (row.pending !== undefined && typeof row.pending !== 'boolean') throw new AuthError('storage');
+          return { kind: 'createTitle', title: row.title, ...(row.pending === true && { pending: true }) };
+        }
         if (row.kind === 'body') return { kind: 'body', draft: bodyDraft(row.draft, docId),
           ...(row.merge !== undefined && { merge: bodyDraft(row.merge, docId) }) };
         if (row.kind === 'replace' && typeof row.original === 'string' && typeof row.replacement === 'string' && typeof row.all === 'boolean') {
