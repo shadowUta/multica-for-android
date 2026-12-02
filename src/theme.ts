@@ -188,6 +188,17 @@ function makeTheme(colors: Palette) {
       },
       selectedRow: { backgroundColor: colors.secondary, borderStartColor: colors.focus, borderStartWidth: 2, paddingStart: 6 },
       roomyRow: { paddingVertical: 12, paddingHorizontal: 10 },
+      directoryCards: { gap: 8 },
+      directoryCard: {
+        flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 13,
+        backgroundColor: colors.surface, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14,
+      },
+      directoryIcon: {
+        width: 36, height: 36, alignItems: 'center', justifyContent: 'center',
+        borderRadius: 11, backgroundColor: colors.secondary,
+      },
+      directoryText: { flex: 1, minWidth: 0, gap: 3 },
+      directoryDescription: { fontSize: 15, lineHeight: 22, color: colors.text },
       rowTitle: { color: colors.text, fontWeight: '600', fontSize: 16, lineHeight: 22 },
       rowMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
       attachmentRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },

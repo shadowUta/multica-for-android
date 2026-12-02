@@ -1,6 +1,9 @@
 import { useCallback, useContext, useRef } from 'react';
 import { ScrollView, View } from 'react-native';
-import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
+import Folder from 'lucide-react-native/icons/folder';
+import FolderLock from 'lucide-react-native/icons/folder-lock';
+import { Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
+import { DirectoryCard } from './DirectoryCard';
 import { listProjects } from './projects';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
@@ -29,19 +32,15 @@ export function ProjectList({ workspace, connection, invalidation, onSelect, off
         {projects?.length === 0 && <EmptyState>
           {offset === 0 ? '此工作区暂无可访问的项目。' : '这一页没有项目。'}
         </EmptyState>}
-        {!!projects?.length && <View style={styles.rowGroup}>
-          {projects.map((project) => (
-            <ActionPressable key={project.id} accessibilityRole="button"
-              accessibilityLabel={`${project.title} · ${project.private ? '私有项目' : '项目'} · ${project.id}`}
-              accessibilityState={{ disabled: !!snapshot.error }} disabled={!!snapshot.error}
-              onPress={() => onSelect(project.id)}
-              style={({ pressed }) => [styles.listRow, styles.roomyRow, pressed && styles.navigationPressed, !!snapshot.error && styles.disabled]}>
-              <Text style={styles.rowTitle}>{project.title}</Text>
-              <Text style={styles.rowCaption}>
-                {project.private ? '私有项目 · ' : ''}{project.id}
-              </Text>
-            </ActionPressable>
-          ))}
+        {!!projects?.length && <View style={styles.directoryCards}>
+          {projects.map((project) => {
+            const visibility = project.private ? '私有项目' : '工作区项目';
+            const sameTitle = projects.some(other => other.id !== project.id && other.title === project.title);
+            return <DirectoryCard key={project.id} icon={project.private ? FolderLock : Folder} title={project.title}
+              description={project.description} caption={sameTitle ? visibility + ' · ' + project.id : visibility}
+              label={`${project.title} · ${project.private ? '私有项目' : '项目'} · ${project.id}`}
+              disabled={!!snapshot.error} onPress={() => onSelect(project.id)} />;
+          })}
         </View>}
         {(offset > 0 || nextOffset !== undefined) && <View style={styles.actions}>
           <Button title="上一页项目" secondary disabled={!offset || snapshot.loading}

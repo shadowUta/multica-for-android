@@ -11,7 +11,10 @@ import {
 } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 import { AuthError } from './auth';
-import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
+import { Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import MessageCircle from 'lucide-react-native/icons/message-circle';
+import Users from 'lucide-react-native/icons/users';
+import { DirectoryCard } from './DirectoryCard';
 import { MemberChatHistory } from './MemberChatHistory';
 import { MemberChoices, PeopleStatus, useMemberPeople, memberRoomTitle } from './MemberChatPeople';
 import { createMemberRoom, listMemberRooms, type MemberChatScope } from './memberChat';
@@ -71,11 +74,16 @@ function MemberChatDirectory({
   invalidation: number;
   onOpen: (id: string) => void;
 }) {
-  const { styles } = useContext(ThemeContext);
+  const { styles, colors } = useContext(ThemeContext);
+  const searchStyle = useWorkspaceTextStyle(styles.input);
+  const [query, setQuery] = useState('');
   const [creating, setCreating] = useState<'direct' | 'group'>();
   const [limit, setLimit] = useState(30);
   const read = useCallback(() => listMemberRooms(scope), [scope]);
   const rooms = useMemberChatRead(read, 20_000, invalidation);
+  const term = query.trim().toLocaleLowerCase();
+  const filtered = rooms.data?.filter(room => !term || memberRoomTitle(room, scope.userId).toLocaleLowerCase().includes(term)
+    || room.members.some(member => member.id !== scope.userId && member.name.toLocaleLowerCase().includes(term)));
   useImperativeHandle(
     ref,
     () => ({
@@ -119,25 +127,19 @@ function MemberChatDirectory({
         </View>
       )}
       {rooms.data?.length === 0 && <EmptyState>暂无成员会话。</EmptyState>}
-      <View style={styles.rowGroup}>
-        {rooms.data?.slice(0, limit).map((room) => (
-          <ActionPressable
-            key={room.id}
-            accessibilityRole="button"
-            disabled={!!rooms.error}
-            accessibilityState={{ disabled: !!rooms.error }}
-            onPress={() => onOpen(room.id)}
-            style={({ pressed }) => [styles.listRow, pressed && styles.pressed]}
-          >
-            <Text style={styles.rowTitle}>{memberRoomTitle(room, scope.userId)}</Text>
-            <Text style={styles.rowCaption}>
-              {room.kind === 'group' ? '群聊 · ' + room.members.length + ' 人' : '私信'} ·{' '}
-              {displayTime(room.updatedAt)}
-            </Text>
-          </ActionPressable>
+      {!!rooms.data?.length && <TextInput accessibilityLabel="搜索成员或群名" placeholder="搜索成员或群名"
+        placeholderTextColor={colors.muted} {...searchStyle} value={query}
+        onChangeText={value => { setQuery(value); setLimit(30); }} />}
+      {!!term && filtered?.length === 0 && !!rooms.data?.length && <EmptyState>没有匹配的会话。</EmptyState>}
+      <View style={styles.directoryCards}>
+        {filtered?.slice(0, limit).map(room => (
+          <DirectoryCard key={room.id} icon={room.kind === 'group' ? Users : MessageCircle}
+            title={memberRoomTitle(room, scope.userId)}
+            caption={(room.kind === 'group' ? '群聊 · ' + room.members.length + ' 人' : '私信') + ' · ' + displayTime(room.updatedAt)}
+            disabled={!!rooms.error} onPress={() => onOpen(room.id)} />
         ))}
       </View>
-      {rooms.data && rooms.data.length > limit && (
+      {filtered && filtered.length > limit && (
         <Button secondary title="显示更多会话" onPress={() => setLimit((n) => n + 30)} />
       )}
     </ScrollView>
