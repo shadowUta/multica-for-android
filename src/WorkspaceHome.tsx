@@ -1,8 +1,9 @@
-import { useCallback, useContext, useImperativeHandle, useState, type Ref } from 'react';
+import { useCallback, useContext, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { ScrollView, View } from 'react-native';
 import Check from 'lucide-react-native/icons/check';
 import Plus from 'lucide-react-native/icons/plus';
 import { ActionTile, TileGrid } from './ActionTiles';
+import { HomeShortcutEditor, type HomeScrollMetrics } from './HomeShortcutEditor';
 import { ActionPressable, Button, ReadStatus, Text, ThemeContext } from './controls';
 import { workspaceDestinations, type WorkspaceTab } from './NavigationShell';
 import { displayTime } from './MessageMetadata';
@@ -24,7 +25,10 @@ export function WorkspaceHome({ workspace, origin, userId, connection, storageFo
   const inbox = useForegroundRead(read, 30_000, invalidation);
   const form = useWorkspaceForm({ origin, userId, workspace, storageFor }, 'home.shortcuts', defaults);
   const [editing, setEditing] = useState(false);
-  const shortcuts = form.value.shortcuts.split(',').filter(Boolean);
+  const [dragging, setDragging] = useState(false);
+  const scroll = useRef<ScrollView>(null);
+  const metrics = useRef<HomeScrollMetrics>({ offset: 0, height: 0, contentHeight: 0 });
+  const shortcuts = [...new Set(form.value.shortcuts.split(',').filter(Boolean))];
   const selected = shortcuts.flatMap(id => workspaceDestinations.filter(item => item.tab === id));
   const available = workspaceDestinations.filter(item => !shortcuts.includes(item.tab));
   const recent = inbox.data?.notifications.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 3);
@@ -37,7 +41,12 @@ export function WorkspaceHome({ workspace, origin, userId, connection, storageFo
     },
   }), [editing]);
 
-  return <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
+  return <ScrollView ref={scroll} testID="home-scroll" scrollEnabled={!dragging} scrollEventThrottle={16}
+    removeClippedSubviews={false}
+    onLayout={event => { metrics.current.height = event.nativeEvent.layout.height; }}
+    onScroll={event => { metrics.current.offset = event.nativeEvent.contentOffset.y; }}
+    onContentSizeChange={(_width, height) => { metrics.current.contentHeight = height; }}
+    style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
     <View style={styles.form}>
       <ReadStatus {...inbox} heading="收件摘要" label="收件摘要" onRefresh={() => void inbox.refresh()}
         summary={inbox.data ? `${inbox.data.unread} 条未读` : undefined} />
@@ -63,12 +72,10 @@ export function WorkspaceHome({ workspace, origin, userId, connection, storageFo
       </View>}
       {selected.length === 0 && <Text style={styles.rowCaption}>可以将常用功能添加到主页。</Text>}
       {editing ? <>
-        {selected.map(item => <View key={item.tab} style={styles.syncRow}>
-          <Text style={[styles.rowTitle, styles.syncSummary]}>{item.title}</Text>
-          <Button danger secondary title={`移除${item.title}`} onPress={() => {
-            form.change({ shortcuts: shortcuts.filter(id => id !== item.tab).join(',') });
-          }} />
-        </View>)}
+        <HomeShortcutEditor key={JSON.stringify([origin, userId, workspace.id])} selected={selected}
+          reorder={order => form.change({ shortcuts: order.join(',') })}
+          remove={tab => form.change({ shortcuts: shortcuts.filter(id => id !== tab).join(',') })}
+          scroll={scroll} metrics={metrics} onDragging={setDragging} />
         {!!available.length && <Text accessibilityRole="header" style={styles.label}>可添加的卡片</Text>}
         <TileGrid>{available.map(item => <ActionTile key={item.tab} title={item.title} label={`添加${item.title}`}
           icon={item.icon} onPress={() => form.change({ shortcuts: [...shortcuts, item.tab].join(',') })} />)}</TileGrid>
