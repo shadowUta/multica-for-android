@@ -195,7 +195,7 @@ function IssueEditForm({ scope, issue, draftStorage, onClose, onSaved, onRecheck
       <Button secondary title="返回修改" disabled={busy} onPress={() => setReview(false)} />
     </>}
     <Button secondary title="关闭编辑" disabled={busy} onPress={onClose} />
-    {draft.entry && <Button secondary title="放弃本机修改" disabled={busy} onPress={() => {
+    {draft.entry && <Button danger title="放弃本机修改" disabled={busy} onPress={() => {
       void draft.clear(draft.entry).then(onClose, () => { if (live.current) setNotice('无法清除本机草稿。'); });
     }} />}
     {!!draft.error && <><Text style={styles.notice}>{draft.error}</Text><Button secondary title="重新保存草稿" onPress={draft.retry} /></>}

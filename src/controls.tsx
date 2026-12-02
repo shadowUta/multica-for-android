@@ -55,8 +55,8 @@ export function IconButton({ icon, label, onPress, expanded, disabled, testID, r
   );
 }
 
-export function Button({ title, onPress, disabled, secondary, testID, accessibilityLabel, icon, expanded, ref }: {
-  title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; testID?: string;
+export function Button({ title, onPress, disabled, secondary, danger, testID, accessibilityLabel, icon, expanded, ref }: {
+  title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; danger?: boolean; testID?: string;
   accessibilityLabel?: string; icon?: LucideIcon; expanded?: boolean; ref?: Ref<View>;
 }) {
   const { colors, styles } = useContext(ThemeContext);
@@ -73,12 +73,12 @@ export function Button({ title, onPress, disabled, secondary, testID, accessibil
       onBlur={() => setFocused(false)}
       testID={testID}
       style={({ pressed }) => [
-        styles.button, secondary && styles.buttonSecondary, icon && styles.buttonWithIcon,
+        styles.button, secondary && styles.buttonSecondary, danger && styles.dangerButton, icon && styles.buttonWithIcon,
         pressed && styles.pressed, focused && styles.focusedControl, disabled && styles.disabled,
       ]}
     >
-      {icon && <UiIcon icon={icon} size={17} color={secondary ? colors.text : colors.onPrimary} />}
-      <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{title}</Text>
+      {icon && <UiIcon icon={icon} size={17} color={danger ? colors.errorText : secondary ? colors.text : colors.onPrimary} />}
+      <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary, danger && styles.dangerButtonText]}>{title}</Text>
     </Pressable>
   );
 }

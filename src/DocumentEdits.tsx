@@ -40,7 +40,7 @@ export function DocumentEdits({ scope, doc, onUpdate, onRefresh, onDirty, recove
       setAll(!all); onDraft({ kind: 'replace', original, replacement, all: !all });
     }} />}
     <Button title="确认替换" disabled={busy || !count || original === replacement || count !== 1 && !all} onPress={() => void save()} />
-    <Button secondary title="取消局部编辑" disabled={busy} onPress={() => { setOpen(false); onDirty(false); onDraft(null); }} />
+    <Button danger title="取消局部编辑" disabled={busy} onPress={() => { setOpen(false); onDirty(false); onDraft(null); }} />
   </> : <Button secondary title="替换部分正文" onPress={() => {
     setOriginal(''); setReplacement(''); setAll(false); setNotice(''); setOpen(true); onDirty(true);
   }} />}

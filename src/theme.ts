@@ -127,6 +127,15 @@ function makeTheme(colors: Palette) {
       notice: { ...noticeFrame, ...noticeText },
       noticeFrame,
       noticeText,
+      tileRow: { flexDirection: 'row', gap: 10, alignItems: 'stretch' },
+      tileCell: { flex: 1, minWidth: 0 },
+      actionTile: {
+        flexGrow: 1, minHeight: 88, padding: 14, gap: 8, borderRadius: 14,
+        backgroundColor: colors.surface, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth,
+        alignItems: 'flex-start', justifyContent: 'center',
+      },
+      dangerButton: { backgroundColor: colors.errorSurface, borderWidth: 1, borderColor: colors.errorBorder },
+      dangerButtonText: { color: colors.errorText },
       account: {
         paddingVertical: 4, gap: 12, flexDirection: 'row', alignItems: 'flex-start',
       },

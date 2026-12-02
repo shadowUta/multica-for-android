@@ -61,7 +61,7 @@ export async function detail(s: AdminScope, kind: CatalogKind, id: string) {
   return result;
 }
 export async function squadRoster(s: AdminScope, id: string) {
-  return rows(await adminRequest(s, '/api/squads/' + pathId(id) + '/members')).map(row => {
+  return rows(await adminRequest(s, '/api/squads/' + pathId(id) + '/members')).map((row): { type: 'agent' | 'member'; member: string; role: string } => {
     if (row.squad_id !== id || (row.member_type !== 'agent' && row.member_type !== 'member')) throw new AuthError('protocol');
     return { type: row.member_type, member: pathId(row.member_id), role: textField(row.role) };
   });

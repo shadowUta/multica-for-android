@@ -151,7 +151,7 @@ function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; re
       {detail.writable && <View style={styles.actions}>
         {detail.status === 'active' && <Button title="运行一次" disabled={action.busy} onPress={() => begin('run', detail)} />}
         <Button title="编辑规则" secondary disabled={action.busy} onPress={() => begin('edit', detail)} />
-        <Button title={detail.status === 'active' ? '暂停自动化' : '启用自动化'} secondary disabled={action.busy} onPress={() => begin('toggle', detail)} />
+        <Button danger={detail.status === 'active'} title={detail.status === 'active' ? '暂停自动化' : '启用自动化'} secondary disabled={action.busy} onPress={() => begin('toggle', detail)} />
         <Button title="添加定时触发器" secondary disabled={action.busy} onPress={() => begin('schedule', detail)} />
       </View>}
       {detail.writable && command && !command.delivery && <View style={styles.field}>
@@ -168,7 +168,7 @@ function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; re
           {!!schedule.error && <Button title={schedule.error + ' 重试'} secondary onPress={schedule.retry} />}
         </> : <Text style={styles.body}>{command.name === 'toggle' ? '确认更改规则的启用状态？'
           : command.delivery ? '再次处理这条投递？这可能触发新的运行。' : '按当前规则调度一次运行？这可能创建议题或启动任务。'}</Text>}
-        <View style={styles.actions}><Button title="确认操作" disabled={action.busy || command.name === 'edit' && (!title.trim() || !edit.ready || !!edit.error || edit.value.updated !== detail.updated) ||
+        <View style={styles.actions}><Button danger={command.name === 'toggle' && detail.status === 'active'} title="确认操作" disabled={action.busy || command.name === 'edit' && (!title.trim() || !edit.ready || !!edit.error || edit.value.updated !== detail.updated) ||
           command.name === 'schedule' && (!schedule.ready || !!schedule.error || !cron.trim() || !zone.trim())} onPress={() => void action.run(submit,
           async () => Promise.all([read.refresh(), refreshList(), history.refresh()]))} />
           <Button title="取消" secondary disabled={action.busy} onPress={() => setCommand(undefined)} /></View>
