@@ -139,6 +139,7 @@ function AgentReadOnly({ agent }: { agent: AgentSettings }) {
           ['描述', agent.description],
           ['工作指令', agent.instructions],
           ['模型', agent.model || '沿用运行环境默认模型'],
+          ['思考深度', agent.thinkingLevel || '使用模型默认深度'],
           ['并发任务上限', String(agent.maxConcurrentTasks)],
           ['运行设备', agent.runtimeId || '未绑定'],
         ] as const

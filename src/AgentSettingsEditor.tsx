@@ -19,6 +19,7 @@ import type { SessionStorage } from './session';
 import type { Devices } from './workspaces';
 import { useForegroundRead } from './useForegroundRead';
 import { useWorkspaceForm } from './useWorkspaceForm';
+import { AgentModelFields } from './AgentModelFields';
 
 export type CatalogRefresh = () => Promise<{ data: Devices } | { error: string } | undefined>;
 type FormValues = {
@@ -26,6 +27,7 @@ type FormValues = {
   description: string;
   instructions: string;
   model: string;
+  thinkingLevel: string;
   runtimeId: string;
   maxConcurrentTasks: string;
 };
@@ -34,15 +36,18 @@ const initial: FormValues = {
   description: '',
   instructions: '',
   model: '',
+  thinkingLevel: '',
   runtimeId: '',
   maxConcurrentTasks: '6',
 };
 export const agentFormFields = Object.keys(initial) as (keyof FormValues)[];
+const addedFields = ['thinkingLevel'] as const;
 const labels: Record<keyof FormValues, string> = {
   name: '智能体名称',
   description: '描述',
   instructions: '工作指令',
   model: '模型',
+  thinkingLevel: '思考深度',
   runtimeId: '运行设备',
   maxConcurrentTasks: '并发任务上限',
 };
@@ -81,7 +86,7 @@ export function AgentSettingsEditor({
   const { styles, colors } = useContext(ThemeContext);
   const creating = !base;
   const defaults = { ...initial, changed: '[]', revision: '' };
-  const form = useWorkspaceForm(scope, 'agent.settings/' + (base?.id || 'create'), defaults);
+  const form = useWorkspaceForm(scope, 'agent.settings/' + (base?.id || 'create'), defaults, addedFields);
   const changed = useMemo((): (keyof FormValues)[] => {
     try {
       const saved: unknown = JSON.parse(form.value.changed);
@@ -142,16 +147,17 @@ export function AgentSettingsEditor({
   const invalidCount = !/^\d+$/.test(values.maxConcurrentTasks) || number < 1 || number > 50;
   const invalidDescription = Array.from(values.description).length > 255;
   const disabled = busy || !form.ready || !!form.error || !journalReady || pending || checkingEdit;
-  function edit(key: keyof FormValues, value: string) {
+  function editFields(patch: Partial<FormValues>) {
     if (disabled) return;
     setNotice('');
     setSuccess(false);
     form.change({
-      [key]: value,
-      changed: JSON.stringify([...new Set([...changed, key])]),
+      ...patch,
+      changed: JSON.stringify([...new Set([...changed, ...Object.keys(patch)])]),
       revision: form.value.revision || revision,
     });
   }
+  function edit(key: keyof FormValues, value: string) { editFields({ [key]: value }); }
   function current() {
     return active.current && AppState.currentState === 'active';
   }
@@ -313,7 +319,7 @@ export function AgentSettingsEditor({
     }
   }
   function input(
-    key: 'name' | 'description' | 'instructions' | 'model' | 'maxConcurrentTasks',
+    key: 'name' | 'description' | 'instructions' | 'maxConcurrentTasks',
     label: string,
     multiline = false,
   ) {
@@ -323,7 +329,7 @@ export function AgentSettingsEditor({
         <TextInput
           accessibilityLabel={label}
           value={values[key]}
-          editable={!disabled && !(key === 'model' && presetModel)}
+          editable={!disabled}
           multiline={multiline}
           keyboardType={key === 'maxConcurrentTasks' ? 'number-pad' : 'default'}
           disableFullscreenUI
@@ -407,7 +413,7 @@ export function AgentSettingsEditor({
                   pressed && styles.pressed,
                 ]}
                 onPress={() => {
-                  edit('runtimeId', item.id);
+                  if (item.id !== values.runtimeId) editFields({ runtimeId: item.id, model: '', thinkingLevel: '' });
                   setChoosing(false);
                 }}
               >
@@ -422,10 +428,8 @@ export function AgentSettingsEditor({
           </View>
         )}
       </View>
-      {input('model', '模型')}
-      <Text style={styles.rowCaption}>
-        {presetModel ? '模型由绑定的 Qoder Cloud 智能体管理。' : '留空时使用运行环境的默认模型。'}
-      </Text>
+      <AgentModelFields key={values.runtimeId} scope={scope} runtime={selected} values={values}
+        savedModel={base?.model} serviceTier={base?.serviceTier} disabled={disabled} onChange={editFields} />
       {input('maxConcurrentTasks', '并发任务上限')}
       <Text accessibilityLiveRegion="polite" style={invalidCount ? styles.notice : styles.rowCaption}>
         可设置 1 到 50 个并发任务。
@@ -452,6 +456,7 @@ export function AgentSettingsEditor({
           />
           <Button
             title="放弃草稿并载入最新配置"
+            danger
             secondary
             disabled={busy}
             onPress={() => void form.clear(form.entry).catch(() => setNotice('无法清除本机草稿。'))}

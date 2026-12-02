@@ -59,7 +59,7 @@ test('workspace search replaces delayed results and returns from typed targets t
     const button = await app.findByRole('button', { name });
     await act(async () => { fireEvent.press(button); });
   }
-  await press(workspace.name);
+  await app.findByText(workspace.name);
   await press('打开导航');
   await press('工作区搜索');
   fireEvent.changeText(app.getByLabelText('搜索当前工作区'), 'old');
@@ -148,7 +148,7 @@ test('project board uses workflow order, server counts and cursors, retaining it
     const button = await app.findByRole('button', { name });
     await act(async () => { fireEvent.press(button); });
   }
-  await press(workspace.name);
+  await app.findByText(workspace.name);
   await press('打开导航');
   await press('项目');
   await press('Shared title · 项目 · b');
@@ -214,7 +214,7 @@ test('related issues recheck the edge and target, then return to the expanded so
     const button = await app.findByRole('button', { name });
     await act(async () => { fireEvent.press(button); });
   }
-  await press(workspace.name);
+  await app.findByText(workspace.name);
   await press('打开导航');
   await press('议题');
   await press('DEMO-1 · a issue · 待办');
@@ -262,7 +262,7 @@ test.each([true, false])('attachment visibility is rechecked before inline previ
   visible = false;
   await act(async () => { finish?.(); });
   await app.findByText('当前账号无权打开，或资源已移除。');
-  expect(app.queryByText('附件预览 · fixture.dat')).toBeNull();
+  expect(app.queryByRole('button', { name: '关闭附件预览' })).toBeNull();
   expect(staged.open).not.toHaveBeenCalled();
   if (!inline) expect(staged.discard).toHaveBeenCalledTimes(1);
 });
@@ -305,7 +305,7 @@ test('project pages and issue filters use server scope, ignoring an earlier proj
     const button = await app.findByRole('button', { name });
     await act(async () => { fireEvent.press(button); });
   }
-  await press(workspace.name);
+  await app.findByText(workspace.name);
   await press('打开导航');
   await press('项目');
   await press('Shared title · 私有项目 · a');
@@ -659,7 +659,7 @@ test('Android back restores the project directory page and switching workspaces 
       const button = await app.findByRole('button', { name });
       await act(async () => { fireEvent.press(button); });
     }
-    await press(workspace.name);
+    await app.findByText(workspace.name);
     await press('打开导航');
     await press('项目');
     await press('下一页项目');
@@ -673,12 +673,14 @@ test('Android back restores the project directory page and switching workspaces 
     expect(request.mock.calls.filter(([path]) => path.startsWith('/api/projects?')).map(([path]) => path))
       .toEqual(['/api/projects?limit=30&offset=1']);
     await press('打开导航');
+    await press('工作区管理');
     await press('切换工作区');
     await press(second.name);
     await press('打开导航');
     await press('项目');
     await app.findByRole('button', { name: 'Shared title · 私有项目 · other' });
     await press('打开导航');
+    await press('工作区管理');
     await press('切换工作区');
     await press(workspace.name);
     await press('打开导航');

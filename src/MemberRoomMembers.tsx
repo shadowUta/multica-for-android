@@ -140,6 +140,7 @@ export function MemberRoomMembers({
           </Text>
           <View style={styles.actions}>
             <Button
+              danger={safeChange.kind !== 'add'}
               title={
                 safeChange.kind === 'leave'
                   ? '确认退出群聊'
@@ -187,7 +188,7 @@ export function MemberRoomMembers({
                   <View style={styles.actions}>
                     <Button
                       secondary
-                      title={'移除' + person.name}
+                      danger title={'移除' + person.name}
                       disabled={controlsDisabled || !!safeChange}
                       onPress={() => {
                         setChange({ kind: 'remove', id: person.id, name: person.name });
@@ -214,7 +215,7 @@ export function MemberRoomMembers({
             {group && (
               <Button
                 secondary
-                title="退出群聊"
+                danger title="退出群聊"
                 disabled={controlsDisabled || !!safeChange}
                 onPress={() => {
                   setChange({ kind: 'leave' });

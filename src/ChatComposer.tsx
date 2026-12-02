@@ -245,7 +245,7 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
         {!!attempts?.length && <Text style={styles.rowCaption}>请输入不同的新消息。原发送仍可核对。</Text>}
         {attachments.map(entry => <View key={entry.key} style={styles.rowMeta}>
           <Text style={styles.rowCaption}>{entry.file.name}</Text>
-          <Button secondary title="移除附件" accessibilityLabel={attachments.length === 1 ? '移除附件' : '移除附件 ' + entry.file.name}
+          <Button danger title="移除附件" accessibilityLabel={attachments.length === 1 ? '移除附件' : '移除附件 ' + entry.file.name}
             disabled={busy} onPress={() => { replaceFiles(selection.current.filter(file => file !== entry)); setFileNotice(''); }} />
         </View>)}
         {reviewFiles && !!attachments.length && <View style={styles.field}>

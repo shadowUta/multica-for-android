@@ -1,5 +1,7 @@
 package io.github.shadowuta.multica.preview.focus
 
+import android.graphics.Rect
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -12,6 +14,18 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class SidebarFocusModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MulticaSidebarFocus")
+
+    AsyncFunction("setDrawerGestureArea") { tag: Int, enabled: Boolean ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@AsyncFunction
+      val view = appContext.currentActivity?.findViewById<View>(tag) ?: return@AsyncFunction
+      val density = view.resources.displayMetrics.density
+      // Keep system Back available above and below the drawer's left-edge gesture area.
+      val height = (144 * density).toInt().coerceAtMost(view.height)
+      val top = (view.height - height) / 2
+      view.systemGestureExclusionRects = if (enabled && height > 0) {
+        listOf(Rect(0, top, (36 * density).toInt().coerceAtMost(view.width), top + height))
+      } else emptyList()
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("handOff") { sidebarTag: Int, menuTag: Int ->
       val activity = appContext.currentActivity ?: return@AsyncFunction

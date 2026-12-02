@@ -44,7 +44,8 @@ test('tapping a system inbox notification while reading an issue from the inbox 
       <WorkspaceScreen connection={connection(request)} userId={userId} origin="https://example.test"
         storageFor={() => ({ read: async () => null, write: async () => {} })} />
     </SafeAreaProvider>);
-    for (const item of [workspace.name, '打开导航', '收件箱', 'Follow up']) {
+    await app.findByText(workspace.name);
+    for (const item of ['打开导航', '收件箱', 'Follow up']) {
       const target = item === 'Follow up' ? await app.findByText(item) : await app.findByRole('button', { name: item });
       await act(async () => fireEvent.press(target));
     }
@@ -133,7 +134,7 @@ test('the workspace keeps a pending inbox mark across tabs and reconciles it wit
     await press('打开导航');
     await press(name);
   }
-  await press('Alpha');
+  await app.findByText('Alpha');
   await tab('收件箱');
   await app.findByText('服务端未读 1 条');
   await act(async () => fireEvent.press(app.getByText('Unique notice')));

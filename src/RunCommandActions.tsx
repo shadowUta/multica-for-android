@@ -50,11 +50,11 @@ export function RunCommandActions({ scope, status, verify, refresh }: {
         <Text style={styles.label}>{names[choice]} · {scope.runId}</Text>
         <Text style={styles.body}>{choice === 'cancel' ? '确认后将停止此运行。' :
           '服务将使用原智能体重新运行，可能替换同一议题和智能体尚未开始的排队任务。'}</Text>
-        <Button title={'确认' + names[choice]} disabled={busy || choice === 'cancel' && !canCancelRun(status)}
+        <Button danger={choice === 'cancel'} title={'确认' + names[choice]} disabled={busy || choice === 'cancel' && !canCancelRun(status)}
           onPress={() => void execute(choice)} />
         <Button title="返回运行详情" secondary disabled={busy} onPress={() => setChoice(undefined)} />
       </> : <View style={styles.actions}>
-        {canCancelRun(status) && <Button title={names.cancel} secondary onPress={() => setChoice('cancel')} />}
+        {canCancelRun(status) && <Button title={names.cancel} danger onPress={() => setChoice('cancel')} />}
         <Button title={names.rerun} secondary onPress={() => setChoice('rerun')} />
       </View>)}
     {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}

@@ -5,7 +5,6 @@ import type { AttachmentMediaKind } from './attachmentMediaFormat';
 type Props = {
   handle: string;
   kind: AttachmentMediaKind;
-  height: number;
   onError: () => void;
 };
 type NativeProps = {
@@ -14,11 +13,11 @@ type NativeProps = {
   onMediaError: () => void;
 };
 
-export function AttachmentMedia({ handle, kind, height, onError }: Props) {
+export function AttachmentMedia({ handle, kind, onError }: Props) {
   const NativeMedia = useMemo(() => {
     const { requireNativeView } = require('expo') as typeof import('expo');
     return requireNativeView<NativeProps>('MulticaAttachmentViewer');
   }, []);
   const source = useMemo(() => ({ handle, kind }), [handle, kind]);
-  return <NativeMedia source={source} style={{ width: '100%', height }} onMediaError={onError} />;
+  return <NativeMedia source={source} style={{ width: '100%', flex: 1 }} onMediaError={onError} />;
 }

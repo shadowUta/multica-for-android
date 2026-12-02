@@ -10,9 +10,11 @@ import Plus from 'lucide-react-native/icons/plus';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, ThemeContext, WorkspaceFontSizeContext } from './controls';
 import { NavigationShell, sidebarWidth, useSidebarLayout, type WorkspaceTab } from './NavigationShell';
+import { WorkspaceHome } from './WorkspaceHome';
+import { WorkspaceCreateScreen } from './WorkspaceCreateScreen';
 import { WorkspaceDocuments, type DocumentNavigation } from './WorkspaceDocuments';
 import { WorkspaceAutomations } from './WorkspaceAutomations';
-import { WorkspaceAdministration, type AdministrationHandle } from './WorkspaceAdministration';
+import { WorkspaceAdministration, WorkspaceManagementTiles, type AdministrationHandle } from './WorkspaceAdministration';
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { workspaceCommentSubmit } from './commentDelivery';
 import { dispatchKey } from './dispatch';
@@ -42,7 +44,6 @@ type RelatedBack = { id: string; scope?: IssueScope; y: number };
 export type WorkspaceNavigation = {
   selected?: string;
   accountOpen?: boolean;
-  accountReturnsToWorkspace?: boolean;
   detail?: {
     workspaceId: string;
     workspaceSlug: string;
@@ -93,19 +94,22 @@ type WorkspaceActions = {
 };
 
 function WorkspaceHub({
-  workspace, origin, connection, userId, storageFor, chatAccess, navigation, scope, showingWorkspace, ref, onHeader,
-  fontScale, contentWidth, splitWidth, invalidation, onInvalidate, notificationSetting,
+  workspace, origin, connection, userId, storageFor, chatAccess, navigation, scope, showingWorkspace, ref, onHeader, initialTab,
+  fontScale, contentWidth, splitWidth, invalidation, onInvalidate, notificationSetting, onSwitchWorkspace, onAddWorkspace,
 }: {
   workspace: Workspace; origin: string; connection: WorkspaceConnection; userId: string; storageFor: StorageFactory;
   navigation?: WorkspaceNavigation; scope: string; showingWorkspace: boolean; chatAccess: WorkspaceChatAccess;
   ref: Ref<WorkspaceActions>; onHeader: (header: WorkspaceHeader) => void;
   notificationSetting: ReactNode;
+  onSwitchWorkspace: () => void; onAddWorkspace: () => void;
+  initialTab: 'home' | 'administration';
   fontScale: number; contentWidth: number; splitWidth: number; invalidation: number; onInvalidate: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const previous = navigation?.detail;
   const restored = previous?.workspaceId === workspace.id && previous.workspaceSlug === workspace.slug ? previous : undefined;
-  const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? 'devices');
+  const [tab, setTab] = useState<WorkspaceTab>(restored?.tab ?? initialTab);
+  const homeNavigation = useRef<{ back: () => boolean }>(null);
   const documentNavigation = useRef<DocumentNavigation>(null);
   const automationNavigation = useRef<{ back: () => boolean }>(null);
   const adminNavigation = useRef<AdministrationHandle>(null);
@@ -174,7 +178,8 @@ function WorkspaceHub({
     connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),
   }), [connection, workspace, userId, creationKey, storageFor]);
   const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
-  const devices = useRead(read, 20_000, invalidation);
+  const devices = useRead(read, 20_000, invalidation, undefined,
+    tab === 'devices' || tab === 'automations' || !!issueId);
   const readProject = useCallback(() => projectId ? getProject(connection, workspace, projectId) : Promise.resolve(undefined),
     [connection, workspace, projectId]);
   const project = useRead(readProject, 20_000, invalidation);
@@ -235,6 +240,7 @@ function WorkspaceHub({
 
   const back = useCallback(() => {
     if (dispatching || createBusy) return true;
+    if (tab === 'home' && homeNavigation.current?.back()) return true;
     if (tab === 'docs' && documentNavigation.current?.back()) return true;
     if (tab === 'automations' && automationNavigation.current?.back()) return true;
     if (tab === 'administration' && adminNavigation.current?.back()) return true;
@@ -280,7 +286,8 @@ function WorkspaceHub({
       setTab(fromSearch ? 'search' : 'projects');
       setFromSearch(false);
       listOffset.current = 0;
-    } else return false;
+    } else if (tab !== 'home') setTab('home');
+    else return false;
     return true;
   }, [dispatching, createBusy, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, chatSession, memberConversation, openMemberConversation]);
 
@@ -305,6 +312,8 @@ function WorkspaceHub({
   }
 
   function navigate(next: WorkspaceTab) {
+    if (dispatching || createBusy) return;
+    if (creating) setCreating(false);
     if ((next === 'inbox' || next === 'chat') && !personalVisited[next]) {
       setPersonalVisited({ ...personalVisited, [next]: true });
     }
@@ -417,7 +426,7 @@ function WorkspaceHub({
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const chat = tab === 'memberChat' && memberConversation && memberHeader?.id === memberConversation ? memberHeader
     : tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
-  const pageTitle = creating ? '新建议题' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
+  const pageTitle = creating ? '新建议题' : tab === 'home' ? '主页' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
     tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
@@ -457,12 +466,22 @@ function WorkspaceHub({
       <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating}
         importantForAccessibility={!showingWorkspace || creating ? 'no-hide-descendants' : 'auto'}>
+        {tab === 'home' && showingWorkspace && <WorkspaceHome ref={homeNavigation} workspace={workspace} origin={origin}
+          userId={userId} connection={connection} storageFor={storageFor} invalidation={invalidation} navigate={navigate}
+          onNotification={message => {
+            navigate('inbox');
+            if (message.issueId) {
+              openIssue(message.issueId, message.projectId);
+              setInboxComment(message.commentId ?? '');
+            }
+          }} />}
         {tab === 'docs' && <WorkspaceDocuments ref={documentNavigation} workspace={workspace} connection={connection} userId={userId}
             origin={origin} invalidation={invalidation} storageFor={storageFor} />}
         {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
           origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
         {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
-          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} />}
+          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor}
+          onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
           invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
@@ -585,22 +604,32 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const usableWidth = width - insets.left - insets.right;
   const splitWidth = minimumSplitWidth + Math.max(0, fontScale - 1) * 120;
   const layout = useSidebarLayout(usableWidth, splitWidth);
-  const [accountOpen, setAccountOpen] = useState(() => !!account && (navigation?.accountOpen ?? true));
-  const [accountReturnsToWorkspace, setAccountReturnsToWorkspace] = useState(navigation?.accountReturnsToWorkspace ?? false);
-  const [pickerReturn, setPickerReturn] = useState<'account' | 'workspace'>();
-  const [workspaceVisited, setWorkspaceVisited] = useState(!accountOpen);
+  const [overlay, setOverlay] = useState<'account' | 'picker' | 'create' | undefined>(
+    account && navigation?.accountOpen ? 'account' : undefined);
+  const [emptyTab, setEmptyTab] = useState<'home' | 'administration'>('home');
+  const [workspaceCreateBusy, setWorkspaceCreateBusy] = useState(false);
+  const accountOpen = overlay === 'account';
+  const pickerOpen = overlay === 'picker';
   const workspaceActions = useRef<WorkspaceActions>(null);
   const [workspaceHeader, setWorkspaceHeader] = useState<WorkspaceHeader>();
   const [notificationDestination, setNotificationDestination] = useState('');
   const [selected, setSelected] = useState(navigation?.selected ?? '');
+  const [selectionReady, setSelectionReady] = useState(navigation?.selected !== undefined);
   const [invalidation, setInvalidation] = useState(0);
   const [storageError, setStorageError] = useState(false);
   const selectionVersion = useRef(0);
   const selectionWrite = useRef(Promise.resolve());
   const chatAccess = useMemo(createChatAccess, [connection, origin, userId]);
   const selection = useMemo(() => storageFor(dispatchKey(origin, userId, '', '')), [storageFor, origin, userId]);
+  const rememberWorkspace = useCallback((id: string) => {
+    const version = ++selectionVersion.current;
+    setStorageError(false);
+    selectionWrite.current = selectionWrite.current.then(() => selection.write(id)).catch(() => {
+      if (version === selectionVersion.current) setStorageError(true);
+    });
+  }, [selection]);
   const read = useCallback(() => listWorkspaces(connection), [connection]);
-  const snapshot = useRead(read, 20_000, invalidation, undefined, workspaceVisited || !!selected);
+  const snapshot = useRead(read, 20_000, invalidation);
   const workspace = snapshot.data?.find((item) => item.id === selected);
   // Reuse the same object across polling so the active workspace keeps its navigation state.
   const selectedId = workspace?.id;
@@ -624,9 +653,19 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
         if (navigation) navigation.selected = value;
         setSelected(value);
       }
-    }).catch(() => { if (live && version === selectionVersion.current) setStorageError(true); });
+    }).catch(() => { if (live && version === selectionVersion.current) setStorageError(true); })
+      .finally(() => { if (live) setSelectionReady(true); });
     return () => { live = false; };
   }, [selection, navigation]);
+
+  useEffect(() => {
+    const first = snapshot.data?.[0];
+    if (selectionReady && !selected && !storageError && !snapshot.error && first) {
+      setSelected(first.id);
+      if (navigation) navigation.selected = first.id;
+      rememberWorkspace(first.id);
+    }
+  }, [selectionReady, selected, storageError, snapshot.data, snapshot.error, navigation, rememberWorkspace]);
 
   useEffect(() => {
     if (navigation && selected && !activeWorkspace && (snapshot.data || isAccessError(snapshot.error))) {
@@ -634,28 +673,25 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
     }
   }, [navigation, selected, snapshot.data, snapshot.error, activeWorkspace]);
 
-  function showAccount(open: boolean) {
-    if (navigation) navigation.accountOpen = open;
-    setAccountOpen(open);
-    if (!open) account?.onLeave();
+  function clearOverlay() {
+    if (accountOpen) account?.onLeave();
+    if (navigation) navigation.accountOpen = false;
+    setOverlay(undefined);
   }
 
-  function setAccountReturn(returnsToWorkspace: boolean) {
-    if (navigation) navigation.accountReturnsToWorkspace = returnsToWorkspace;
-    setAccountReturnsToWorkspace(returnsToWorkspace);
-  }
-
-  function resumeWorkspace() {
-    setWorkspaceVisited(true);
-    setPickerReturn(undefined);
-    setAccountReturn(false);
-    showAccount(false);
+  function openTab(next: WorkspaceTab) {
+    if (workspaceCreateBusy) return;
+    clearOverlay();
+    setEmptyTab(next === 'administration' ? 'administration' : 'home');
+    workspaceActions.current?.navigate(next);
   }
 
   function choose(id: string) {
-    resumeWorkspace();
+    clearOverlay();
+    setEmptyTab('home');
+    workspaceActions.current?.navigate('home');
+    setSelectionReady(true);
     if (id === selected && !storageError) return;
-    const version = ++selectionVersion.current;
     if (id !== selected) {
       if (navigation) {
         navigation.selected = id;
@@ -663,46 +699,25 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
       }
       setSelected(id);
     }
-    setStorageError(false);
-    selectionWrite.current = selectionWrite.current.then(() => selection.write(id)).catch(() => {
-      if (version === selectionVersion.current) setStorageError(true);
-    });
+    rememberWorkspace(id);
   }
 
-  function openWorkspacePicker() {
-    setPickerReturn((current) => current ?? (accountOpen || !activeWorkspace ? 'account' : 'workspace'));
-    setWorkspaceVisited(true);
-    showAccount(false);
-  }
-
-  function openAccount(returnsToWorkspace: boolean): boolean {
-    if (!account) {
-      onClose?.();
-      return !!onClose;
-    }
-    setAccountReturn(returnsToWorkspace);
-    setPickerReturn(undefined);
-    showAccount(true);
-    return true;
-  }
-
-  const pickerOpen = !accountOpen && (!!pickerReturn || !activeWorkspace);
-  const showingWorkspace = !accountOpen && !pickerOpen;
+  const showingWorkspace = !overlay;
   function back(): boolean {
+    if (workspaceCreateBusy) return true;
     if (accountOpen) {
       if (account?.onBack()) return true;
-      if (!accountReturnsToWorkspace || !activeWorkspace) return false;
-      resumeWorkspace();
+      openTab('home');
       return true;
     }
-    if (pickerOpen) {
-      if (pickerReturn === 'workspace' && activeWorkspace) {
-        resumeWorkspace();
-        return true;
-      }
-      return openAccount(accountReturnsToWorkspace);
+    if (overlay) {
+      openTab('administration');
+      return true;
     }
-    return workspaceActions.current?.back() || openAccount(false);
+    if (activeWorkspace) return workspaceActions.current?.back() ?? false;
+    if (emptyTab === 'home') return false;
+    setEmptyTab('home');
+    return true;
   }
 
   const scope = activeWorkspace && dispatchKey(origin, userId, activeWorkspace.id, activeWorkspace.slug);
@@ -710,25 +725,33 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   useEffect(() => {
     if (!notificationDestination) return;
     if (scope !== notificationDestination) { setNotificationDestination(''); return; }
-    if (!header || header.creating || header.dispatching || !workspaceActions.current) return;
-    resumeWorkspace();
+    if (!header || header.creating || header.dispatching || workspaceCreateBusy || !workspaceActions.current) return;
+    clearOverlay();
     workspaceActions.current.openInbox();
     setNotificationDestination('');
     onInvalidate();
-  }, [notificationDestination, scope, header, onInvalidate]);
+  }, [notificationDestination, scope, header, onInvalidate, workspaceCreateBusy]);
+  const openWorkspacePicker = () => setOverlay('picker');
+  const openWorkspaceCreate = () => setOverlay('create');
   const shell = {
-    layout, accountOpen, pickerOpen, onSwitch: openWorkspacePicker,
+    layout, accountOpen, pickerOpen: !!overlay && !accountOpen, hasWorkspace: !!activeWorkspace,
     onAccount: () => {
-      if (!accountOpen) {
-        openAccount(showingWorkspace || accountReturnsToWorkspace || (pickerReturn === 'workspace' && !!activeWorkspace));
-      }
+      if (!account) { onClose?.(); return; }
+      if (navigation) navigation.accountOpen = true;
+      setOverlay('account');
     },
   };
-  const pageContent = accountOpen ? account?.content(resumeWorkspace) : pickerOpen && (
+  const pageContent = accountOpen ? account?.content(() => openTab('home')) : overlay === 'create' ? (
+    <WorkspaceCreateScreen connection={connection} origin={origin} userId={userId} storageFor={storageFor}
+      onBusy={setWorkspaceCreateBusy} onCancel={back} onCreated={created => {
+        setWorkspaceCreateBusy(false);
+        choose(created.id);
+        void snapshot.refresh();
+      }} />
+  ) : pickerOpen ? (
     <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
       <View style={styles.actions}>
-        <Button title={activeWorkspace && pickerReturn === 'workspace' ? '返回工作区' : '返回账号'}
-          secondary onPress={back} />
+        <Button title="返回工作区管理" secondary onPress={back} />
       </View>
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {selected && snapshot.data && !workspace && <Text accessibilityRole="alert" style={styles.notice}>
@@ -745,7 +768,20 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
         </ActionPressable>)}
       </View>}
     </ScrollView>
+  ) : !activeWorkspace && (
+    <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
+      <ReadStatus {...snapshot} label="工作区" onRefresh={() => void snapshot.refresh()} />
+      {selected && snapshot.data && !workspace && <Text accessibilityRole="alert" style={styles.notice}>
+        当前账号无权访问，或资源已移除。
+      </Text>}
+      {snapshot.data?.length === 0 && <EmptyState>当前账号暂无可访问的工作区。</EmptyState>}
+      {emptyTab === 'administration' ? <WorkspaceManagementTiles onSwitchWorkspace={openWorkspacePicker}
+        onAddWorkspace={openWorkspaceCreate} /> : <Button title="打开工作区管理" secondary onPress={() => openTab('administration')} />}
+    </ScrollView>
   );
+  const visibleTab = activeWorkspace ? header?.tab : emptyTab;
+  const title = accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : overlay === 'create' ? '添加工作区' :
+    activeWorkspace ? header?.title ?? '主页' : emptyTab === 'administration' ? '工作区管理' : '主页';
 
   return (
     <WorkspaceFontSizeContext.Provider value={resolveFontSize}>
@@ -753,13 +789,10 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
         {account?.notice}
         {notificationDestination && header?.creating && <Text style={styles.body} accessibilityLiveRegion="polite">完成议题编辑后将打开收件箱提醒。</Text>}
         {storageError && <Text accessibilityRole="alert" style={styles.notice}>无法读取或保存上次选择的工作区。</Text>}
-        <NavigationShell navigation={shell} title={accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : header?.title ?? '工作区'}
+        <NavigationShell navigation={shell} title={title}
           workspaceName={activeWorkspace?.name} projectName={showingWorkspace ? header?.projectName : undefined}
-          tab={header?.tab} locked={header?.dispatching} onBack={back}
-          onNavigate={activeWorkspace ? (tab) => {
-            workspaceActions.current?.navigate(tab);
-            if (!showingWorkspace) resumeWorkspace();
-          } : undefined}
+          tab={visibleTab} locked={header?.dispatching || header?.createBusy || workspaceCreateBusy} onBack={back}
+          onNavigate={openTab}
           chat={showingWorkspace && (header?.tab === 'chat' || header?.tab === 'memberChat') && header.backLabel ? {
             back: <IconButton label={header.backLabel} icon={ArrowLeft} onPress={back} />,
             status: header.chat?.status, refresh: header.chat?.refresh,
@@ -767,17 +800,20 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
           } : undefined}
           leading={showingWorkspace && header?.creating ?
             <IconButton label="关闭新建议题" icon={X} onPress={back} disabled={header.createBusy} /> : undefined}
-          actions={showingWorkspace && header && <>
-            {header.canCreate && <IconButton label="新建议题" icon={Plus} disabled={header.dispatching}
+          actions={<>
+            {showingWorkspace && header?.canCreate && <IconButton label="新建议题" icon={Plus} disabled={header.dispatching}
               onPress={() => workspaceActions.current?.createIssue()} />}
-            {header.backLabel && header.tab !== 'chat' && header.tab !== 'memberChat' && <IconButton label={header.backLabel} icon={ArrowLeft}
-              disabled={header.dispatching} onPress={back} />}
+            {showingWorkspace && header?.backLabel && header.tab !== 'chat' && header.tab !== 'memberChat' && <IconButton
+              label={header.backLabel} icon={ArrowLeft} disabled={header.dispatching} onPress={back} />}
+            {(accountOpen || (showingWorkspace && visibleTab && visibleTab !== 'home' && !header?.creating && !header?.backLabel)) &&
+              <IconButton label="返回" icon={ArrowLeft} disabled={header?.dispatching} onPress={back} />}
           </>}>
           {pageContent}
-          {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope}
+          {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope} initialTab={emptyTab}
             showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader} notificationSetting={<WorkspaceNotificationSetting state={notifications} />}
             workspace={activeWorkspace} connection={connection} origin={origin} userId={userId}
             storageFor={storageFor} chatAccess={chatAccess(activeWorkspace.id)} navigation={navigation} fontScale={fontScale}
+            onSwitchWorkspace={openWorkspacePicker} onAddWorkspace={openWorkspaceCreate}
             contentWidth={usableWidth - (layout.docked ? sidebarWidth : 0)} splitWidth={splitWidth}
             invalidation={invalidation} onInvalidate={onInvalidate} />}
         </NavigationShell>
