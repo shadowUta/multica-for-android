@@ -1,6 +1,8 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, AppState, Image, Modal, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AttachmentMedia } from './AttachmentMedia';
+import { attachmentMediaKind, type AttachmentMediaKind } from './attachmentMediaFormat';
 import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type DocumentFormat, type DocumentPage, type StagedAttachment } from './auth';
 import { DocumentReader, documentFormat } from './DocumentReader';
 import { clearViewedAttachmentCache } from './attachmentFileTransport';
@@ -8,7 +10,8 @@ import { ActionPressable, Button, Text, ThemeContext } from './controls';
 import type { IssueAttachment } from './related';
 import type { WorkspaceConnection, WorkspaceScope } from './workspaces';
 
-type Preview = { text: string } | { image: string; ratio: number } | { format: DocumentFormat; page?: DocumentPage; staged: StagedAttachment };
+type Preview = { text: string } | { image: string; ratio: number } | { media: AttachmentMediaKind; handle: string }
+  | { format: DocumentFormat; page?: DocumentPage; staged: StagedAttachment };
 
 export function fileSizeLabel(size: number) {
   if (size < 1024) return size + ' B';
@@ -46,6 +49,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   const { styles } = useContext(ThemeContext);
   const { height, width, fontScale: windowScale } = useWindowDimensions();
   const stacked = width / Math.max(1, fontScale ?? windowScale) < 270;
+  const media = attachmentMediaKind(file.name, file.mime);
   const [preview, setPreview] = useState<Preview>();
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
@@ -80,7 +84,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   const permission = useRef({ verify, onAccessLost });
   permission.current = { verify, onAccessLost };
   useEffect(() => {
-    if (!memberRoomId || (!preview && !busy)) return;
+    if ((!memberRoomId && !media) || (!preview && !busy)) return;
     let live = true;
     let checking = false;
     async function check() {
@@ -113,7 +117,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
       clearInterval(timer);
       change.remove();
     };
-  }, [memberRoomId, preview, busy]);
+  }, [memberRoomId, media, preview, busy]);
 
   async function read(action: 'preview' | 'download') {
     if (!alive.current || transfer.current) return;
@@ -150,6 +154,12 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
         if (!staged.saveAs) throw new AuthError('storage');
         const saved = await staged.saveAs(mime, verifyCurrent, controller.signal);
         if (current()) setResult(saved ? '已保存到所选位置。' : '已取消保存。');
+        return;
+      }
+      if (media && staged.mediaHandle) {
+        previewFile.current = staged;
+        setPreview({ media, handle: staged.mediaHandle });
+        staged = undefined;
         return;
       }
       if (staged.localUri && file.size <= 16 * 1024 * 1024 && ['image/png', 'image/jpeg', 'image/webp'].includes(mime)) {
@@ -213,7 +223,13 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
       <Button title="下载" accessibilityLabel={'下载附件 ' + file.name} secondary disabled={disabled || busy}
         onPress={() => void read('download')} />
     </View>
-    {busy && <Button title="取消下载" secondary onPress={() => { transfer.current?.abort(); setResult('已取消下载。'); }} />}
+    {busy && <View style={styles.field}>
+      <Text style={styles.body} accessibilityLiveRegion="polite">{readingPreview.current ? '正在准备预览…' : '正在下载…'}</Text>
+      <Button title={readingPreview.current ? '取消预览' : '取消下载'} secondary onPress={() => {
+        transfer.current?.abort();
+        setResult(readingPreview.current ? '已取消预览。' : '已取消下载。');
+      }} />
+    </View>}
     {!!error && <Text style={styles.notice} accessibilityRole="alert">{error}</Text>}
     {!!result && <Text style={styles.body} accessibilityLiveRegion="polite">{result}</Text>}
     {canClear && <Button title="清理已打开的附件" secondary onPress={confirmClear} />}
@@ -222,7 +238,12 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
         <ScrollView contentContainerStyle={[styles.paneContent, styles.widePane]}>
           <View style={styles.actions}><Button title="关闭附件预览" secondary onPress={closePreview} /></View>
           <Text accessibilityRole="header" style={styles.detailTitle}>附件预览 · {file.name}</Text>
-          {'format' in preview ? <DocumentReader format={preview.format} initial={preview.page} file={preview.staged}
+          {'media' in preview ? <AttachmentMedia handle={preview.handle} kind={preview.media} height={Math.min(760, height * 0.72)}
+            onError={() => {
+              if (previewFile.current?.mediaHandle !== preview.handle) return;
+              closePreview();
+              setError('设备无法解码此媒体。可下载文件后查看。');
+            }} /> : 'format' in preview ? <DocumentReader format={preview.format} initial={preview.page} file={preview.staged}
             verify={verify} denied={() => { closePreview(); onAccessLost?.(); }} open={memberRoomId !== undefined ? undefined : () => {
               const staged = preview.staged;
               void verify().then(() => {
