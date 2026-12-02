@@ -90,7 +90,7 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
       {discard && <View style={styles.field}><Text style={styles.notice}>当前编辑有未保存的内容。</Text>
         <Button secondary title="继续编辑文档" onPress={() => setDiscard(false)} />
-        <Button title="放弃修改并返回" onPress={() => {
+        <Button danger title="放弃修改并返回" onPress={() => {
           void (journal?.write(null) ?? Promise.resolve()).then(() => {
             if (live.current) { edited.current = false; setDiscard(false); setDoc(''); }
           }, () => { if (live.current) setNotice('无法清除本机草稿，请重试。'); });
@@ -112,7 +112,7 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
                 .catch(() => { if (live.current) setNotice('本机标题草稿保存失败。'); });
             }} />
           <Button title="确认创建" disabled={!title.trim() || busy || (!!titleJournal && titleJournal !== loadedTitle)} onPress={() => void add()} />
-          <Button secondary title="取消创建" disabled={busy} onPress={() => {
+          <Button danger title="取消创建" disabled={busy} onPress={() => {
             if (!titleJournal) { setCreate(undefined); return; }
             void titleJournal.write(null).then(() => { if (live.current) setCreate(undefined); },
               () => { if (live.current) setNotice('本机标题草稿清理失败。'); });

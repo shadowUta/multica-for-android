@@ -4,9 +4,10 @@ import { AuthError } from './auth';
 import { ConfirmAction, Field, useAdminAction, type PanelHandle, type PanelProps } from './AdminForm';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { ReadingBody } from './ReadingBody';
+import { SquadMembers } from './SquadMembers';
 import { SkillResources } from './SkillResources';
 import { useRead } from './useRead';
-import { adminRequest, agentChoices, catalog, catalogItem, detail, isAdmin, manages, members, squadRoster, validatedSkillBody,
+import { adminRequest, agentChoices, catalog, catalogItem, detail, isAdmin, manages, members, validatedSkillBody,
   type CatalogItem, type CatalogKind } from './administrationApi';
 import { WriteNotice } from './WorkspaceWrite';
 import { useWorkspaceForm } from './useWorkspaceForm';
@@ -19,7 +20,7 @@ export function CatalogAdministration(props: Props) {
   const [updated, update] = useState(0);
   const [editing, edit] = useState(false);
   const inside = useRef<PanelHandle>(null);
-  const label = kind === 'squads' ? 'Squad' : 'Skill';
+  const label = kind === 'squads' ? '小队' : 'Skill';
   const read = useRead(useCallback(() => catalog({ workspace, connection, userId }, kind), [workspace, connection, userId, kind]), 60_000, invalidation + updated);
   const record = useRead(useCallback(() => detail({ workspace, connection, userId }, kind, selected!),
     [workspace, connection, userId, kind, selected]), 60_000, invalidation + updated, undefined, !!selected);
@@ -59,7 +60,7 @@ function CatalogRecord(props: RecordProps) {
   const { item, kind, editing, edit, close, reload, agents, role, userId, workspace, connection, invalidation } = props;
   const { styles } = useContext(ThemeContext);
   const squad = kind === 'squads';
-  const label = squad ? 'Squad' : 'Skill';
+  const label = squad ? '小队' : 'Skill';
   const id = item?.id;
   const version = catalogVersion(item);
   const form = useWorkspaceForm(props, 'admin.' + kind + '/' + (id ? 'edit/' + id : 'create'), {
@@ -71,8 +72,7 @@ function CatalogRecord(props: RecordProps) {
   const canManage = !item || (manages(role, item.creator, userId) && !item.archived);
   const allowedAgents = agents.filter(a => isAdmin(role) || a.callable);
   const action = useAdminAction(props, kind + ':' + id);
-  const roster = useRead(useCallback(() => squadRoster({ workspace, connection, userId }, id!), [workspace, connection, userId, id]),
-    60_000, invalidation, undefined, squad && !!id);
+  const [memberDetail, setMemberDetail] = useState(false);
   const root = '/api/' + kind;
   async function check(live: () => boolean, actor: string, expected = version) {
     if (!id) return;
@@ -108,27 +108,11 @@ function CatalogRecord(props: RecordProps) {
       if (!live() || !id) throw new AuthError('sessionChange');
       await adminRequest(props, root + '/' + id, 'DELETE');
       if (live()) close();
-      return squad ? 'Squad 已归档。' : 'Skill 已删除。';
+      return squad ? '小队已归档。' : 'Skill 已删除。';
     });
   }
-  const candidates = [
-    ...allowedAgents.map(a => ({ type: 'agent', id: a.id, name: a.name })),
-    ...props.list.filter(m => m.role !== 'guest').map(m => ({ type: 'member', id: m.user, name: m.name })),
-  ];
-  const [chosen, choose] = useState('');
-  const [job, setJob] = useState('');
-  async function updateRoster(op: 'add' | 'remove' | 'role', type: string, member: string) {
-    await action.run(async (live, actor) => {
-      await check(live, actor);
-      if (!id || !live()) throw new AuthError('sessionChange');
-      const path = root + '/' + id + '/members';
-      await adminRequest(props, path + (op === 'role' ? '/role' : ''), op === 'add' ? 'POST' : op === 'role' ? 'PATCH' : 'DELETE',
-        { member_type: type, member_id: member, ...(op === 'remove' ? {} : { role: job.trim() }) });
-      if (live()) { choose(''); setJob(''); }
-      return 'Squad 成员已更新。';
-    }, roster.refresh);
-  }
-  const selected = candidates.find(c => c.type + '/' + c.id === chosen);
+  const asMember = (m: typeof props.list[number]) => ({ type: 'member' as const, id: m.user, name: m.name });
+  const asAgent = (a: typeof agents[number]) => ({ type: 'agent' as const, id: a.id, name: a.name });
   return <View style={styles.form}>
     {editing && canManage ? <>
       <Field label={label + ' 名称'} value={name} set={name => form.change({name})} editable={form.ready && !action.busy} />
@@ -145,7 +129,7 @@ function CatalogRecord(props: RecordProps) {
       <Button title={'保存 ' + label} disabled={!form.ready || !!form.error || form.value.version !== version || action.busy || uncertainCreate || !name.trim() || (squad && !leader)} onPress={() => void save()} />
       {uncertainCreate && <Text style={styles.notice}>创建结果待核对，请返回列表并刷新。</Text>}
       {id && <Button title="取消编辑" secondary disabled={action.busy} onPress={() => edit(false)} />}
-    </> : item && <>
+    </> : item && !memberDetail && <>
       <Text style={styles.rowTitle}>{item.name}</Text>
       {!!item.description && <Text style={styles.body}>{item.description}</Text>}
       {!!item.content && <ReadingBody source={item.content} label={squad ? '团队指令' : 'Skill 正文'} />}
@@ -154,20 +138,9 @@ function CatalogRecord(props: RecordProps) {
       {canManage && <><Button title={'编辑 ' + label} secondary disabled={action.busy} onPress={() => edit(true)} />
         <ConfirmAction title={(squad ? '归档 ' : '删除 ') + label} prompt={squad ? '归档后，当前指派将转交给负责人。' : '删除这个工作区 Skill 及其内容？'} disabled={action.busy} run={() => void destroy()} /></>}
     </>}
-    {squad && id && !editing && <><ReadStatus {...roster} label="Squad 成员" onRefresh={() => void roster.refresh()} />
-      {roster.data?.map(r => <View key={r.type + r.member} style={styles.field}>
-        <Text style={styles.body}>{(r.type === 'agent' ? agents.find(a => a.id === r.member)?.name : props.list.find(m => m.user === r.member)?.name) ?? r.member}{r.role && ' · ' + r.role}</Text>
-        {canManage && !(r.type === 'agent' && item?.leader === r.member) && <>
-          <Button title="编辑分工" secondary onPress={() => { choose(r.type + '/' + r.member); setJob(r.role); }} />
-          <ConfirmAction title="移出 Squad" prompt="从此 Squad 的成员中移除此项？" disabled={action.busy} run={() => void updateRoster('remove',r.type,r.member)} /></>}
-      </View>)}
-      {canManage && roster.data && <><Text style={styles.label}>添加成员</Text><View style={styles.actions}>
-        {candidates.filter(c => !roster.data?.some(r => r.type === c.type && r.member === c.id)).map(c =>
-          <Button key={c.type+c.id} title={c.name} secondary disabled={action.busy} onPress={() => { choose(c.type + '/' + c.id); setJob(''); }} />)}</View>
-        {selected && <><Text style={styles.label}>{selected.name}</Text><Field label="成员分工" value={job} set={setJob} />
-          <Button title="保存成员分工" disabled={action.busy} onPress={() => void updateRoster(roster.data?.some(r => r.type === selected.type && r.member === selected.id)
-            ? 'role' : 'add',selected.type,selected.id)} /></>}</>}
-    </>}
+    {squad && item && !editing && <SquadMembers {...props} squad={item} onDetail={setMemberDetail}
+      people={[...agents.map(asAgent), ...props.list.map(asMember)]}
+      candidates={[...allowedAgents.map(asAgent), ...props.list.filter(m => m.role !== 'guest').map(asMember)]} />}
     <WriteNotice text={action.notice} />
   </View>;
 }

@@ -281,7 +281,7 @@ export function MemberChatComposer({
               <View style={styles.actions}>
                 <Button
                   secondary
-                  title="移除"
+                  danger title="移除"
                   accessibilityLabel={'移除附件 ' + f.name}
                   disabled={blocked}
                   onPress={() => remove(f)}

@@ -225,14 +225,14 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
     </View>
     {busy && <View style={styles.field}>
       <Text style={styles.body} accessibilityLiveRegion="polite">{readingPreview.current ? '正在准备预览…' : '正在下载…'}</Text>
-      <Button title={readingPreview.current ? '取消预览' : '取消下载'} secondary onPress={() => {
+      <Button danger title={readingPreview.current ? '取消预览' : '取消下载'} secondary onPress={() => {
         transfer.current?.abort();
         setResult(readingPreview.current ? '已取消预览。' : '已取消下载。');
       }} />
     </View>}
     {!!error && <Text style={styles.notice} accessibilityRole="alert">{error}</Text>}
     {!!result && <Text style={styles.body} accessibilityLiveRegion="polite">{result}</Text>}
-    {canClear && <Button title="清理已打开的附件" secondary onPress={confirmClear} />}
+    {canClear && <Button danger title="清理已打开的附件" secondary onPress={confirmClear} />}
     {preview && !disabled && <AttachmentPreviewFrame name={file.name} media={'media' in preview || 'image' in preview} onClose={closePreview}>
       {'media' in preview ? <AttachmentMedia handle={preview.handle} kind={preview.media}
         onError={() => {
