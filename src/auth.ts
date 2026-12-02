@@ -19,7 +19,7 @@ type Reply = {
 };
 export type Transport = (url: string, init: Options) => Promise<Reply>;
 export type StagedAttachment = {
-  open(mime: string): void; discard(): void; localUri?: string;
+  open(mime: string): void; discard(): void; localUri?: string; mediaHandle?: string;
   documentPage?(format: DocumentFormat, page: number): Promise<DocumentPage>;
   saveAs?(mime: string, verify: () => Promise<void>, signal?: AbortSignal): Promise<boolean>;
 };

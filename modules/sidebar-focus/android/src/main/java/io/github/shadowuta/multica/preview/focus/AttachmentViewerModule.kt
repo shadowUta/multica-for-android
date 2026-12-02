@@ -69,6 +69,15 @@ class AttachmentViewerModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MulticaAttachmentViewer")
 
+    View(AttachmentMediaView::class) {
+      Events("onMediaError")
+      Prop("source") { view: AttachmentMediaView, source: Map<String, String> ->
+        val file = runCatching { activeCache().stagedFile(owner, requireNotNull(source["handle"])) }.getOrNull()
+        view.setSource(file, source["kind"])
+      }
+      OnViewDestroys { view -> view.release() }
+    }
+
     OnDestroy { destroy() }
 
     Function("begin") { url: String, headers: Map<String, String> ->
