@@ -16,7 +16,7 @@ function serialize(key: string, operation: () => Promise<void>) {
   return result.finally(() => { if (writing.get(key) === result) writing.delete(key); });
 }
 
-export function useWorkspaceForm<T extends Record<string, string>>(context: Context, form: string, defaults: T) {
+export function useWorkspaceForm<T extends Record<string, string>>(context: Context, form: string, defaults: T, addedFields?: readonly (keyof T & string)[]) {
   const key = 'form.' + dispatchKey(context.origin, context.userId, context.workspace.id, form);
   const store = useMemo(() => context.storageFor(key), [context.storageFor, key]);
   const [entry, setEntry] = useState<Entry<T>>();
@@ -42,6 +42,9 @@ export function useWorkspaceForm<T extends Record<string, string>>(context: Cont
       if (!live) return;
       if (saved != null) {
         const data = object(saved), values = object(data.fields);
+        for (const name of addedFields ?? []) {
+          if (!Object.hasOwn(values, name)) values[name] = fields.current[name];
+        }
         if (data.key !== key || typeof data.version !== 'string' ||
             Object.keys(fields.current).some(name => typeof values[name] !== 'string')) throw new AuthError('storage');
         const value = { version: data.version, fields: values as T };
@@ -54,7 +57,7 @@ export function useWorkspaceForm<T extends Record<string, string>>(context: Cont
       live = false; active.current = false; listeners.delete(onCleared);
       if (!listeners.size) cleared.delete(key);
     };
-  }, [key, store, attempt]);
+  }, [key, store, attempt, addedFields]);
 
   function persist(value: Entry<T>) {
     return serialize(key, async () => {

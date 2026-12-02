@@ -9,8 +9,24 @@
         "name",
         "instructions",
         "model",
+        "thinking_level",
         "max_concurrent_tasks"
       ]
+    },
+    "deviceCatalog": {
+      "syntheticRuntime": true,
+      "catalogReadFromOSS": true,
+      "availableModels": 3,
+      "savedOnCreate": [
+        "qa-reasoning",
+        "high"
+      ],
+      "savedOnEdit": [
+        "qa-fast",
+        "low"
+      ],
+      "incompatibleEffortRefused": true,
+      "unavailableModelRefused": true
     },
     "access": {
       "ordinaryReader": true,
@@ -30,8 +46,8 @@
     }
   },
   "methodCounts": {
-    "GET": 35,
-    "POST": 5,
+    "GET": 41,
+    "POST": 10,
     "PUT": 2
   }
 }
