@@ -1,6 +1,9 @@
 import { useCallback, useContext, useState } from 'react';
 import { Keyboard, TextInput, View } from 'react-native';
-import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import Folder from 'lucide-react-native/icons/folder';
+import ListTodo from 'lucide-react-native/icons/list-todo';
+import { DirectoryCard } from './DirectoryCard';
 import { searchWorkspace, searchPageSize } from './search';
 import { useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
@@ -39,12 +42,12 @@ export function WorkspaceSearch({ workspace, connection, position, onSearch, inv
       {!results.projects.length && !results.issues.length && <EmptyState>
         {offset ? '这一页没有结果。' : '当前工作区没有匹配的项目或议题。'}
       </EmptyState>}
-      {!!results.projects.length && <View style={styles.rowGroup}>
+      {!!results.projects.length && <View style={styles.directoryCards}>
         <Text accessibilityRole="header" style={styles.issueGroupTitle}>项目</Text>
-        {results.projects.map((project) => <SearchRow key={project.id} title={project.title} caption="项目"
+        {results.projects.map((project) => <SearchRow project key={project.id} title={project.title} caption="项目"
           disabled={disabled} onPress={() => onProject(project.id)} />)}
       </View>}
-      {!!results.issues.length && <View style={styles.rowGroup}>
+      {!!results.issues.length && <View style={styles.directoryCards}>
         <Text accessibilityRole="header" style={styles.issueGroupTitle}>议题</Text>
         {results.issues.map((issue) => <SearchRow key={issue.id} title={issue.title} caption={`议题 ${issue.identifier}`}
           disabled={disabled} onPress={() => onIssue(issue.id, issue.projectId ?? null)} />)}
@@ -59,14 +62,9 @@ export function WorkspaceSearch({ workspace, connection, position, onSearch, inv
   </View>;
 }
 
-function SearchRow({ title, caption, disabled, onPress }: {
-  title: string; caption: string; disabled: boolean; onPress: () => void;
+function SearchRow({ title, caption, disabled, onPress, project }: {
+  title: string; caption: string; disabled: boolean; onPress: () => void; project?: boolean;
 }) {
-  const { styles } = useContext(ThemeContext);
-  return <ActionPressable accessibilityRole="button" accessibilityLabel={`${caption} ${title}`}
-    accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.listRow, pressed && styles.navigationPressed, disabled && styles.disabled]}>
-    <Text style={styles.rowCaption}>{caption}</Text>
-    <Text style={styles.rowTitle}>{title}</Text>
-  </ActionPressable>;
+  return <DirectoryCard icon={project ? Folder : ListTodo} title={title} caption={caption}
+    label={`${caption} ${title}`} disabled={disabled} onPress={onPress} />;
 }
