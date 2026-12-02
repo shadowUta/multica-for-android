@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import type { ComponentProps } from 'react';
 import { AppState, Keyboard, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AuthError } from '../src/auth';
+import { AuthError, makeApi, type Transport } from '../src/auth';
 import { workspaceCommentSubmit } from '../src/commentDelivery';
 import { IssueScreen } from '../src/IssueScreen';
 import type { WorkspaceConnection } from '../src/workspaces';
@@ -424,6 +424,55 @@ test('an edited direct parent at the same issue revision requires another review
   await ui.app.findByText('发送前核对未通过。议题已更新，请核对后重新预览。');
   expect(ui.request.mock.calls.filter(([path]) => path.endsWith('/comments'))).toHaveLength(0);
   expect(ui.app.getByLabelText('评论内容')).toHaveDisplayValue('Referring to the old wording');
+});
+
+test('a read-only reply keeps its exact draft and parent for explicit preview after a revision conflict', async () => {
+  const { app, issue, outcomes, press, request, workspace } = setup('member', 'readonly');
+  const content = 'Keep my reply to this discussion.';
+  const preview = ['/api/issues/issue/comments/trigger-preview', 'POST', workspace.slug, { content, parent_id: 'parent' }];
+  const original = outcomes.comment;
+  outcomes.comment = jest.fn<typeof original>(original).mockImplementationOnce(async () => {
+    issue.revision++;
+    return original();
+  });
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), content);
+  await press('查看预览');
+  expect(await app.findByText('议题已更新，请核对后重新预览。')).toBeVisible();
+  expect(app.getByLabelText('评论内容')).toHaveDisplayValue(content);
+  expect(app.queryByRole('button', { name: '确认发送' })).toBeNull();
+  expect(request.mock.calls.filter(([, method = 'GET']) => method !== 'GET')).toEqual([preview]);
+
+  await press('查看预览');
+  expect(await app.findByText('可能唤起的智能体')).toBeVisible();
+  expect(app.getByLabelText('评论内容')).toHaveDisplayValue(content);
+  expect(request.mock.calls.filter(([, method = 'GET']) => method !== 'GET')).toEqual([preview, preview]);
+});
+
+test('HTTP 426 from read-only reply preview retains the draft without attempting a comment write', async () => {
+  const { app, press, request, workspace } = setup('member', 'readonly');
+  const content = 'Keep the reply after the upgrade notice.';
+  const path = '/api/issues/issue/comments/trigger-preview';
+  const origin = 'https://fixture.example.test';
+  const transport = jest.fn<Transport>().mockResolvedValue({
+    status: 426, ok: false, text: async () => '{"error":"upgrade_required"}',
+  });
+  const api = makeApi(transport, '0.4.49');
+  const fixtureRead = request.getMockImplementation()!;
+  request.mockImplementation((path, method = 'GET', ...options) => method === 'GET'
+    ? fixtureRead(path, method, ...options)
+    : api.workspaceRequest(origin, 'fixture-session', path, method, ...options));
+
+  await press('预览回复 · Selected discussion');
+  fireEvent.changeText(await app.findByLabelText('评论内容'), content);
+  await press('查看预览');
+  expect(await app.findByText('服务拒绝了这个目标。请检查工作流或父评论是否仍可用。')).toBeVisible();
+  expect(app.getByLabelText('评论内容')).toHaveDisplayValue(content);
+  expect(app.queryByRole('button', { name: '确认发送' })).toBeNull();
+  expect(request.mock.calls.filter(([, method = 'GET']) => method !== 'GET')).toEqual([
+    [path, 'POST', workspace.slug, { content, parent_id: 'parent' }],
+  ]);
+  expect(transport.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[origin + path, 'POST']]);
 });
 
 test('a workflow change at the same issue revision cannot combine a handoff with an independent trigger preview', async () => {
