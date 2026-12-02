@@ -262,7 +262,7 @@ test.each([true, false])('attachment visibility is rechecked before inline previ
   visible = false;
   await act(async () => { finish?.(); });
   await app.findByText('当前账号无权打开，或资源已移除。');
-  expect(app.queryByText('附件预览 · fixture.dat')).toBeNull();
+  expect(app.queryByRole('button', { name: '关闭附件预览' })).toBeNull();
   expect(staged.open).not.toHaveBeenCalled();
   if (!inline) expect(staged.discard).toHaveBeenCalledTimes(1);
 });
