@@ -351,8 +351,8 @@ test('opens scoped Runtime and agent data and clears it when access is revoked',
   fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
   fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
   expect(await screen.findByText('Runner')).toBeOnTheScreen();
-  expect(screen.getByText('在线')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: 'Desktop · 在线 · Runner' }));
+  expect(screen.getByText('在线 · 绑定 1 个智能体')).toBeOnTheScreen();
+  fireEvent.press(screen.getByRole('button', { name: 'Desktop，在线 · 绑定 1 个智能体' }));
   expect(screen.getByText('Runtime ID rt-1')).toBeOnTheScreen();
   expect(fetchMock).toHaveBeenCalledWith(origin + '/api/runtimes', expect.objectContaining({
     headers: expect.objectContaining({ Authorization: 'Bearer device-token', 'X-Workspace-Slug': workspace.slug }),

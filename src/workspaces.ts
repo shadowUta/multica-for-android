@@ -17,6 +17,8 @@ export type Runtime = {
 export type Agent = {
   id: string;
   name: string;
+  description?: string;
+  archived?: boolean;
   runtimeId: string;
   callable: boolean;
 };
@@ -86,6 +88,8 @@ export function readAgent(row: Record<string, unknown>, workspace: WorkspaceScop
   return {
     id: requiredString(row.id),
     name: requiredString(row.name),
+    ...(textField(row.description).trim() ? { description: textField(row.description).trim() } : {}),
+    ...(row.archived_at ? { archived: true } : {}),
     runtimeId: row.runtime_bound === true ? textField(row.runtime_id) : '',
     callable,
   };
