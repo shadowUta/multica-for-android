@@ -59,7 +59,8 @@ export function chooseAttachmentDestination(name: string, mime: string) {
 export const attachmentUploadTransport: AttachmentUploadTransport = async (url, { headers, signal, file, target }) => {
   if (signal.aborted) throw new AuthError('sessionChange');
   const native = documents();
-  const fields: Record<string, string> = 'issueId' in target ? { issue_id: target.issueId } : { chat_session_id: target.chatSessionId };
+  const fields: Record<string, string> = 'issueId' in target ? { issue_id: target.issueId } :
+    'chatSessionId' in target ? { chat_session_id: target.chatSessionId } : {};
   const id = native.beginUpload(url, headers, file.id, fields);
   const cancel = () => native.cancelUpload(id);
   signal.addEventListener('abort', cancel, { once: true });
@@ -70,7 +71,7 @@ export const attachmentUploadTransport: AttachmentUploadTransport = async (url, 
     try {
       body = JSON.parse(text);
     } catch {
-      if (status === 200) throw new AuthError('protocol');
+      if (status === 200 || status === 201) throw new AuthError('protocol');
     }
     return { status, body };
   } catch (error) {

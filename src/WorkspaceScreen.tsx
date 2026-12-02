@@ -21,6 +21,7 @@ import { IssueDetailScroll, type ReadingPlace } from './IssueDetailScroll';
 import { IssueList, IssueScreen } from './IssueScreen';
 import type { Issue } from './issues';
 import { ChatScreen, InboxScreen, type ChatHeader } from './PersonalScreens';
+import { MemberChatScreen } from './MemberChatScreen';
 import { createChatAccess, type WorkspaceChatAccess } from './chatAccess';
 import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList } from './ProjectList';
@@ -66,6 +67,7 @@ export type WorkspaceNavigation = {
     teamCatalogY?: number;
     inboxComment?: string;
     chatSession?: string;
+    memberConversation?: string;
   };
 };
 const minimumSplitWidth = 760;
@@ -107,6 +109,7 @@ function WorkspaceHub({
   const documentNavigation = useRef<DocumentNavigation>(null);
   const automationNavigation = useRef<{ back: () => boolean }>(null);
   const adminNavigation = useRef<AdministrationHandle>(null);
+  const memberNavigation = useRef<{ back: () => boolean }>(null);
   const [personalVisited, setPersonalVisited] = useState(() => ({ inbox: tab === 'inbox', chat: tab === 'chat' }));
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
@@ -125,6 +128,12 @@ function WorkspaceHub({
   const [inboxComment, setInboxComment] = useState(restored?.inboxComment ?? '');
   const [chatHeader, setChatHeader] = useState<ChatHeader>();
   const [chatSession, setChatSession] = useState(restored?.chatSession ?? '');
+  const [memberConversation, setMemberConversation] = useState(restored?.memberConversation ?? '');
+  const [memberHeader, setMemberHeader] = useState<ChatHeader>();
+  const openMemberConversation = useCallback((id: string) => {
+    setMemberHeader(undefined);
+    setMemberConversation(id);
+  }, []);
   const [runId, setRunId] = useState(restored?.runId ?? '');
   const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
   const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
@@ -205,11 +214,11 @@ function WorkspaceHub({
       navigation.detail = {
         workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
         page, issueId, runId, search, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team,
-        listY: listOffset.current, searchY: searchOffset.current, teamCatalogY: teamCatalogY.current, inboxComment, chatSession,
+        listY: listOffset.current, searchY: searchOffset.current, teamCatalogY: teamCatalogY.current, inboxComment, chatSession, memberConversation,
       };
     }
   }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search,
-    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team, inboxComment, chatSession]);
+    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team, inboxComment, chatSession, memberConversation]);
 
   useEffect(() => {
     if (!showingWorkspace || !listVisible || listOffset.current === 0) return;
@@ -229,6 +238,10 @@ function WorkspaceHub({
     if (tab === 'docs' && documentNavigation.current?.back()) return true;
     if (tab === 'automations' && automationNavigation.current?.back()) return true;
     if (tab === 'administration' && adminNavigation.current?.back()) return true;
+    if (tab === 'memberChat') {
+      if (memberNavigation.current?.back()) return true;
+      if (memberConversation) { openMemberConversation(''); return true; }
+    }
     if (creating) {
       Keyboard.dismiss();
       setCreating(false);
@@ -269,7 +282,7 @@ function WorkspaceHub({
       listOffset.current = 0;
     } else return false;
     return true;
-  }, [dispatching, createBusy, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, chatSession]);
+  }, [dispatching, createBusy, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, chatSession, memberConversation, openMemberConversation]);
 
   function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
@@ -306,6 +319,7 @@ function WorkspaceHub({
       setIssueId('');
       setInboxComment('');
       setChatSession('');
+      openMemberConversation('');
       setRunId('');
       if (projectId) {
         setProjectId('');
@@ -399,22 +413,25 @@ function WorkspaceHub({
   const teamView = teamPage?.kind === 'runtime' ? 'runtime:' + teamPage.id :
     teamPage?.kind === 'agent' ? 'agent:' + teamPage.scope.agentId :
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
-  const chat = tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
+  const chat = tab === 'memberChat' && memberConversation && memberHeader?.id === memberConversation ? memberHeader
+    : tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
   const pageTitle = creating ? '新建议题' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
     tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
-    tab === 'chat' ? chatSession ? chat?.title ?? '会话消息' : '聊天' :
+    tab === 'memberChat' ? memberConversation ? chat?.title ?? '会话消息' : '成员聊天' :
+    tab === 'chat' ? chatSession ? chat?.title ?? '会话消息' : '智能体聊天' :
     tab === 'devices' ? teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
       teamPage ? '设备详情' : '团队' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
   const backLabel = tab === 'devices' && teamPage
     ? teamPage.kind === 'run' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
     : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
-    tab === 'inbox' ? '返回收件箱' : tab === 'chat' ? '返回会话列表' :
+    tab === 'inbox' ? '返回收件箱' : tab === 'chat' || tab === 'memberChat' ? '返回会话列表' :
     tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
   const showBack = !creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) ||
-    (!issueId && fromSearch) || (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession));
+    (!issueId && fromSearch) || (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession) ||
+    (tab === 'memberChat' && !!memberConversation));
   const projectName = project.data?.title;
   const canCreate = !creating && tab === 'issues' && listVisible && !runId && projectAvailable && !project.error;
   useImperativeHandle(ref, () => ({
@@ -526,6 +543,10 @@ function WorkspaceHub({
         {personalVisited.chat && <ChatScreen workspace={workspace} connection={connection} userId={userId}
           invalidation={invalidation} fontScale={fontScale} visible={tab === 'chat'}
           onHeader={setChatHeader} sessionId={chatSession} onOpen={setChatSession} origin={origin} storageFor={storageFor} access={chatAccess} />}
+        {tab === 'memberChat' && showingWorkspace && !creating && <MemberChatScreen ref={memberNavigation}
+          workspace={workspace} connection={connection} userId={userId} origin={origin} storageFor={storageFor}
+          invalidation={invalidation} fontScale={fontScale} conversationId={memberConversation}
+          onOpen={openMemberConversation} onHeader={setMemberHeader} />}
         {tab === 'devices' && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
@@ -734,7 +755,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
             workspaceActions.current?.navigate(tab);
             if (!showingWorkspace) resumeWorkspace();
           } : undefined}
-          chat={showingWorkspace && header?.tab === 'chat' && header.backLabel ? {
+          chat={showingWorkspace && (header?.tab === 'chat' || header?.tab === 'memberChat') && header.backLabel ? {
             back: <IconButton label={header.backLabel} icon={ArrowLeft} onPress={back} />,
             status: header.chat?.status, refresh: header.chat?.refresh,
             compact: usableWidth < 560 || fontScale > 1.4,
@@ -744,7 +765,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
           actions={showingWorkspace && header && <>
             {header.canCreate && <IconButton label="新建议题" icon={Plus} disabled={header.dispatching}
               onPress={() => workspaceActions.current?.createIssue()} />}
-            {header.backLabel && header.tab !== 'chat' && <IconButton label={header.backLabel} icon={ArrowLeft}
+            {header.backLabel && header.tab !== 'chat' && header.tab !== 'memberChat' && <IconButton label={header.backLabel} icon={ArrowLeft}
               disabled={header.dispatching} onPress={back} />}
           </>}>
           {pageContent}
