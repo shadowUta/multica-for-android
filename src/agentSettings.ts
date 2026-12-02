@@ -1,22 +1,23 @@
 import { AuthError, object } from './auth.ts';
+import { effortModel, readAgentModelCatalog, supportsServiceTier } from './agentModelCatalog.ts';
 import type { SessionStorage } from './session.ts';
 import { readPreviewMember } from './workflowPreviews.ts';
 import { assertWorkspace, pathId, readRuntime, requiredString, rows, type WorkspaceScope, type WorkspaceConnection } from './workspaces.ts';
 
 export type AgentSettingsScope = { workspace: WorkspaceScope; connection: WorkspaceConnection; userId: string };
 export type AgentSettingsFields = {
-  name: string; description: string; instructions: string; model: string; runtimeId: string; maxConcurrentTasks: number;
+  name: string; description: string; instructions: string; model: string; runtimeId: string; maxConcurrentTasks: number; thinkingLevel: string;
 };
 export type AgentInvocationTarget = { type: 'workspace' | 'member' | 'team'; id: string };
 export type AgentSettings = AgentSettingsFields & {
-  id: string; workspaceId: string; ownerId: string; updatedAt: string; canEdit: boolean; archived: boolean;
+  id: string; workspaceId: string; ownerId: string; updatedAt: string; canEdit: boolean; archived: boolean; serviceTier: string;
   systemInstructions: string; visibility: string; permissionMode: 'private' | 'public_to'; invocationTargets: AgentInvocationTarget[];
 };
 export type AgentCreationAttempt = { key: string; storage: SessionStorage; digest?: (text: string) => Promise<string> };
 export class AgentWriteUncertain extends Error {}
-const fieldNames = ['name', 'description', 'instructions', 'model', 'runtimeId', 'maxConcurrentTasks'] as const;
+const fieldNames = ['name', 'description', 'instructions', 'model', 'runtimeId', 'maxConcurrentTasks', 'thinkingLevel'] as const;
 const wire = { name: 'name', description: 'description', instructions: 'instructions', model: 'model',
-  runtimeId: 'runtime_id', maxConcurrentTasks: 'max_concurrent_tasks' };
+  runtimeId: 'runtime_id', maxConcurrentTasks: 'max_concurrent_tasks', thinkingLevel: 'thinking_level' };
 const busy = new Set<string>();
 
 function stringValue(value: unknown): string {
@@ -63,6 +64,7 @@ function parseAgent(raw: unknown, s: AgentSettingsScope, viewer: string) {
     id: pathId(row.id), workspaceId: s.workspace.id, ownerId, updatedAt: requiredString(row.updated_at),
     name: requiredString(row.name), description: stringValue(row.description), instructions: stringValue(row.instructions),
     runtimeId: row.runtime_id ? pathId(row.runtime_id) : '', model: stringValue(row.model), maxConcurrentTasks, archived,
+    thinkingLevel: stringValue(row.thinking_level ?? ''), serviceTier: stringValue(row.service_tier ?? ''),
     systemInstructions: stringValue(row.system_instructions ?? ''), visibility: requiredString(row.visibility),
     permissionMode, invocationTargets, canEdit: !archived && activeMember(viewer) && (ownerId === s.userId || ['owner', 'admin'].includes(viewer)),
   };
@@ -95,6 +97,17 @@ async function checkRuntime(s: AgentSettingsScope, id: string, agentOwnerId = s.
   if (!runtime) throw new AuthError('forbidden');
   return runtime;
 }
+async function validateModelOptions(s: AgentSettingsScope, next: AgentSettingsFields, provider: string, current: () => boolean,
+  checkModel: boolean, serviceTier = '') {
+  if ((!next.model && !next.thinkingLevel) || (!checkModel && !next.thinkingLevel && provider !== 'zcode')) return false;
+  const catalog = await readAgentModelCatalog(s, next.runtimeId, current);
+  if ((checkModel && !!next.model && !catalog.models.some(model => model.id === next.model)) ||
+      (!catalog.supported && !!next.thinkingLevel)) throw new AuthError('request');
+  const selected = effortModel(catalog, provider, next.model);
+  if (next.thinkingLevel && !selected?.levels.some(level => level.value === next.thinkingLevel)) throw new AuthError('request');
+  if (!next.thinkingLevel && provider === 'zcode' && selected?.levels.length) throw new AuthError('request');
+  return !!serviceTier && !!next.model && !!selected && !supportsServiceTier(catalog, selected, serviceTier);
+}
 function ensureCurrent(current: () => boolean) { if (!current()) throw new AuthError('sessionChange'); }
 function explicitRejection(e: unknown) {
   return e instanceof AuthError && (['forbidden', 'missing', 'signedOut', 'conflict', 'rateLimit', 'request'].includes(e.kind) ||
@@ -112,15 +125,22 @@ export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettin
   if (busy.has(lock)) throw new AuthError('conflict');
   busy.add(lock);
   try {
-    if (keys.includes('runtimeId')) await checkRuntime(s, next.runtimeId, base.ownerId);
+    const modelChanged = keys.includes('model') || keys.includes('runtimeId');
+    const hasSelection = modelChanged || keys.includes('thinkingLevel');
+    let clearTier = false;
+    if (hasSelection) {
+      const runtime = await checkRuntime(s, next.runtimeId, base.ownerId);
+      clearTier = await validateModelOptions(s, next, runtime.provider, current, modelChanged, modelChanged ? base.serviceTier : '');
+    }
     const before = await readAgentSettings(s, base.id);
     if (!before.canEdit) throw new AuthError('forbidden');
     ensureCurrent(current);
     if (keys.every(key => before[key] === next[key])) return before;
     // This upstream exposes a timestamp but no conditional PUT. Compare a fresh
     // read, and send only changed fields so unrelated edits survive the write.
-    if (before.updatedAt !== base.updatedAt || fieldNames.some(key => before[key] !== base[key])) throw new AuthError('conflict');
+    if (before.updatedAt !== base.updatedAt || before.serviceTier !== base.serviceTier || fieldNames.some(key => before[key] !== base[key])) throw new AuthError('conflict');
     const body = Object.fromEntries(keys.map(key => [wire[key], next[key]]));
+    if (clearTier) body.service_tier = '';
     try {
       const raw = object(await s.connection.request('/api/agents/' + base.id, 'PUT', s.workspace.slug, body));
       assertWorkspace(raw, s.workspace);
@@ -130,7 +150,7 @@ export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettin
     try {
       const fresh = await readAgentSettings(s, base.id);
       ensureCurrent(current);
-      if (!keys.every(key => fresh[key] === next[key])) throw new AgentWriteUncertain();
+      if (!keys.every(key => fresh[key] === next[key]) || (clearTier && fresh.serviceTier)) throw new AgentWriteUncertain();
       return fresh;
     } catch (e) { if (accessFailure(e)) throw e; throw new AgentWriteUncertain(); }
   } finally { busy.delete(lock); }
@@ -153,8 +173,8 @@ async function store(a: AgentCreationAttempt, p: Pending | null) {
   try { await a.storage.write(JSON.stringify(p)); } catch { throw new AuthError('storage'); }
 }
 export async function readAgentCreation(a: AgentCreationAttempt) { return !!(await pending(a)); }
-async function fingerprint(fields: AgentSettingsFields, a: AgentCreationAttempt) {
-  const input = JSON.stringify(fieldNames.map(key => fields[key]));
+async function fingerprint(fields: AgentSettingsFields, a: AgentCreationAttempt, legacy = false) {
+  const input = JSON.stringify(fieldNames.filter(key => !legacy || key !== 'thinkingLevel').map(key => fields[key]));
   if (a.digest) return a.digest(input);
   const { digestStringAsync, CryptoDigestAlgorithm } = await import('expo-crypto');
   return digestStringAsync(CryptoDigestAlgorithm.SHA256, input);
@@ -172,8 +192,9 @@ async function resolveCreation(s: AgentSettingsScope, a: AgentCreationAttempt, p
   if (!id) return null;
   const item = await getAgent(s, id, viewer);
   ensureCurrent(current);
-  if (item.ownerId !== s.userId || item.archived || item.name !== p.name ||
-      item.permissionMode !== 'private' || await fingerprint(item, a) !== p.fingerprint) return null;
+  if (item.ownerId !== s.userId || item.archived || item.name !== p.name || item.permissionMode !== 'private') return null;
+  if (await fingerprint(item, a) !== p.fingerprint &&
+      (item.thinkingLevel !== '' || await fingerprint(item, a, true) !== p.fingerprint)) return null;
   return item;
 }
 async function withAttempt<T>(a: AgentCreationAttempt, fn: () => Promise<T>) {
@@ -212,13 +233,14 @@ export async function dismissAgentCreation(s: AgentSettingsScope, a: AgentCreati
     await store(a, null);
   });
 }
-export async function createConfiguredAgent(s: AgentSettingsScope, fields: AgentSettingsFields, a: AgentCreationAttempt, current: () => boolean) {
+export async function createConfiguredAgent(s: AgentSettingsScope, fields: Omit<AgentSettingsFields, 'thinkingLevel'> & {thinkingLevel?: string}, a: AgentCreationAttempt, current: () => boolean) {
   return withAttempt(a, async () => {
     if (await pending(a)) throw new AgentWriteUncertain();
-    const next = checked(fields);
+    const next = checked({ ...fields, thinkingLevel: fields.thinkingLevel ?? '' });
     const runtime = await checkRuntime(s, next.runtimeId);
     // A Qoder Cloud creation also requires a provider-specific agent binding.
     if (runtime.provider === 'qoder_cloud') throw new AuthError('request');
+    if (next.model || next.thinkingLevel) await validateModelOptions(s, next, runtime.provider, current, true);
     if (await byName(s, next.name)) throw new AuthError('conflict');
     const record: Pending = { key: a.key, user: s.userId, workspace: s.workspace.id, name: next.name, fingerprint: await fingerprint(next, a) };
     ensureCurrent(current); await store(a, record);
