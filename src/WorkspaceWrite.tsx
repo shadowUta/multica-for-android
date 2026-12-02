@@ -45,7 +45,7 @@ export function useWorkspaceWrite(scope: string) {
       }
     }
   }
-  return { busy, notice, run };
+  return { busy, notice, run, clearNotice: () => setNotice('') };
 }
 
 export function WriteNotice({ text }: { text: string }) {

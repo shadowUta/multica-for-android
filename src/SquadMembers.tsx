@@ -33,6 +33,7 @@ export function SquadMembers(props: Props) {
   }
   useImperativeHandle(panelRef, () => ({ back }));
   function open(person: Person, original?: string) {
+    action.clearNotice();
     setSelection({ person, original });
     setJob(original ?? '');
     onDetail(true);
@@ -83,7 +84,7 @@ export function SquadMembers(props: Props) {
           caption={r.type === 'agent' && squad.leader === r.member ? '负责人' : r.type === 'agent' ? '智能体' : '成员'}
           onPress={() => open(person, r.role)} />;
       })}</TileGrid>
-      {canManage && <Button secondary title="添加小队成员" onPress={() => { setAdding(true); onDetail(true); }} />}
+      {canManage && <Button secondary title="添加小队成员" onPress={() => { action.clearNotice(); setAdding(true); onDetail(true); }} />}
     </>)}
     {(adding || selection) && <Button secondary title="返回小队成员" disabled={action.busy} onPress={close} />}
     <WriteNotice text={action.notice} />
