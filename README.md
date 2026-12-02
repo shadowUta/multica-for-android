@@ -25,7 +25,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 安装与测试
 
-1. 下载 0.4.50 APK，核对 SHA-256 为 `8080e7ae5dbb1d659776105ce8efd913d58675d391b45cee764aa9673db0cd70`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.50.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.50/multica-android-preview-0.4.50.apk)
+1. 下载 0.4.50 APK，核对 SHA-256 为 `1821ff938e197946e8ecd39231718a9b1e4f1499082e85b10903bb5856eba608`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.50.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.50/multica-android-preview-0.4.50.apk)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
