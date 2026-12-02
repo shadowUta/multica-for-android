@@ -20,7 +20,8 @@ function fixture() {
     runtime_config: { secret: 'Runtime credential' }, custom_env: { TOKEN: 'Sensitive' }, mcp_config: { token: 'MCP credential' },
     custom_args: ['--dangerous'], system_instructions: 'Read-only product instructions', archived_at: null,
   };
-  const real = { present: true, role: 'member', user: 'owner', offline: false, loseNextWrite: false, beforeSending: false };
+  const real = { present: true, role: 'member', user: 'owner', provider: 'codex', offline: false,
+    loseNextWrite: false, beforeSending: false, nameReserved: false };
   const writes: Record<string, unknown>[] = [];
   const routes: string[] = [];
   const connection = { request: async (path: string, method = 'GET', slug?: string, data?: Record<string, unknown>) => {
@@ -29,7 +30,7 @@ function fixture() {
     if (real.offline) throw new AuthError('network');
     if (path.endsWith('/members')) return [{ workspace_id: ws.id, user_id: real.user, role: real.role }];
     if (path === '/api/runtimes') {
-      const runtime = { workspace_id: ws.id, id: 'r', name: 'Device', provider: 'codex', owner_id: 'owner',
+      const runtime = { workspace_id: ws.id, id: 'r', name: 'Device', provider: real.provider, owner_id: 'owner',
         visibility: 'public', status: 'online' };
       return [runtime, { ...runtime, id: 'private', owner_id: 'another', visibility: 'private' }];
     }
@@ -40,6 +41,7 @@ function fixture() {
       return { ...raw };
     }
     if (real.beforeSending) { real.offline = true; throw new AuthError('network'); }
+    if (method === 'POST' && real.nameReserved) throw new AuthError('conflict');
     writes.push(data!);
     if (method === 'POST') { real.present = true; raw.permission_mode = 'private'; raw.invocation_targets = []; raw.visibility = 'private'; }
     Object.assign(raw, data);
@@ -119,4 +121,17 @@ test('an unbound agent can update ordinary properties without assigning a new ru
   const before = await readAgentSettings(f.scope(), 'a');
   assert.equal((await saveAgentSettings(f.scope(), before, {name: 'Renamed'}, yes)).name, 'Renamed');
   assert.deepEqual(f.writes, [{name: 'Renamed'}]);
+});
+
+test('a rejected duplicate name releases the creation attempt, and Qoder requires its provider binding', async () => {
+  const f = fixture();
+  f.real.present = false;
+  f.real.nameReserved = true;
+  await assert.rejects(createConfiguredAgent(f.scope(), fields, f.attempt, yes), { kind: 'conflict' });
+  assert.equal(await readAgentCreation(f.attempt), false);
+  assert.equal(f.routes.filter(route => route === 'POST /api/agents').length, 1);
+  f.real.provider = 'qoder_cloud';
+  await assert.rejects(createConfiguredAgent(f.scope(), fields, f.attempt, yes), { kind: 'request' });
+  assert.equal(await readAgentCreation(f.attempt), false);
+  assert.equal(f.routes.filter(route => route === 'POST /api/agents').length, 1);
 });

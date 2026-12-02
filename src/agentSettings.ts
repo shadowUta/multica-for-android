@@ -89,7 +89,9 @@ function checked(fields: AgentSettingsFields, changed: readonly (keyof AgentSett
   return next;
 }
 async function checkRuntime(s: AgentSettingsScope, id: string) {
-  if (!(await listAgentRuntimes(s)).some(runtime => runtime.id === id)) throw new AuthError('forbidden');
+  const runtime = (await listAgentRuntimes(s)).find(item => item.id === id);
+  if (!runtime) throw new AuthError('forbidden');
+  return runtime;
 }
 function ensureCurrent(current: () => boolean) { if (!current()) throw new AuthError('sessionChange'); }
 function explicitRejection(e: unknown) {
@@ -212,7 +214,9 @@ export async function createConfiguredAgent(s: AgentSettingsScope, fields: Agent
   return withAttempt(a, async () => {
     if (await pending(a)) throw new AgentWriteUncertain();
     const next = checked(fields);
-    await checkRuntime(s, next.runtimeId);
+    const runtime = await checkRuntime(s, next.runtimeId);
+    // A Qoder Cloud creation also requires a provider-specific agent binding.
+    if (runtime.provider === 'qoder_cloud') throw new AuthError('request');
     if (await byName(s, next.name)) throw new AuthError('conflict');
     const record: Pending = { key: a.key, user: s.userId, workspace: s.workspace.id, name: next.name, fingerprint: await fingerprint(next, a) };
     ensureCurrent(current); await store(a, record);
@@ -225,7 +229,10 @@ export async function createConfiguredAgent(s: AgentSettingsScope, fields: Agent
       record.id = pathId(raw.id);
       await store(a, record);
     } catch (error) {
-      if (explicitRejection(error) && !(error instanceof AuthError && error.kind === 'conflict')) { await store(a, null); throw error; }
+      if (explicitRejection(error)) {
+        await store(a, null);
+        throw error;
+      }
     }
     ensureCurrent(current);
     try {
