@@ -1,4 +1,3 @@
-import { requireNativeView } from 'expo';
 import { useMemo } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import type { AttachmentMediaKind } from './attachmentMediaFormat';
@@ -16,7 +15,10 @@ type NativeProps = {
 };
 
 export function AttachmentMedia({ handle, kind, height, onError }: Props) {
-  const NativeMedia = useMemo(() => requireNativeView<NativeProps>('MulticaAttachmentViewer'), []);
+  const NativeMedia = useMemo(() => {
+    const { requireNativeView } = require('expo') as typeof import('expo');
+    return requireNativeView<NativeProps>('MulticaAttachmentViewer');
+  }, []);
   const source = useMemo(() => ({ handle, kind }), [handle, kind]);
   return <NativeMedia source={source} style={{ width: '100%', height }} onMediaError={onError} />;
 }
