@@ -1,14 +1,15 @@
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import Send from 'lucide-react-native/icons/send';
-import Paperclip from 'lucide-react-native/icons/paperclip';
-import { Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, TextInput, View } from 'react-native';
+import { ChatComposerBar } from './ChatComposerBar';
 import { AuthError, type PickedAttachment } from './auth';
 import { pickAttachments, discardAttachment } from './attachmentSelection';
 import {
   ChatFileAccessUnconfirmed, chatMessageLimit, messageWithFiles, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
 } from './chatDelivery';
-import { Button, Text, ThemeContext, UiIcon } from './controls';
+import { Button, Text, ThemeContext } from './controls';
 import { useWorkspaceForm } from './useWorkspaceForm';
 import type { SessionStorage } from './session';
 
@@ -52,6 +53,7 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
   const [readError, setReadError] = useState(false);
   const [reload, setReload] = useState(0);
   const current = useRef(false);
+  const composerScroll = useRef<ScrollView>(null);
   const allowed = useRef(false);
   const running = useRef(false);
   const selection = useRef<FileDraft[]>([]);
@@ -210,7 +212,7 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
   }
 
   const sendDisabled = busy || !canSend || !form.ready || !!form.error || (!draft.trim() && !attachments.length);
-  return <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
+  return <ScrollView ref={composerScroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
     borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}
     contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: shortKeyboard ? 0 : 6, gap: 5 }}>
     {result && messages[result] && <Text accessibilityLiveRegion="polite" style={styles.body}>{messages[result]}</Text>}
@@ -251,29 +253,21 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
         {reviewFiles && !!attachments.length && <View style={styles.field}>
           <Text accessibilityRole="alert" style={styles.body}>此服务尚未确认私聊文件的访问权限。其他工作区成员可能读取这些附件。请只发送可在工作区内共享的文件。</Text>
           <View style={styles.actions}>
-            <Button title="确认发送这些文件" disabled={sendDisabled} onPress={() => void act(undefined, false, true)} />
-            <Button title="返回检查文件" secondary onPress={() => setReviewFiles(false)} />
+            <Button icon={Send} title="确认发送这些文件" disabled={sendDisabled} onPress={() => void act(undefined, false, true)} />
+            <Button icon={ChevronLeft} title="返回检查文件" secondary onPress={() => setReviewFiles(false)} />
           </View>
         </View>}
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-          {delivery.canAttach && attachments.length < 16 && <Pressable accessibilityRole="button" accessibilityLabel="选择聊天附件"
-            accessibilityState={{ disabled: busy || !canSend }} disabled={busy || !canSend}
-            style={[styles.iconButton, styles.buttonSecondary]} onPress={() => void chooseFile()}>
-            <UiIcon icon={Paperclip} color={colors.text} />
-          </Pressable>}
-          <TextInput accessibilityLabel="聊天消息" placeholder="聊天消息" placeholderTextColor={colors.muted}
+        <ChatComposerBar canAttach={delivery.canAttach && attachments.length < 16} disabled={busy || !canSend}
+          attachmentLabel="选择聊天附件" choose={chooseFile} sendLabel={busy ? '正在处理…' : '发送消息'}
+          sendDisabled={sendDisabled} busy={busy} onSend={() => void act()}
+          onToolsLayout={() => composerScroll.current?.scrollToEnd({ animated: false })}>
+          {closeTools => <TextInput accessibilityLabel="聊天消息" placeholder="聊天消息" placeholderTextColor={colors.muted}
             value={draft} editable={form.ready && !busy && canSend} maxLength={chatMessageLimit} multiline disableFullscreenUI
-            selectionColor={colors.focus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-            style={[styles.input, focused && styles.inputFocused, { flex: 1, minHeight: 48, maxHeight: 104 },
+            selectionColor={colors.focus} onFocus={() => { closeTools(); setFocused(true); }} onBlur={() => setFocused(false)}
+            style={[styles.input, focused && styles.inputFocused, { flex: 1, minWidth: 0, fontSize: 15, minHeight: 48, maxHeight: 104 },
               shortKeyboard && { height: 48, paddingVertical: 0, includeFontPadding: false }]}
-            onChangeText={(text) => form.change({text:text.replaceAll('\0', '')})} />
-          <Pressable accessibilityRole="button" accessibilityLabel={busy ? '正在处理…' : '发送消息'}
-            accessibilityState={{ disabled: sendDisabled, busy }} disabled={sendDisabled} onPress={() => void act()}
-            style={({ pressed }) => [styles.button, { width: 48, paddingHorizontal: 0, borderRadius: 12 },
-              pressed && styles.pressed, sendDisabled && styles.disabled]}>
-            <UiIcon icon={Send} color={colors.onPrimary} />
-          </Pressable>
-        </View>
+            onChangeText={(text) => form.change({text:text.replaceAll('\0', '')})} />}
+        </ChatComposerBar>
       </>}
       {!active && <Text style={styles.rowCaption}>{archived ? '此会话已归档，无法发送新消息。' : '当前会话无法发送新消息。'}</Text>}
     </>}

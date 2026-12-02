@@ -83,7 +83,8 @@ test('a two-file-only message retries just the interrupted file with its origina
   const app = render(
     <MemberChatComposer scope={context} roomId="r" canSend denied={() => {}} afterSent={afterSent} />,
   );
-  await waitFor(() => expect(app.getByRole('button', { name: '选择成员聊天附件' })).toBeEnabled());
+  await waitFor(() => expect(app.getByRole('button', { name: '展开聊天工具' })).toBeEnabled());
+  fireEvent.press(app.getByRole('button', { name: '展开聊天工具' }));
   fireEvent.press(app.getByRole('button', { name: '选择成员聊天附件' }));
   await app.findByText(first.name);
   fireEvent.press(app.getByRole('button', { name: '发送成员消息' }));
@@ -143,7 +144,8 @@ test('a completed file upload survives temporary read failure without reposting 
     <MemberChatComposer scope={context} roomId="r" canSend={canSend} denied={() => {}} afterSent={() => {}} />
   );
   const app = render(renderComposer(true));
-  await waitFor(() => expect(app.getByRole('button', { name: '选择成员聊天附件' })).toBeEnabled());
+  await waitFor(() => expect(app.getByRole('button', { name: '展开聊天工具' })).toBeEnabled());
+  fireEvent.press(app.getByRole('button', { name: '展开聊天工具' }));
   fireEvent.press(app.getByRole('button', { name: '选择成员聊天附件' }));
   await app.findByText(f.name);
   fireEvent.press(app.getByRole('button', { name: '发送成员消息' }));
@@ -185,7 +187,8 @@ test('account and conversation changes isolate unfinished text and release the p
     />
   );
   const app = render(screen('alice', 'r1'));
-  await waitFor(() => expect(app.getByRole('button', { name: '选择成员聊天附件' })).toBeEnabled());
+  await waitFor(() => expect(app.getByRole('button', { name: '展开聊天工具' })).toBeEnabled());
+  fireEvent.press(app.getByRole('button', { name: '展开聊天工具' }));
   fireEvent.changeText(app.getByLabelText('成员聊天消息'), '林杉的私人草稿');
   fireEvent.press(app.getByRole('button', { name: '选择成员聊天附件' }));
   await app.findByText(f.name);
@@ -244,7 +247,8 @@ test('the system file picker can return while private history is hidden, but sen
   const app = render(
     <MemberChatScreen {...context} conversationId="r" fontScale={2} invalidation={0} onOpen={() => {}} />,
   );
-  await waitFor(() => expect(app.getByRole('button', { name: '选择成员聊天附件' })).toBeEnabled());
+  await waitFor(() => expect(app.getByRole('button', { name: '展开聊天工具' })).toBeEnabled());
+  fireEvent.press(app.getByRole('button', { name: '展开聊天工具' }));
   fireEvent.press(app.getByRole('button', { name: '选择成员聊天附件' }));
   transition('background');
   expect(app.queryByText(room.title)).toBeNull();

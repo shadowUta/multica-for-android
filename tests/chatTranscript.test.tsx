@@ -86,7 +86,8 @@ test.each([true, false])('a temporary read error during upload keeps the verifie
     active archived={false} shortKeyboard={false} afterSent={() => {}} afterReconcile={() => {}} />;
   try {
     const app = render(view(true));
-    fireEvent.press(await app.findByRole('button', { name: '选择聊天附件' }));
+    fireEvent.press(await app.findByRole('button', { name: '展开聊天工具' }));
+    fireEvent.press(app.getByRole('button', { name: '选择聊天附件' }));
     await app.findByRole('button', { name: '移除附件' });
     fireEvent.press(app.getByRole('button', { name: '发送消息' }));
     await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
@@ -120,7 +121,8 @@ test('a multi-file retry keeps successful uploads and submits only one message',
   const app = render(<ChatComposer scope={testScope()} delivery={delivery} active archived={false} canSend shortKeyboard={false}
     afterSent={() => {}} afterReconcile={() => {}} />);
   try {
-    fireEvent.press(await app.findByRole('button', { name: '选择聊天附件' }));
+    fireEvent.press(await app.findByRole('button', { name: '展开聊天工具' }));
+    fireEvent.press(app.getByRole('button', { name: '选择聊天附件' }));
     await app.findByText('1.txt');
     fireEvent.press(app.getByRole('button', { name: '发送消息' }));
     await app.findByText(/其他工作区成员可能读取/);
@@ -128,6 +130,7 @@ test('a multi-file retry keeps successful uploads and submits only one message',
     fireEvent.press(app.getByRole('button', { name: '确认发送这些文件' }));
     await app.findByText(/1.txt 上传未确认/);
     expect(submit).not.toHaveBeenCalled();
+    fireEvent.press(app.getByRole('button', { name: '展开聊天工具' }));
     fireEvent.press(app.getByRole('button', { name: '选择聊天附件' }));
     await app.findByText('1.txt');
     fireEvent.press(app.getByRole('button', { name: '发送消息' }));
@@ -144,7 +147,8 @@ test('selecting a chat file leaves it local until send, binds the uploaded ID on
   const choose = jest.spyOn(picker, 'pickAttachments').mockResolvedValue([{ ...file, id: 'native-stage' }]);
   const discard = jest.spyOn(picker, 'discardAttachment').mockImplementation(() => {});
   try {
-    await app.findByRole('button', { name: '选择聊天附件' });
+    await app.findByRole('button', { name: '展开聊天工具' });
+    await press('展开聊天工具');
     await press('选择聊天附件');
     await app.findByRole('button', { name: '移除附件' });
     expect(upload).not.toHaveBeenCalled();

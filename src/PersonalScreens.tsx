@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Keyboard, Pressable, View } from 'react-native';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
-import { ReadingBody } from './ReadingBody';
+import { ChatMessageBody } from './ChatMessageBody';
 import { displayTime, MessageMetadata } from './MessageMetadata';
 import { AuthError } from './auth';
 import type { ChatPermission, WorkspaceChatAccess } from './chatAccess';
@@ -398,7 +398,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
         const body = displayChatBody(message);
         return <ReadingRow key={message.id} id={message.id} style={[styles.chatEntry, own && styles.chatOwnEntry]}>
           <MessageMetadata author={role} createdAt={message.createdAt} previousAt={data.messages[index - 1]?.createdAt} />
-          {!!body && <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息" source={body} />}
+          {!!body && <ChatMessageBody item={`chat:${sessionId}:${message.id}`} label="聊天消息" source={body} />}
           {message.attachments.map(file => <AttachmentActions key={file.id} file={file} connection={connection} fontScale={fontScale}
             workspace={workspace} disabled={!!error} onAccessLost={refresh} verify={async () => {
               const checked = await readPage(cursor);

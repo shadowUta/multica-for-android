@@ -1,11 +1,12 @@
 import { randomUUID } from 'expo-crypto';
-import Paperclip from 'lucide-react-native/icons/paperclip';
-import Send from 'lucide-react-native/icons/send';
+import ListChecks from 'lucide-react-native/icons/list-checks';
+import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, ScrollView, TextInput, View } from 'react-native';
 import { AuthError, type PickedAttachment } from './auth';
 import { discardAttachment, pickAttachments } from './attachmentSelection';
-import { Button, IconButton, Text, ThemeContext } from './controls';
+import { Button, Text, ThemeContext } from './controls';
+import { ChatComposerBar } from './ChatComposerBar';
 import {
   memberChatFileLimit,
   memberChatMaxFiles,
@@ -71,6 +72,7 @@ export function MemberChatComposer({
     running = useRef(false),
     restored = useRef(false);
   const transfer = useRef<AbortController>(undefined);
+  const composerScroll = useRef<ScrollView>(null);
   useLayoutEffect(() => {
     allowed.current = canSend;
   }, [canSend]);
@@ -241,6 +243,7 @@ export function MemberChatComposer({
   const tooLong = Array.from(form.value.text).length > memberChatTextLimit;
   return (
     <ScrollView
+      ref={composerScroll}
       keyboardShouldPersistTaps="handled"
       style={{
         flexGrow: 0,
@@ -266,8 +269,8 @@ export function MemberChatComposer({
         <View style={styles.field}>
           <Text style={styles.rowCaption}>上次发送结果待核对。</Text>
           <View style={styles.actions}>
-            <Button secondary title="核对发送结果" disabled={blocked} onPress={() => void reconcile()} />
-            {missingReceipt && <Button title="重试原消息" disabled={blocked} onPress={() => void send()} />}
+            <Button secondary icon={ListChecks} title="核对发送结果" disabled={blocked} onPress={() => void reconcile()} />
+            {missingReceipt && <Button icon={RotateCcw} title="重试原消息" disabled={blocked} onPress={() => void send()} />}
           </View>
         </View>
       ) : (
@@ -294,16 +297,12 @@ export function MemberChatComposer({
               每条消息最多 16,000 个字符。
             </Text>
           )}
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
-            {!!scope.connection.uploadMemberRoomFile && (
-              <IconButton
-                icon={Paperclip}
-                label="选择成员聊天附件"
-                disabled={blocked || (!!choices && choices.length >= memberChatMaxFiles && !missingFile)}
-                onPress={() => void pick()}
-              />
-            )}
-            <TextInput
+          <ChatComposerBar canAttach={!!scope.connection.uploadMemberRoomFile}
+            disabled={blocked || (!!choices && choices.length >= memberChatMaxFiles && !missingFile)}
+            attachmentLabel="选择成员聊天附件" choose={pick} sendLabel="发送成员消息" busy={busy}
+            sendDisabled={blocked || !!missingFile || tooLong || (!form.value.text.trim() && !choices?.length)}
+            onSend={() => void send()} onToolsLayout={() => composerScroll.current?.scrollToEnd({ animated: false })}>
+            {closeTools => <TextInput
               multiline
               disableFullscreenUI
               accessibilityLabel="成员聊天消息"
@@ -311,16 +310,11 @@ export function MemberChatComposer({
               placeholderTextColor={colors.muted}
               editable={!blocked}
               value={form.value.text}
+              onFocus={closeTools}
               onChangeText={(text) => form.change({ text: text.replaceAll('\0', '') })}
-              style={[styles.input, { flex: 1, minWidth: 0, minHeight: 48, maxHeight: 104 }]}
-            />
-            <IconButton
-              icon={Send}
-              label="发送成员消息"
-              disabled={blocked || !!missingFile || tooLong || (!form.value.text.trim() && !choices?.length)}
-              onPress={() => void send()}
-            />
-          </View>
+              style={[styles.input, { flex: 1, minWidth: 0, fontSize: 15, minHeight: 48, maxHeight: 104 }]}
+            />}
+          </ChatComposerBar>
         </>
       )}
     </ScrollView>
