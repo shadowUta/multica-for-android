@@ -1,10 +1,10 @@
 # Multica Android 预览
 
-当前私有预览版为 **0.4.50（versionCode 67）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.49 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.50)
+当前私有预览版为 **0.4.51（versionCode 68）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.50 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.51)
 
 ## 成员聊天服务端扩展
 
-要在 Android 预览版中启用「成员聊天」，工作区管理员需要给自托管 Multica OSS 安装配套扩展。它提供双人私信、群成员管理、消息历史和附件收发。服务端在每次读取消息、预览或下载附件时检查会话成员身份，未加入会话的工作区管理员也无法查看内容。Android 0.4.50 继续使用 0.4.47 的服务端扩展。
+要在 Android 预览版中启用「成员聊天」，工作区管理员需要给自托管 Multica OSS 安装配套扩展。它提供双人私信、群成员管理、消息历史和附件收发。服务端在每次读取消息、预览或下载附件时检查会话成员身份，未加入会话的工作区管理员也无法查看内容。Android 0.4.51 继续使用 0.4.47 的服务端扩展。
 
 部署使用固定上游源码构建服务，运行 PostgreSQL 迁移 757，再更新 API 服务。具体命令和双账号验收步骤见安装指南。[下载 0.4.47 服务端扩展](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/member-chat-server-0.4.47.zip) · [安装指南](dev/member-chat/README.md) · [Go 与 SQL 源码](dev/member-chat/overlay/server)
 
@@ -25,7 +25,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 安装与测试
 
-1. 下载 0.4.50 APK，核对 SHA-256 为 `1821ff938e197946e8ecd39231718a9b1e4f1499082e85b10903bb5856eba608`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.50.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.50/multica-android-preview-0.4.50.apk)
+1. 下载 0.4.51 APK，核对 SHA-256 为 `ee087c07dba24d9cf9a5347a491038b8ffaadf4c5fddeebc9e9f50aba1724e16`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.51.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.51/multica-android-preview-0.4.51.apk)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -39,6 +39,12 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 2. 在「工作区管理 → 切换工作区」选中目标工作区，在「运行设备」展开一行以核对目标 Runtime ID、在线状态、最近心跳和绑定智能体。从顶部菜单进入「议题」，打开一个未指派、无阻塞的测试议题，在确认区核对工作区、议题、智能体和设备后提交一次。
 3. 对含唯一无害标识的议题分别执行成功与受控失败。观察排队、领取、运行、终态和输出，核对服务端 run 的 Runtime ID，并在目标电脑的 daemon 日志找到同一 run 的领取、启动、结束记录。记录 UTC 时间及 workspace、issue、agent、run、Runtime ID。若可用另一台在线设备，核对它没有领取该 run。
 4. 分别模拟手机断网并恢复、电脑 daemon 离线、确认按钮双击、响应丢失后重开应用，以及服务端撤销工作区、Runtime 分享或智能体调用权限。检查恢复后是否出现重复 run、旧数据是否清除、未知关联或绑定变化是否标明。在隔离测试环境执行双端并发与改绑竞态，并保留脱敏的服务端任务计数。
+
+## 项目管理
+
+从侧栏进入「项目」。目录可以按名称搜索，也可以在「当前项目」与「已归档」之间切换。有创建权限的成员可点「新建项目」，填写名称、说明、负责人、状态、优先级和日期，并选择可见范围。打开项目后，「项目设置」可修改这些字段，「项目成员」可查看授权名单。私有项目仅对获授权的成员可见，有管理权限的人可以添加或移除成员。部署需要开放相应的私有项目能力。
+
+离开表单后，在同一账号和工作区重新打开可继续编辑。保存时如果项目已被其他人修改，先核对服务端的新值和自己的草稿。创建时若连接中断，可核对已有项目再决定下一步。归档会将项目移出当前目录并保留已有议题。要重新使用它，在「已归档」打开项目，进入「项目设置」并确认恢复。归档时暂停的自动化需手动启用。
 
 ## 议题、讨论与聊天
 

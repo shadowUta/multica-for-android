@@ -26,7 +26,14 @@ import { ChatScreen, InboxScreen, type ChatHeader } from './PersonalScreens';
 import { MemberChatScreen } from './MemberChatScreen';
 import { createChatAccess, type WorkspaceChatAccess } from './chatAccess';
 import { ProjectBoard, type BoardPosition } from './ProjectBoard';
-import { ProjectList } from './ProjectList';
+import { ProjectList, type ProjectFilter } from './ProjectList';
+import { ProjectManager } from './ProjectManager';
+import { ProjectPeople } from './ProjectPeople';
+import { readPreviewMember } from './workflowPreviews';
+import Settings from 'lucide-react-native/icons/settings';
+import Users from 'lucide-react-native/icons/users';
+import List from 'lucide-react-native/icons/list';
+import Columns3 from 'lucide-react-native/icons/columns-3';
 import { getProject } from './projects';
 import { useWorkspaceRealtime } from './realtime';
 import { useWorkspaceNotifications, WorkspaceNotificationSetting } from './WorkspaceNotifications';
@@ -52,6 +59,7 @@ export type WorkspaceNavigation = {
     status?: string;
     projectId?: string;
     projectOffsets?: number[];
+    projectFilter?: ProjectFilter;
     page: number;
     issueId: string;
     runId: string;
@@ -126,6 +134,13 @@ function WorkspaceHub({
   const [query, setQuery] = useState(restored?.query ?? '');
   const [status, setStatus] = useState(restored?.status ?? '');
   const [projectId, setProjectId] = useState(restored?.projectId ?? '');
+  const [projectFilter, setProjectFilter] = useState<ProjectFilter>(restored?.projectFilter ?? {query: '', archived: false});
+  const [projectPanel, setProjectPanel] = useState<'create' | 'settings' | 'members'>();
+  const [projectNotice, setProjectNotice] = useState('');
+  const [projectBusy, setProjectBusy] = useState(false);
+  const readViewer = useCallback(() => readPreviewMember(connection, workspace, userId), [connection, workspace, userId]);
+  const projectViewer = useRead(readViewer, 30_000, invalidation, undefined, tab === 'projects' || (!!projectId && tab === 'issues'));
+  const mayWriteProject = !projectViewer.error && ['owner','admin','member'].includes(projectViewer.data?.role ?? '');
   const [projectOffsets, setProjectOffsets] = useState(restored?.projectOffsets ?? [0]);
   const [page, setPage] = useState(restored?.page ?? 0);
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
@@ -217,12 +232,12 @@ function WorkspaceHub({
   useLayoutEffect(() => {
     if (navigation) {
       navigation.detail = {
-        workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets,
+        workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets, projectFilter,
         page, issueId, runId, search, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team,
         listY: listOffset.current, searchY: searchOffset.current, teamCatalogY: teamCatalogY.current, inboxComment, chatSession, memberConversation,
       };
     }
-  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, page, issueId, runId, search,
+  }, [navigation, workspace, tab, query, status, projectId, projectOffsets, projectFilter, page, issueId, runId, search,
     fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team, inboxComment, chatSession, memberConversation]);
 
   useEffect(() => {
@@ -239,7 +254,8 @@ function WorkspaceHub({
   }, [searchVisible, showingWorkspace]);
 
   const back = useCallback(() => {
-    if (dispatching || createBusy) return true;
+    if (dispatching || createBusy || projectBusy) return true;
+    if (projectPanel) { Keyboard.dismiss(); setProjectPanel(undefined); return true; }
     if (tab === 'home' && homeNavigation.current?.back()) return true;
     if (tab === 'docs' && documentNavigation.current?.back()) return true;
     if (tab === 'automations' && automationNavigation.current?.back()) return true;
@@ -289,7 +305,7 @@ function WorkspaceHub({
     } else if (tab !== 'home') setTab('home');
     else return false;
     return true;
-  }, [dispatching, createBusy, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, chatSession, memberConversation, openMemberConversation]);
+  }, [dispatching, createBusy, projectBusy, projectPanel, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, chatSession, memberConversation, openMemberConversation]);
 
   function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
@@ -312,7 +328,8 @@ function WorkspaceHub({
   }
 
   function navigate(next: WorkspaceTab) {
-    if (dispatching || createBusy) return;
+    if (dispatching || createBusy || projectBusy) return;
+    setProjectPanel(undefined); setProjectNotice('');
     if (creating) setCreating(false);
     if ((next === 'inbox' || next === 'chat') && !personalVisited[next]) {
       setPersonalVisited({ ...personalVisited, [next]: true });
@@ -426,7 +443,8 @@ function WorkspaceHub({
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const chat = tab === 'memberChat' && memberConversation && memberHeader?.id === memberConversation ? memberHeader
     : tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
-  const pageTitle = creating ? '新建议题' : tab === 'home' ? '主页' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
+  const pageTitle = projectPanel === 'create' ? '新建项目' : projectPanel === 'settings' ? '项目设置' :
+    projectPanel === 'members' ? '项目成员' : creating ? '新建议题' : tab === 'home' ? '主页' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
     tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
@@ -436,16 +454,16 @@ function WorkspaceHub({
       teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
       teamPage ? '设备详情' : '团队' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
-  const backLabel = tab === 'devices' && teamPage
+  const backLabel = projectPanel ? '返回项目' : !issueId && projectId && !fromSearch ? '返回项目目录' : tab === 'devices' && teamPage
     ? teamPage.kind === 'run' || teamPage.kind === 'agent-settings' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
     : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
     tab === 'inbox' ? '返回收件箱' : tab === 'chat' || tab === 'memberChat' ? '返回会话列表' :
     tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
-  const showBack = !creating && ((!!issueId && (!split || !!runId || !!relatedBack.length)) ||
+  const showBack = !creating && (!!projectPanel || (!!projectId && !issueId) || (!!issueId && (!split || !!runId || !!relatedBack.length)) ||
     (!issueId && fromSearch) || (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession) ||
     (tab === 'memberChat' && !!memberConversation));
   const projectName = project.data?.title;
-  const canCreate = !creating && tab === 'issues' && listVisible && !runId && projectAvailable && !project.error;
+  const canCreate = !creating && !projectPanel && !project.data?.archivedAt && tab === 'issues' && listVisible && !runId && projectAvailable && !project.error;
   useImperativeHandle(ref, () => ({
     back,
     navigate: (next) => { if (showingWorkspace || next !== tab) navigate(next); },
@@ -456,16 +474,32 @@ function WorkspaceHub({
   useLayoutEffect(() => {
     onHeader({
       scope, tab, chat, title: pageTitle, projectName, backLabel: showBack ? backLabel : undefined,
-      dispatching, creating, createBusy, canCreate,
+      dispatching, creating, createBusy: createBusy || projectBusy, canCreate,
     });
-  }, [onHeader, scope, tab, chat, pageTitle, projectName, showBack, backLabel, dispatching, creating, createBusy, canCreate]);
+  }, [onHeader, scope, tab, chat, pageTitle, projectName, showBack, backLabel, dispatching, creating, createBusy, projectBusy, canCreate]);
 
   return (
     <ReadingChoices.Provider value={readingChoices}>
+      {showingWorkspace && projectPanel === 'members' && <ProjectPeople workspace={workspace} connection={connection} userId={userId}
+        projectId={projectId} invalidation={invalidation} onBusy={setProjectBusy} />}
+      {showingWorkspace && (projectPanel === 'create' || projectPanel === 'settings') && <ProjectManager key={projectPanel + projectId}
+        workspace={workspace} connection={connection} origin={origin} userId={userId} storageFor={storageFor} invalidation={invalidation}
+        projectId={projectPanel === 'settings' ? projectId : undefined} onBusy={setProjectBusy} onBack={() => setProjectPanel(undefined)}
+        onSaved={(id, action) => {
+          setProjectPanel(undefined);
+          setProjectNotice({created: '项目已创建。', saved: '项目设置已保存。', archived: '项目已归档。', restored: '项目已恢复。'}[action]);
+          onInvalidate();
+          if (action === 'archived' || action === 'restored') {
+            setProjectId(''); setBoard(false); setProjectOffsets([0]); setFromSearch(false);
+            setProjectFilter({ query: '', archived: action === 'archived' }); setTab('projects');
+          } else if (action === 'created') {
+            setProjectOffsets([0]); setProjectFilter({ query: '', archived: false }); browseIssues(id);
+          }
+        }} />}
       {creating && <CreateIssueScreen scope={creationScope} initialProject={project.data} onCreated={showCreated} onBusy={setCreateBusy} />}
-      <View style={[styles.workspaceBody, creating || !showingWorkspace ? styles.hiddenPane : undefined]}
-        accessibilityElementsHidden={!showingWorkspace || creating}
-        importantForAccessibility={!showingWorkspace || creating ? 'no-hide-descendants' : 'auto'}>
+      <View style={[styles.workspaceBody, creating || projectPanel || !showingWorkspace ? styles.hiddenPane : undefined]}
+        accessibilityElementsHidden={!showingWorkspace || creating || !!projectPanel}
+        importantForAccessibility={!showingWorkspace || creating || projectPanel ? 'no-hide-descendants' : 'auto'}>
         {tab === 'home' && showingWorkspace && <WorkspaceHome ref={homeNavigation} workspace={workspace} origin={origin}
           userId={userId} connection={connection} storageFor={storageFor} invalidation={invalidation} navigate={navigate}
           onNotification={message => {
@@ -483,7 +517,8 @@ function WorkspaceHub({
           userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor}
           onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
-          invalidation={invalidation} onSelect={browseIssues} offsets={projectOffsets} onPage={setProjectOffsets} />}
+          notice={projectNotice} filter={projectFilter} onFilter={next => { setProjectFilter(next); setProjectNotice(''); }} onCreate={mayWriteProject ? () => setProjectPanel('create') : undefined}
+          invalidation={invalidation} onSelect={id => { setProjectNotice(''); browseIssues(id); }} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
           style={[styles.workspaceFrame, !searchVisible && styles.hiddenPane]}
           contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
@@ -513,9 +548,17 @@ function WorkspaceHub({
               }
             }}>
             {projectId !== '' && <View style={styles.field}>
+              {!!projectNotice && <Text accessibilityLiveRegion="polite" style={styles.body}>{projectNotice}</Text>}
+              {!!project.data?.archivedAt && <Text style={styles.notice}>已归档 · 恢复项目后可继续添加议题。</Text>}
+              {!!project.data?.description && <Text style={styles.body} numberOfLines={3}>{project.data.description}</Text>}
+              {project.data?.issueCount !== undefined && <Text style={styles.rowCaption}>{project.data.issueCount} 项议题{project.data.issueCount > 0 && project.data.progressPercent !== undefined ? ' · 完成 ' + project.data.progressPercent + '%' : ''}</Text>}
               <View style={styles.actions}>
-                <Button title="全部议题" secondary disabled={dispatching} onPress={() => browseIssues('')} />
-                {projectAvailable && <Button title={board ? '切换到列表' : '切换到看板'} secondary
+                {project.data && mayWriteProject && <Button title="项目设置" icon={Settings} secondary
+                  disabled={dispatching || !!project.error} onPress={() => setProjectPanel('settings')} />}
+                  {project.data && projectViewer.data && !projectViewer.error && <Button title="项目成员" icon={Users} secondary
+                  disabled={dispatching || !!project.error} onPress={() => setProjectPanel('members')} />}
+                <Button title="全部议题" icon={List} secondary disabled={dispatching} onPress={() => browseIssues('')} />
+                {projectAvailable && <Button title={board ? '切换到列表' : '切换到看板'} icon={board ? List : Columns3} secondary
                   disabled={dispatching || !!project.error}
                   onPress={() => { Keyboard.dismiss(); resetListScroll(); setBoard(!board); }} />}
               </View>
@@ -804,7 +847,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
             {showingWorkspace && header?.canCreate && <IconButton label="新建议题" icon={Plus} disabled={header.dispatching}
               onPress={() => workspaceActions.current?.createIssue()} />}
             {showingWorkspace && header?.backLabel && header.tab !== 'chat' && header.tab !== 'memberChat' && <IconButton
-              label={header.backLabel} icon={ArrowLeft} disabled={header.dispatching} onPress={back} />}
+              label={header.backLabel} icon={ArrowLeft} disabled={header.dispatching || header.createBusy} onPress={back} />}
             {(accountOpen || (showingWorkspace && visibleTab && visibleTab !== 'home' && !header?.creating && !header?.backLabel)) &&
               <IconButton label="返回" icon={ArrowLeft} disabled={header?.dispatching} onPress={back} />}
           </>}>
