@@ -1,5 +1,5 @@
-import { useContext, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Image, Modal, ScrollView, useWindowDimensions, View } from 'react-native';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Alert, AppState, Image, Modal, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { attachmentPreviewLimit, attachmentSizeLimit, AttachmentSpaceError, AuthError, type DocumentFormat, type DocumentPage, type StagedAttachment } from './auth';
 import { DocumentReader, documentFormat } from './DocumentReader';
@@ -39,9 +39,9 @@ function errorMessage(error: unknown) {
   return '无法打开或保存此文件。请检查目标位置或可用的查看应用。';
 }
 
-export function AttachmentActions({ file, connection, workspace, verify, disabled, onAccessLost, fontScale }: {
+export function AttachmentActions({ file, connection, workspace, verify, disabled, onAccessLost, fontScale, memberRoomId }: {
   file: IssueAttachment; connection: WorkspaceConnection; workspace: WorkspaceScope; verify: () => Promise<void>;
-  disabled?: boolean; onAccessLost?: () => void; fontScale?: number;
+  disabled?: boolean; onAccessLost?: () => void; fontScale?: number; memberRoomId?: string;
 }) {
   const { styles } = useContext(ThemeContext);
   const { height, width, fontScale: windowScale } = useWindowDimensions();
@@ -52,6 +52,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
   const [canClear, setCanClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const transfer = useRef<AbortController | null>(null);
+  const readingPreview = useRef(false);
   const previewFile = useRef<StagedAttachment | null>(null);
   const alive = useRef(false);
   useLayoutEffect(() => {
@@ -68,7 +69,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
       previewFile.current?.discard();
       previewFile.current = null;
     };
-  }, [disabled, connection, workspace.id, workspace.slug, file.id, file.name, file.size, file.mime]);
+  }, [disabled, connection, workspace.id, workspace.slug, memberRoomId, file.id, file.name, file.size, file.mime]);
 
   function closePreview() {
     setPreview(undefined);
@@ -76,10 +77,37 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
     previewFile.current = null;
   }
 
+  const permission = useRef({verify,onAccessLost});
+  permission.current = {verify,onAccessLost};
+  useEffect(() => {
+    if (!memberRoomId || (!preview && !busy)) return;
+    let live = true, checking = false;
+    async function check() {
+      if (checking || AppState.currentState !== 'active') return;
+      checking = true;
+      try { await permission.current.verify(); }
+      catch (cause) {
+        if (!live) return;
+        transfer.current?.abort(); closePreview(); setError(errorMessage(cause));
+        if (cause instanceof AuthError && ['missing','forbidden','signedOut','sessionChange'].includes(cause.kind)) permission.current.onAccessLost?.();
+      } finally { checking = false; }
+    }
+    const timer=setInterval(() => void check(),5_000);
+    const change=AppState.addEventListener('change',state=>{
+      if (state==='active') void check();
+      else {
+        if (readingPreview.current) transfer.current?.abort();
+        if (preview) closePreview();
+      }
+    });
+    return () => { live=false; clearInterval(timer); change.remove(); };
+  },[memberRoomId,preview,busy]);
+
   async function read(action: 'preview' | 'download') {
     if (!alive.current || transfer.current) return;
     if (file.size > attachmentSizeLimit) { setError('此文件超过 100 MiB，无法打开。'); return; }
     const controller = new AbortController();
+    readingPreview.current = action==='preview';
     transfer.current = controller;
     const current = () => alive.current && transfer.current === controller && !controller.signal.aborted;
     const verifyCurrent = async () => {
@@ -97,12 +125,14 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
       const mime = file.mime.split(';')[0].trim().toLowerCase();
       const text = mime.startsWith('text/') || mime === 'application/json';
       if (action === 'preview' && text && file.size <= attachmentPreviewLimit) {
-        const bytes = await connection.downloadAttachment(workspace.slug, file.id, file.size, controller.signal);
+        const bytes = memberRoomId === undefined ? await connection.downloadAttachment(workspace.slug, file.id, file.size, controller.signal) :
+          await connection.downloadAttachment(workspace.slug, file.id, file.size, controller.signal, memberRoomId);
         await verifyCurrent();
         setPreview({ text: new TextDecoder().decode(bytes) });
         return;
       }
-      staged = await connection.downloadAttachmentFile(workspace.slug, file.id, file.name, file.size, controller.signal);
+      staged = memberRoomId === undefined ? await connection.downloadAttachmentFile(workspace.slug, file.id, file.name, file.size, controller.signal) :
+        await connection.downloadAttachmentFile(workspace.slug, file.id, file.name, file.size, controller.signal, memberRoomId);
       await verifyCurrent();
       if (action === 'download') {
         if (!staged.saveAs) throw new AuthError('storage');
@@ -127,6 +157,10 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
         previewFile.current = staged;
         setPreview({ format, page, staged });
         staged = undefined;
+        return;
+      }
+      if (memberRoomId !== undefined) {
+        setResult('此文件无法在聊天室内预览。可下载到所选位置。');
         return;
       }
       staged.open(mime);
@@ -177,7 +211,7 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
           <View style={styles.actions}><Button title="关闭附件预览" secondary onPress={closePreview} /></View>
           <Text accessibilityRole="header" style={styles.detailTitle}>附件预览 · {file.name}</Text>
           {'format' in preview ? <DocumentReader format={preview.format} initial={preview.page} file={preview.staged}
-            verify={verify} denied={() => { closePreview(); onAccessLost?.(); }} open={() => {
+            verify={verify} denied={() => { closePreview(); onAccessLost?.(); }} open={memberRoomId !== undefined ? undefined : () => {
               const staged = preview.staged;
               void verify().then(() => {
                 if (previewFile.current !== staged || !alive.current) return;
