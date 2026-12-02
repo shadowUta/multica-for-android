@@ -94,6 +94,12 @@ test('system Back closes the service editor without applying changes and leaves 
   expect(screen.getByLabelText('邮箱验证码')).toHaveDisplayValue('');
 });
 
+async function selectNav(name: string) {
+  const menu = screen.queryByRole('button', { name: '打开导航' });
+  if (menu) fireEvent.press(menu);
+  fireEvent.press(await screen.findByRole('button', { name }));
+}
+
 async function openLogin() {
   render(<App />);
   await screen.findByRole('header', { name: '邮箱登录' });
@@ -109,11 +115,12 @@ test('can enter and verify a received code when the send response is lost', asyn
   expect(screen.getByText(/如已收到验证码.*first@example\.test/)).toBeOnTheScreen();
 
   fetchMock.mockResolvedValueOnce(reply({ token: 'test-token', user: account }))
-    .mockResolvedValueOnce(reply(account));
+    .mockResolvedValueOnce(reply(account)).mockResolvedValueOnce(reply([]));
   fireEvent.changeText(screen.getByLabelText('邮箱验证码'), '001234');
   fireEvent.press(screen.getByRole('button', { name: '验证并登录' }));
-  expect(await screen.findByText('Test Account')).toBeOnTheScreen();
-  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(await screen.findByRole('header', { name: '主页' })).toBeOnTheScreen();
+  await screen.findByText('当前账号暂无可访问的工作区。');
+  expect(screen.queryByText('Test Account')).toBeNull();
   expect(fetchMock).toHaveBeenNthCalledWith(2, origin + '/auth/verify-code',
     expect.objectContaining({ body: JSON.stringify({ email, code: '001234' }) }));
 });
@@ -125,7 +132,7 @@ test('retains the OTP input after throttling and resets the challenge when chang
   fireEvent.press(screen.getByRole('button', { name: '输入已收到的验证码' }));
   fireEvent.changeText(screen.getByLabelText('邮箱验证码'), '001234');
   fireEvent.press(screen.getByRole('button', { name: '重新发送' }));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === origin + '/auth/send-code')).toHaveLength(2));
   await waitFor(() => expect(screen.getByRole('button', { name: '修改邮箱' })).toBeEnabled());
   expect(screen.getByLabelText('邮箱验证码')).toHaveDisplayValue('001234');
 
@@ -140,7 +147,7 @@ test('retains the OTP input after throttling and resets the challenge when chang
   fireEvent.changeText(screen.getByLabelText('邮箱验证码'), '007890');
   fireEvent.press(screen.getByRole('button', { name: '验证并登录' }));
   await screen.findByText('验证码无效或已过期。请检查验证码，或重新发送。');
-  expect(fetchMock).toHaveBeenNthCalledWith(3, origin + '/auth/verify-code', expect.objectContaining({
+  expect(fetchMock).toHaveBeenCalledWith(origin + '/auth/verify-code', expect.objectContaining({
     body: JSON.stringify({ email: 'second@example.test', code: '007890' }),
   }));
 });
@@ -150,6 +157,8 @@ test('shows a native write error and keeps the account visible when logout fails
   fetchMock.mockResolvedValueOnce(reply(account));
   setItem.mockRejectedValueOnce(new Error('SecureStore commit failed'));
   render(<App />);
+  await screen.findByRole('header', { name: '主页' });
+  await selectNav('账号与设置');
   await screen.findByText('Test Account');
   expect(getItem).toHaveBeenCalledWith('multica.preview.session.v1');
 
@@ -170,22 +179,22 @@ test('keeps account navigation usable with an empty workspace directory and leav
     throw new Error('Unexpected request ' + url);
   });
   render(<App />);
-  await screen.findByRole('header', { name: '你的账号' });
-  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
-  expect(screen.getByRole('button', { name: '账号与设置', selected: true })).toBeOnTheScreen();
-  expect(screen.getByRole('button', { name: '智能体聊天' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '成员聊天' })).toBeDisabled();
-  fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
+  await screen.findByRole('header', { name: '主页' });
   await screen.findByText('当前账号暂无可访问的工作区。');
   fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
-  expect(screen.getByRole('button', { name: '切换工作区', selected: true })).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: '账号与设置' }));
+  expect(screen.getByRole('button', { name: '主页', selected: true })).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: '智能体聊天' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '成员聊天' })).toBeDisabled();
+  fireEvent.press(screen.getByRole('button', { name: '工作区管理' }));
+  expect(screen.getByRole('button', { name: '添加工作区' })).toBeEnabled();
+  fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
+  expect(screen.getByRole('header', { name: '选择工作区' })).toBeOnTheScreen();
+  await selectNav('账号与设置');
   expect(screen.getByText(account.name)).toBeOnTheScreen();
-
   fireEvent.press(screen.getByRole('button', { name: '查看工作区' }));
   await screen.findByText('当前账号暂无可访问的工作区。');
   expired = true;
-  fireEvent.press(screen.getByRole('button', { name: '刷新' }));
+  fireEvent.press(screen.getByRole('button', { name: '刷新工作区' }));
   await screen.findByRole('header', { name: '邮箱登录' });
   expect(screen.getByText('会话已失效，请重新登录。')).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: '打开导航' })).not.toBeOnTheScreen();
@@ -214,36 +223,22 @@ test('backs out from a workspace root while preserving the explicit picker and a
   });
   render(<App />);
   await screen.findByText(workspace.name);
+  expect(screen.getByRole('header', { name: '主页' })).toBeVisible();
   pressBack(false);
-  fireEvent.press(screen.getByRole('button', { name: '查看工作区' }));
-  await screen.findByRole('header', { name: '团队' });
-
-  navigate('切换工作区');
-  expect(screen.getByRole('header', { name: '选择工作区' })).toBeOnTheScreen();
+  navigate('工作区管理');
+  fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
+  expect(screen.getByRole('header', { name: '选择工作区' })).toBeVisible();
   pressBack(true);
-  expect(screen.getByRole('header', { name: '团队' })).toBeOnTheScreen();
-  const teamPane = screen.getByTestId('issue-detail-pane');
-  for (const returnToAccount of [
-    () => pressBack(true),
-    () => fireEvent.press(screen.getByRole('button', { name: '返回账号' })),
-    () => navigate('账号与设置'),
-  ]) {
-    navigate('账号与设置');
-    navigate('切换工作区');
-    expect(screen.getByRole('header', { name: '选择工作区' })).toBeOnTheScreen();
-    returnToAccount();
-    expect(screen.getByRole('header', { name: '你的账号' })).toBeOnTheScreen();
-    pressBack(true);
-    expect(screen.getByRole('header', { name: '团队' })).toBeOnTheScreen();
-    expect(screen.getByText(workspace.name)).toBeVisible();
-    expect(screen.getByTestId('issue-detail-pane')).toBe(teamPane);
-  }
-
+  expect(screen.getByRole('header', { name: '工作区管理' })).toBeVisible();
   pressBack(true);
-  expect(screen.getByRole('header', { name: '你的账号' })).toBeOnTheScreen();
+  expect(screen.getByRole('header', { name: '主页' })).toBeVisible();
+  navigate('团队');
+  navigate('账号与设置');
+  expect(screen.getByRole('header', { name: '你的账号' })).toBeVisible();
+  pressBack(true);
+  expect(screen.getByRole('header', { name: '主页' })).toBeVisible();
   pressBack(false);
-  pressBack(false);
-  expect(screen.queryByRole('header', { name: '选择工作区' })).not.toBeOnTheScreen();
+  expect(screen.queryByText(account.name)).toBeNull();
   expect(setItem).not.toHaveBeenCalled();
 });
 
@@ -276,6 +271,7 @@ test('keeps the service field mounted through directory recovery and discards th
   });
   render(<App />);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(origin + '/api/workspaces', expect.anything()));
+  await selectNav('账号与设置');
   fireEvent.press(screen.getByRole('button', { name: '更改' }));
   const field = screen.getByLabelText('Multica 服务地址');
   fireEvent(field, 'focus');
@@ -310,6 +306,8 @@ test('keeps the service field mounted through directory recovery and discards th
   fireEvent.press(screen.getByRole('button', { name: '输入已收到的验证码' }));
   fireEvent.changeText(screen.getByLabelText('邮箱验证码'), '001234');
   fireEvent.press(screen.getByRole('button', { name: '验证并登录' }));
+  await screen.findByRole('header', { name: '主页' });
+  await selectNav('账号与设置');
   await screen.findByText(otherAccount.name);
   fireEvent.press(screen.getByRole('button', { name: '更改' }));
   expect(screen.getByLabelText('Multica 服务地址')).toHaveDisplayValue(other);
@@ -327,10 +325,9 @@ test('retries saving the current workspace when the picker is reopened after a s
     return reply([]);
   });
   render(<App />);
-  fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
-  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  await screen.findByText(workspace.name);
   await screen.findByText('无法读取或保存上次选择的工作区。');
-  fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
+  await selectNav('工作区管理');
   fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
   fireEvent.press(screen.getByRole('button', { name: workspace.name }));
   await waitFor(() => expect(setItem).toHaveBeenCalledTimes(2));
@@ -339,17 +336,24 @@ test('retries saving the current workspace when the picker is reopened after a s
 });
 
 test('opens scoped Runtime and agent data and clears it when access is revoked', async () => {
-  getItem.mockResolvedValue(JSON.stringify({ origin, token: 'device-token', userId: account.id }));
+  getItem.mockImplementation(async key => key === 'multica.preview.session.v1'
+    ? JSON.stringify({ origin, token: 'device-token', userId: account.id }) : null);
   const workspace = { id: 'ws-1', slug: 'test-workspace', name: 'Test Workspace' };
   const runtime = {
     id: 'rt-1', workspace_id: workspace.id, name: 'Desktop', status: 'online', owner_id: account.id,
   };
   const agent = { id: 'a-1', workspace_id: workspace.id, name: 'Runner', runtime_id: runtime.id, runtime_bound: true };
-  fetchMock.mockResolvedValueOnce(reply(account)).mockResolvedValueOnce(reply([workspace]))
-    .mockResolvedValueOnce(reply([workspace])).mockResolvedValueOnce(reply([runtime])).mockResolvedValueOnce(reply([agent]));
+  fetchMock.mockImplementation(async url => {
+    if (url === origin + '/api/me') return reply(account);
+    if (url === origin + '/api/workspaces') return reply([workspace]);
+    if (url === origin + '/api/runtimes') return reply([runtime]);
+    if (url === origin + '/api/agents') return reply([agent]);
+    if (url === origin + '/api/inbox/unread-count') return reply({ count: 0 });
+    return reply([]);
+  });
   render(<App />);
-  fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
-  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  await screen.findByText(workspace.name);
+  await selectNav('团队');
   expect(await screen.findByText('Runner')).toBeOnTheScreen();
   expect(screen.getByText('在线 · 绑定 1 个智能体')).toBeOnTheScreen();
   fireEvent.press(screen.getByRole('button', { name: 'Desktop，在线 · 绑定 1 个智能体' }));
@@ -422,8 +426,7 @@ test('confirms a scoped dispatch once and shows the server-recorded Runtime when
     }
   });
   render(<App />);
-  fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
-  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  await screen.findByText(workspace.name);
   await waitFor(() => expect(websocket).toHaveBeenCalledWith(
     `wss://first.example.test/ws?workspace_slug=test-space&client_platform=mobile&client_os=android&client_version=${config.expo.version}`,
   ));
@@ -494,9 +497,9 @@ test('keeps the selected issue and run, search and page across viewport changes'
     userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
     onClose={() => {}} />);
   try {
-    fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+    await screen.findByText(workspace.name);
     fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
-    fireEvent.press(screen.getByRole('button', { name: '议题' }));
+    fireEvent.press(screen.getByLabelText('议题'));
     fireEvent.changeText(screen.getByLabelText('搜索议题'), 'layout');
     fireEvent.press(screen.getByRole('button', { name: '搜索' }));
     fireEvent.press(await screen.findByRole('button', { name: '下一页' }));
@@ -559,7 +562,7 @@ test('returns only sidebar focus to the menu across width, font and repeated col
     userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
     onClose={() => {}} />);
   try {
-    fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+    await screen.findByText(workspace.name);
     expect(screen.getByTestId('workspace-sidebar')).toBeOnTheScreen();
 
     ownerDocument.activeElement = inside;
@@ -592,6 +595,7 @@ test('returns only sidebar focus to the menu across width, font and repeated col
     }
     expect(menu.focus).toHaveBeenCalledTimes(4);
 
+    await selectNav('工作区管理');
     fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
     fireEvent.press(await screen.findByRole('button', { name: second.name }));
     expect(screen.getByText(second.name)).toBeOnTheScreen();
@@ -653,9 +657,8 @@ test('updates measured text and retains the Android run when native font size ch
   const emitNativeChange = () => act(() => { for (const listener of listeners) listener(); });
   let app = render(<App />);
   try {
-    fireEvent.press(await screen.findByRole('button', { name: '查看工作区' }));
-    fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
-    fireEvent.press(screen.getByRole('button', { name: '议题' }));
+    await screen.findByText(workspace.name);
+    fireEvent.press(screen.getByLabelText('议题'));
     fireEvent.changeText(screen.getByLabelText('搜索议题'), 'font');
     fireEvent.press(screen.getByRole('button', { name: '搜索' }));
     fireEvent.press(await screen.findByRole('button', { name: /FONT-1/ }));
@@ -698,7 +701,7 @@ test('updates measured text and retains the Android run when native font size ch
     expect(screen.queryByRole('header', { name: '运行状态 · 成功' })).not.toBeOnTheScreen();
     fireEvent.press(screen.getByRole('button', { name: '收起侧栏' }));
     fireEvent.press(screen.getByRole('button', { name: '展开侧栏' }));
-    fireEvent.press(screen.getByRole('button', { name: '议题' }));
+    fireEvent.press(screen.getByLabelText('议题'));
     expect(screen.getByRole('header', { name: '运行状态 · 成功' })).toBeVisible();
     expect(screen.getByTestId('issue-detail-pane')).toBe(pane);
     expect(screen.getByLabelText('搜索议题')).toHaveProp('value', 'font');
@@ -722,8 +725,8 @@ test('updates measured text and retains the Android run when native font size ch
     app.unmount();
     authenticated = { ...account, id: 'another-account', name: 'Another account' };
     app = render(<App />);
-    expect(await screen.findByText('Another account')).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: '查看工作区' })).toBeOnTheScreen();
+    expect(await screen.findByRole('header', { name: '主页' })).toBeVisible();
+    expect(screen.queryByText('Another account')).toBeNull();
     expect(screen.queryByText(issue.title)).not.toBeOnTheScreen();
   } finally {
     app.unmount();
@@ -757,9 +760,9 @@ test('groups issues by ordered workflow keys and filters the whole search on the
   render(<WorkspaceScreen connection={{ request, downloadAttachment: async () => new Uint8Array(0), downloadAttachmentFile: async () => { throw new Error('Unexpected download'); }, authenticateSocket: () => {} }}
     userId={account.id} origin={origin} storageFor={() => ({ read: async () => null, write: async () => {} })}
     onClose={() => {}} />);
-  fireEvent.press(await screen.findByRole('button', { name: workspace.name }));
+  await screen.findByText(workspace.name);
   fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
-  fireEvent.press(screen.getByRole('button', { name: '议题' }));
+  fireEvent.press(screen.getByLabelText('议题'));
   await screen.findByRole('button', { name: /FLOW-3/ });
   expect(screen.getAllByRole('header', { name: '复核' })).toHaveLength(2);
   expect(screen.getAllByRole('button', { name: /FLOW-/ }).map((item) => item.props.accessibilityLabel))

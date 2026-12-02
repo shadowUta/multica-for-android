@@ -2,14 +2,14 @@ import {
   useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
 } from 'react';
 import {
-  AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, View,
+  AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, View, type GestureResponderEvent,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import type { LucideIcon } from 'lucide-react-native';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Folder from 'lucide-react-native/icons/folder';
 import Inbox from 'lucide-react-native/icons/inbox';
-import Layers from 'lucide-react-native/icons/layers';
+import House from 'lucide-react-native/icons/house';
 import ListTodo from 'lucide-react-native/icons/list-todo';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
@@ -24,9 +24,9 @@ import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
 import Users from 'lucide-react-native/icons/users';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
-import { handOffSidebarFocus, restoreScreenReaderFocus } from './sidebarFocus';
+import { handOffSidebarFocus, restoreScreenReaderFocus, setDrawerGestureArea } from './sidebarFocus';
 
-export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'memberChat' | 'docs' | 'automations' | 'administration';
+export type WorkspaceTab = 'home' | 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'memberChat' | 'docs' | 'automations' | 'administration';
 export const sidebarWidth = 240;
 
 export function useSidebarLayout(usableWidth: number, splitWidth: number) {
@@ -50,6 +50,7 @@ const collaborationLinks = [
   { tab: 'automations', title: '自动化', icon: Workflow },
   { tab: 'administration', title: '工作区管理', icon: SlidersHorizontal },
 ] as const;
+export const workspaceDestinations = [...workLinks, ...collaborationLinks];
 
 function NavigationRow({ title, icon, selected, disabled, onPress }: {
   title: string; icon: LucideIcon; selected?: boolean; disabled?: boolean; onPress: () => void;
@@ -68,10 +69,10 @@ function NavigationRow({ title, icon, selected, disabled, onPress }: {
 
 export type ShellNavigation = {
   layout: ReturnType<typeof useSidebarLayout>;
-  onSwitch: () => void;
   onAccount: () => void;
   accountOpen: boolean;
   pickerOpen: boolean;
+  hasWorkspace: boolean;
 };
 
 export function NavigationShell({
@@ -84,12 +85,49 @@ export function NavigationShell({
   locked?: boolean; leading?: ReactNode; actions?: ReactNode; children: ReactNode;
 }) {
   const { styles } = useContext(ThemeContext);
-  const { layout: { canDock, docked, toggle }, onSwitch, onAccount, accountOpen, pickerOpen } = navigation;
+  const { layout: { canDock, docked, toggle }, onAccount, accountOpen, pickerOpen, hasWorkspace } = navigation;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [keepSidebar, setKeepSidebar] = useState(docked);
   const menuButton = useRef<View>(null);
   const sidebar = useRef<View>(null);
   const closeButton = useRef<View>(null);
+  const shellView = useRef<View>(null);
+  const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
+  const canSwipe = !locked && !docked && !drawerOpen && !leading;
+
+  useLayoutEffect(() => {
+    if (shellView.current) setDrawerGestureArea(shellView.current, canSwipe);
+    touchStart.current = undefined;
+  }, [canSwipe]);
+
+  function trackStart({ nativeEvent }: GestureResponderEvent) {
+    touchStart.current = canSwipe && nativeEvent.pageX <= 36 && nativeEvent.touches.length === 1
+      ? { x: nativeEvent.pageX, y: nativeEvent.pageY } : undefined;
+    return false;
+  }
+
+  function trackMove({ nativeEvent }: GestureResponderEvent) {
+    const start = touchStart.current;
+    if (!start || !canSwipe) return false;
+    const dx = nativeEvent.pageX - start.x;
+    const dy = Math.abs(nativeEvent.pageY - start.y);
+    if (nativeEvent.touches.length !== 1 || dx < -8 || (dy >= 10 && dy >= Math.max(0, dx))) {
+      touchStart.current = undefined;
+      return false;
+    }
+    return dx >= 16 && dx > dy * 1.6;
+  }
+
+  function openFromSwipe({ nativeEvent }: GestureResponderEvent) {
+    const start = touchStart.current;
+    touchStart.current = undefined;
+    if (!start || !canSwipe) return;
+    const dx = nativeEvent.pageX - start.x;
+    if (dx < 54 || dx <= Math.abs(nativeEvent.pageY - start.y) * 1.6) return;
+    Keyboard.dismiss();
+    if (canDock) toggle();
+    else setDrawerOpen(true);
+  }
 
   useLayoutEffect(() => {
     if (docked) {
@@ -131,13 +169,13 @@ export function NavigationShell({
 
   const renderLink = ({ tab: next, title, icon }: (typeof workLinks | typeof collaborationLinks)[number]) =>
     <NavigationRow key={next} title={title} icon={icon} selected={!accountOpen && !pickerOpen && next === tab}
-      disabled={locked || !onNavigate} onPress={() => select(() => onNavigate?.(next))} />;
+      disabled={locked || !onNavigate || (!hasWorkspace && next !== 'administration')} onPress={() => select(() => onNavigate?.(next))} />;
   const links = (
     <ScrollView contentContainerStyle={styles.drawerContent} keyboardShouldPersistTaps="handled">
       {chat?.compact && chat.refresh && <NavigationRow title="刷新消息" icon={RefreshCw}
         onPress={() => { if (chat.refresh) select(chat.refresh); }} />}
-      <NavigationRow title="切换工作区" icon={Layers} selected={pickerOpen} disabled={locked}
-        onPress={() => select(onSwitch)} />
+      <NavigationRow title="主页" icon={House} selected={!pickerOpen && !accountOpen && tab === 'home'} disabled={locked}
+        onPress={() => select(() => onNavigate?.('home'))} />
       <View style={styles.drawerGroup}>
         <Text accessibilityRole="header" style={styles.navigationGroupLabel}>工作</Text>
         {workLinks.map(renderLink)}
@@ -160,28 +198,34 @@ export function NavigationShell({
       else setDrawerOpen(true);
     }} />;
   return (
-    <View style={styles.workspaceFrame} testID="workspace-hub">
-      <View style={[styles.workspaceHeader, chat && { paddingVertical: chat.status ? 2 : 0 }]}>
-        {chat?.back ?? leading ?? menu}
-        {chat ? (
+    <View style={styles.workspaceFrame} testID="workspace-hub" ref={shellView} collapsable={false}
+      onLayout={() => { if (shellView.current) setDrawerGestureArea(shellView.current, canSwipe); }}
+      onStartShouldSetResponderCapture={trackStart} onMoveShouldSetResponderCapture={trackMove}
+      onResponderRelease={openFromSwipe} onResponderTerminate={() => { touchStart.current = undefined; }}>
+      <View style={styles.workspaceFrame} accessibilityElementsHidden={drawerOpen}
+        importantForAccessibility={drawerOpen ? 'no-hide-descendants' : 'auto'}>
+        <View style={[styles.workspaceHeader, chat && { paddingVertical: chat.status ? 2 : 0 }]}>
+          {chat?.back ?? leading ?? menu}
+          {chat ? (
+            <View style={styles.headerText}>
+              <Text accessibilityRole="header" style={styles.workspaceTitle} numberOfLines={1}>{title}</Text>
+              {chat.status && <Text style={styles.headerSubtitle} numberOfLines={1}>{chat.status}</Text>}
+            </View>
+          ) : (
           <View style={styles.headerText}>
-            <Text accessibilityRole="header" style={styles.workspaceTitle} numberOfLines={1}>{title}</Text>
-            {chat.status && <Text style={styles.headerSubtitle} numberOfLines={1}>{chat.status}</Text>}
+            <Text accessibilityRole="header" style={styles.workspaceTitle}>{title}</Text>
+            {!!context && <Text style={styles.headerSubtitle} numberOfLines={3}>{context}</Text>}
           </View>
-        ) : (
-        <View style={styles.headerText}>
-          <Text accessibilityRole="header" style={styles.workspaceTitle}>{title}</Text>
-          {!!context && <Text style={styles.headerSubtitle} numberOfLines={3}>{context}</Text>}
+          )}
+          {chat && !chat.compact && chat.refresh && <IconButton label="刷新消息" icon={RefreshCw} onPress={chat.refresh} />}
+          {chat && menu}
+          {actions}
         </View>
-        )}
-        {chat && !chat.compact && chat.refresh && <IconButton label="刷新消息" icon={RefreshCw} onPress={chat.refresh} />}
-        {chat && menu}
-        {actions}
-      </View>
-      <View style={styles.workspaceBody}>
-        {(docked || keepSidebar) && !leading && <View ref={sidebar} collapsable={false} testID="workspace-sidebar"
-          style={[styles.sidebar, { width: sidebarWidth }]}>{links}</View>}
-        {children}
+        <View style={styles.workspaceBody}>
+          {(docked || keepSidebar) && !leading && <View ref={sidebar} collapsable={false} testID="workspace-sidebar"
+            style={[styles.sidebar, { width: sidebarWidth }]}>{links}</View>}
+          {children}
+        </View>
       </View>
       <Modal testID="workspace-drawer" visible={drawerOpen && !canDock} transparent animationType="none"
         statusBarTranslucent navigationBarTranslucent onRequestClose={closeDrawer}
