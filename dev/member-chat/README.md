@@ -1,10 +1,12 @@
 # 自托管成员私信与群聊
 
-本扩展为 Multica OSS 提交 `0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f` 增加工作区成员之间的聊天。应用完整的 `member-chat.patch` 即可安装。补丁同时包含 Go 路由、服务启动逻辑、授权测试和数据库迁移。此前的智能体聊天文件授权补丁可与本补丁同时使用。
+本扩展为 Android 0.4.47 提供成员私信、群聊、消息历史和受会话权限保护的附件。适配的 Multica OSS 提交为 `0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f`。完整补丁包含 Go 路由、服务启动逻辑、授权测试和数据库迁移，可与此前的智能体聊天文件授权补丁同时使用。
+
+从私有发布页下载并解压 `member-chat-server-0.4.47.zip`，或直接使用本目录的 `member-chat.patch`。发布压缩包的 SHA-256 为 `24b75c1b132eba7199a97f2a991449e533e974e7f6dfa0c556e3c577fb1c4df9`。[下载服务端扩展](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/member-chat-server-0.4.47.zip)
 
 ## 安装
 
-在固定上游源码根目录执行。所有 API 副本应运行同一构建，并使用同一数据库。先备份数据库，确认该分支的迁移号 757 可用。
+在上述固定提交的 Multica OSS 源码根目录执行以下命令，把示例路径替换为解压后的补丁路径。先备份数据库，确认该分支的迁移号 757 可用，并在运行迁移的环境中显式设置目标实例的 `DATABASE_URL`。迁移工具会按顺序执行待应用的迁移，SQL 文件从磁盘读取。以下命令在包含 `migrations/` 的 `server/` 目录运行迁移。
 
 ```sh
 git apply --check /path/to/member-chat.patch
@@ -15,9 +17,15 @@ go build -tags oss -o ./multica-server ./cmd/server
 ./multica-migrate up
 ```
 
-用实例已有的环境配置和启动方式运行新服务。迁移使用新表保存会话、参与者、消息、提交回执以及附件二进制。因此备份和容量规划要包括 PostgreSQL。回退迁移会删除本扩展的数据，应先导出或恢复备份。
+迁移成功后，用实例已有的环境配置和启动方式，将所有 API 副本更新为新构建的 `multica-server`，并连接同一数据库。迁移使用新表保存会话、参与者、消息、提交回执以及附件二进制。因此备份和容量规划要包括 PostgreSQL。回退迁移会删除本扩展的数据，应先导出或恢复备份。
 
 `overlay/server` 保存便于审阅的 Go 和 SQL 文件。完整补丁另外修改上游的 `server/cmd/server/router.go` 与 `server/cmd/server/main.go`，分别注册路由和启动后台清理。
+
+## 上线后检查
+
+1. 用两个测试账号在 Android 0.4.47 登录同一工作区。在「成员聊天」发起私信，发送文字和一个小文件，让对方回复、预览并下载原件。
+2. 创建群聊并发送附件。用未加入的测试账号检查会话列表，再邀请它入群，确认它能看到群历史。将它移出后，确认重新打开会话和附件时已失去访问权限。
+3. 如果应用提示服务尚未提供成员聊天，核对手机连接的 HTTPS 地址、该地址后的各 API 副本版本，以及目标数据库的迁移记录。
 
 ## 成员和历史
 
