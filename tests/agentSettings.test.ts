@@ -32,7 +32,9 @@ function fixture() {
     if (path === '/api/runtimes') {
       const runtime = { workspace_id: ws.id, id: 'r', name: 'Device', provider: real.provider, owner_id: 'owner',
         visibility: 'public', status: 'online' };
-      return [runtime, { ...runtime, id: 'private', owner_id: 'another', visibility: 'private' }];
+      return [runtime, { ...runtime, id: 'private', owner_id: 'another', visibility: 'private' },
+        { ...runtime, id: 'admin-private', owner_id: 'admin', visibility: 'private' },
+        { ...runtime, id: 'admin-shared', owner_id: 'admin', visibility: 'private', shared_with: ['agent-owner'] }];
     }
     if (method === 'GET') {
       if (path === '/api/agents') return real.present ? [raw] : [];
@@ -134,4 +136,16 @@ test('a rejected duplicate name releases the creation attempt, and Qoder require
   await assert.rejects(createConfiguredAgent(f.scope(), fields, f.attempt, yes), { kind: 'request' });
   assert.equal(await readAgentCreation(f.attempt), false);
   assert.equal(f.routes.filter(route => route === 'POST /api/agents').length, 1);
+});
+
+test('an administrator can bind only private devices that also allow the agent owner', async () => {
+  const f = fixture();
+  f.raw.owner_id = 'agent-owner';
+  f.real.user = 'admin';
+  f.real.role = 'admin';
+  const base = await readAgentSettings(f.scope(), 'a');
+  assert.deepEqual((await listAgentRuntimes(f.scope(), base.ownerId)).map(item => item.id), ['r', 'admin-shared']);
+  await assert.rejects(saveAgentSettings(f.scope(), base, { runtimeId: 'admin-private' }, yes), { kind: 'forbidden' });
+  assert.equal(f.writes.length, 0);
+  assert.equal((await saveAgentSettings(f.scope(), base, { runtimeId: 'admin-shared' }, yes)).runtimeId, 'admin-shared');
 });

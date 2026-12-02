@@ -33,12 +33,14 @@ async function requireMembership(s: AgentSettingsScope) {
   if (!activeMember(viewer)) throw new AuthError('forbidden');
   return viewer;
 }
-export async function listAgentRuntimes(s: AgentSettingsScope) {
+export async function listAgentRuntimes(s: AgentSettingsScope, agentOwnerId = s.userId) {
   await requireMembership(s);
   const result = rows(await s.connection.request('/api/runtimes', 'GET', s.workspace.slug));
   return result.flatMap(raw => {
     const runtime = readRuntime(raw, s.workspace, s.userId);
-    return runtime.selectable ? [{ id: pathId(runtime.id), name: runtime.name, provider: requiredString(raw.provider) }] : [];
+    if (!runtime.selectable) return [];
+    if (raw.visibility === 'private' && agentOwnerId !== s.userId && !readRuntime(raw, s.workspace, agentOwnerId).selectable) return [];
+    return [{ id: pathId(runtime.id), name: runtime.name, provider: requiredString(raw.provider) }];
   });
 }
 function parseAgent(raw: unknown, s: AgentSettingsScope, viewer: string) {
@@ -88,8 +90,8 @@ function checked(fields: AgentSettingsFields, changed: readonly (keyof AgentSett
       (changed.includes('runtimeId') && !/^[a-zA-Z0-9_-]+$/.test(next.runtimeId))) throw new AuthError('request');
   return next;
 }
-async function checkRuntime(s: AgentSettingsScope, id: string) {
-  const runtime = (await listAgentRuntimes(s)).find(item => item.id === id);
+async function checkRuntime(s: AgentSettingsScope, id: string, agentOwnerId = s.userId) {
+  const runtime = (await listAgentRuntimes(s, agentOwnerId)).find(item => item.id === id);
   if (!runtime) throw new AuthError('forbidden');
   return runtime;
 }
@@ -110,7 +112,7 @@ export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettin
   if (busy.has(lock)) throw new AuthError('conflict');
   busy.add(lock);
   try {
-    if (keys.includes('runtimeId')) await checkRuntime(s, next.runtimeId);
+    if (keys.includes('runtimeId')) await checkRuntime(s, next.runtimeId, base.ownerId);
     const before = await readAgentSettings(s, base.id);
     if (!before.canEdit) throw new AuthError('forbidden');
     ensureCurrent(current);
