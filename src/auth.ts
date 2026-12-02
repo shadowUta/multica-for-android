@@ -26,7 +26,7 @@ export type StagedAttachment = {
 export type DocumentFormat = 'pdf' | 'docx' | 'xlsx' | 'pptx';
 export type DocumentPage = { total: number; title: string; text: string; image?: string; ratio?: number };
 export type PickedAttachment = { id: string; name: string; mime: string; size: number };
-export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string };
+export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string } | { memberRoomId: string };
 export type AttachmentUploadTransport = (url: string, options: {
   headers: Record<string, string>; signal: AbortSignal; file: PickedAttachment; target: AttachmentUploadTarget;
 }) => Promise<{ status: number; body: unknown }>;
@@ -161,11 +161,16 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       read: (reply: R) => Promise<T>;
       close?: (reply: R) => void;
       timeout: number;
-    },
+    }, memberRoomId?: string,
   ): Promise<T> {
     if (!/^[a-zA-Z0-9_-]+$/.test(id) || !/^[a-zA-Z0-9_-]+$/.test(slug) ||
         !Number.isSafeInteger(size) || size < 0 || size > attachmentSizeLimit) throw new AuthError('protocol');
-    const url = httpsOrigin(origin) + '/api/attachments/' + id + '/download';
+    if (!token) throw new AuthError('protocol');
+    if (memberRoomId !== undefined && (!operationId.test(memberRoomId) || !operationId.test(id))) {
+      throw new AuthError('protocol');
+    }
+    const url = httpsOrigin(origin) + (memberRoomId === undefined ? '/api/attachments/' + id :
+      '/api/member-chat/rooms/' + memberRoomId + '/files/' + id) + '/download';
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (signal?.aborted) throw new AuthError('sessionChange');
@@ -183,6 +188,11 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       let target: URL;
       try {
         check();
+        if (memberRoomId !== undefined && initial.status !== 200) {
+          if (initial.status >= 300 && initial.status < 400) throw new AuthError('redirect');
+          if (initial.status >= 200 && initial.status < 300) throw new AuthError('protocol');
+          throw new AuthError(httpFailure(initial.status));
+        }
         if (initial.status >= 200 && initial.status < 300) return await transfer.read(initial);
         if (![301, 302, 303, 307, 308].includes(initial.status)) throw new AuthError(httpFailure(initial.status));
         const location = initial.headers?.get('location');
@@ -232,6 +242,8 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       headers['X-Workspace-Slug'] = options.slug;
     }
     const localIssueRequest = path.startsWith('/v1/');
+    const memberChat = path.startsWith('/api/member-chat/');
+    if (memberChat && (!options.token || !options.slug)) throw new AuthError('forbidden');
     if (localIssueRequest && (!options.token || !options.slug || !allowsLocalIssueRequest(origin, path, method, options.body))) {
       throw new AuthError('forbidden');
     }
@@ -265,7 +277,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
         const taskCommand = method === 'POST' && /^\/api\/tasks\/[A-Za-z0-9_-]+\/(cancel|rerun)$/.test(path);
         if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || taskCommand ||
-             threadNotFound || commentReceipt || commentPost || keyedAutopilot || localIssueRequest || chatSubmission) &&
+             threadNotFound || commentReceipt || commentPost || keyedAutopilot || localIssueRequest || chatSubmission || memberChat) &&
             status >= 400 && status < 500) {
           let body: unknown;
           try {
@@ -304,6 +316,26 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   }
 
   return {
+    async uploadMemberRoomFile(origin: string, token: string, slug: string, roomId: string, file: PickedAttachment,
+      key: string, signal: AbortSignal) {
+      if (!uploadTransport || !token || !operationId.test(roomId) || !operationId.test(key) ||
+          !/^[a-zA-Z0-9_-]+$/.test(slug) || !file.name.trim() || !Number.isSafeInteger(file.size) ||
+          file.size < 0 || file.size > attachmentSizeLimit) throw new AuthError('request');
+      if (signal.aborted) throw new AuthError('sessionChange');
+      const url = httpsOrigin(origin) + '/api/member-chat/rooms/' + roomId + '/files';
+      const { status, body } = await uploadTransport(url, {
+        headers: {
+          ...clientHeaders(),
+          Authorization: `Bearer ${token}`,
+          'X-Workspace-Slug': slug,
+          'Idempotency-Key': key,
+        },
+        file, target: { memberRoomId: roomId }, signal,
+      });
+      if (status >= 300 && status < 400) throw new AuthError('redirect');
+      if (status !== 200 && status !== 201) throw new AuthError(status >= 200 && status < 300 ? 'protocol' : httpFailure(status));
+      return body;
+    },
     async uploadAttachment(origin: string, token: string, workspace: { id: string; slug: string }, userId: string,
       target: AttachmentTarget, file: PickedAttachment, signal: AbortSignal) {
       if (!uploadTransport || !allowsAttachmentUpload(workspace.id, target)) throw new AuthError('forbidden');
@@ -332,18 +364,18 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       return request(origin, path, method, { token, slug, body, readHeaders, idempotencyKey });
     },
     async downloadAttachment(
-      origin: string, token: string, slug: string, id: string, size: number, verifySession: () => void, signal?: AbortSignal,
+      origin: string, token: string, slug: string, id: string, size: number, verifySession: () => void, signal?: AbortSignal, memberRoomId?: string,
     ) {
       if (size > attachmentPreviewLimit) throw new AuthError('protocol');
       return download(origin, token, slug, id, size, verifySession, signal, {
         request: (url, init) => send(url, { ...init, method: 'GET' }),
         read: (reply) => readAttachmentBytes(reply, size),
         timeout: 30_000,
-      });
+      }, memberRoomId);
     },
     downloadAttachmentFile(
       origin: string, token: string, slug: string, id: string, name: string, size: number,
-      verifySession: () => void, signal?: AbortSignal,
+      verifySession: () => void, signal?: AbortSignal, memberRoomId?: string,
     ) {
       if (!fileTransport) throw new AuthError('storage');
       return download(origin, token, slug, id, size, verifySession, signal, {
@@ -351,7 +383,7 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         read: (reply) => reply.save(name, size),
         close: (reply) => reply.close(),
         timeout: 300_000,
-      });
+      }, memberRoomId);
     },
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));

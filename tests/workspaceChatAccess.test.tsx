@@ -62,7 +62,7 @@ test('a denial from a previous workspace mount hides a stale read until a fresh 
     await button(name);
   }
   async function openChat() {
-    await menu('聊天');
+    await menu('智能体聊天');
     const row = await app.findByText(title);
     await act(async () => { fireEvent.press(row); });
   }

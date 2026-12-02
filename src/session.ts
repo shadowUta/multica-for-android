@@ -135,6 +135,8 @@ export class PreviewSession {
       }
     };
     return {
+      uploadMemberRoomFile: (slug: string, roomId: string, file: PickedAttachment, key: string, signal: AbortSignal) =>
+        withSession(({origin,token}) => this.api.uploadMemberRoomFile(origin,token,slug,roomId,file,key,signal)),
       canUploadAttachment: (workspace: WorkspaceScope, target: AttachmentTarget) => {
         const session = this.saved;
         return !!session && generation === this.generation && this.current.phase === 'account' &&
@@ -149,13 +151,13 @@ export class PreviewSession {
       ) => withSession(({ origin, token }) => this.api.workspaceRequest(
         origin, token, path, method, slug, body, readHeaders, idempotencyKey,
       )),
-      downloadAttachment: (slug: string, id: string, size: number, signal?: AbortSignal) =>
-        withSession(({ origin, token }) => this.api.downloadAttachment(origin, token, slug, id, size, currentSession, signal)),
-      downloadAttachmentFile: async (slug: string, id: string, name: string, size: number, signal?: AbortSignal) => {
+      downloadAttachment: (slug: string, id: string, size: number, signal?: AbortSignal, memberRoomId?: string) =>
+        withSession(({ origin, token }) => this.api.downloadAttachment(origin, token, slug, id, size, currentSession, signal, memberRoomId)),
+      downloadAttachmentFile: async (slug: string, id: string, name: string, size: number, signal?: AbortSignal, memberRoomId?: string) => {
         let staged: StagedAttachment | undefined;
         try {
           return await withSession(async ({ origin, token }) => {
-            staged = await this.api.downloadAttachmentFile(origin, token, slug, id, name, size, currentSession, signal);
+            staged = await this.api.downloadAttachmentFile(origin, token, slug, id, name, size, currentSession, signal, memberRoomId);
             if (signal?.aborted) throw new AuthError('sessionChange');
             return staged;
           });

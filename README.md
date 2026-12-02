@@ -1,6 +1,6 @@
 # Multica Android 预览
 
-当前私有预览版为 **0.4.46（versionCode 63）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览测试签名，可覆盖升级。普通工作区协作、附件收发、锁屏通知及大字号阅读已在 Android 16 模拟器上验证。真机验收暂缓。[私有版本与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.46)
+当前私有预览版为 **0.4.47（versionCode 64）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.46 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.47)
 
 ## 新电脑开发
 
@@ -19,7 +19,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 安装与测试
 
-1. 下载 0.4.46 APK，核对 SHA-256 为 `b6ed31840f7f4bf363de05c5571d43d9309b00c109668159d8d95967b97de821`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.46.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.46/multica-android-preview-0.4.46.apk)
+1. 下载 0.4.47 APK，核对 SHA-256 为 `bb25fd40f12fb58427af0f5028b617bf28fd786a9682297f5f9df7f220b36eee`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.47.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/multica-android-preview-0.4.47.apk)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -40,7 +40,9 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 在讨论中点「写评论」或某条评论的「回复」，输入正文后预览将回复的对象及可能被唤起的智能体，再确认发送。离线或丢失响应时可以在原讨论中按原编号查回执。草稿和发送记录按服务、账号、工作区和议题隔离。
 
-从侧栏进入「聊天」选择自己的会话，或点「新建会话」选择可调用的智能体。会话支持发送文字、多个附件，以及结果不明时按原消息编号核对或重试。[聊天回执说明](docs/chat-delivery.md)
+从侧栏进入「成员聊天」可以向其他工作区成员发私信，或建群讨论。文字和附件按会话成员关系授权。群主可以增减成员，离群后会话及其附件停止对该成员开放。[成员聊天使用说明](docs/member-chat.md) · [配套服务端安装说明](dev/member-chat/README.md)
+
+从侧栏进入「智能体聊天」选择自己的会话，或点「新建会话」选择可调用的智能体。会话支持发送文字、多个附件，以及结果不明时按原消息编号核对或重试。[聊天回执说明](docs/chat-delivery.md)
 
 ## 附件收发、预览与下载
 

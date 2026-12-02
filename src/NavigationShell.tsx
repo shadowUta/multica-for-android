@@ -13,6 +13,7 @@ import Layers from 'lucide-react-native/icons/layers';
 import ListTodo from 'lucide-react-native/icons/list-todo';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
+import MessagesSquare from 'lucide-react-native/icons/messages-square';
 import PanelLeftClose from 'lucide-react-native/icons/panel-left-close';
 import PanelLeftOpen from 'lucide-react-native/icons/panel-left-open';
 import Search from 'lucide-react-native/icons/search';
@@ -25,7 +26,7 @@ import X from 'lucide-react-native/icons/x';
 import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
 import { handOffSidebarFocus, restoreScreenReaderFocus } from './sidebarFocus';
 
-export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'docs' | 'automations' | 'administration';
+export type WorkspaceTab = 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'memberChat' | 'docs' | 'automations' | 'administration';
 export const sidebarWidth = 240;
 
 export function useSidebarLayout(usableWidth: number, splitWidth: number) {
@@ -43,7 +44,8 @@ const workLinks = [
   { tab: 'inbox', title: '收件箱', icon: Inbox },
 ] as const;
 const collaborationLinks = [
-  { tab: 'chat', title: '聊天', icon: MessageSquare },
+  { tab: 'memberChat', title: '成员聊天', icon: MessagesSquare },
+  { tab: 'chat', title: '智能体聊天', icon: MessageSquare },
   { tab: 'devices', title: '团队', icon: Users },
   { tab: 'automations', title: '自动化', icon: Workflow },
   { tab: 'administration', title: '工作区管理', icon: SlidersHorizontal },
