@@ -60,7 +60,7 @@ export async function listWorkspaces(connection: WorkspaceConnection): Promise<W
   });
 }
 
-export function readRuntime(row: Record<string, unknown>, workspace: Workspace, userId: string): Runtime {
+export function readRuntime(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string): Runtime {
   assertWorkspace(row, workspace);
   return {
     id: requiredString(row.id),
