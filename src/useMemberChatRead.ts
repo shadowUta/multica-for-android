@@ -4,15 +4,20 @@ import { useRead } from './useRead';
 
 export function useMemberChatRead<T>(read: () => Promise<T>, pollMs: number, invalidation: number) {
   const generation = useRef(0);
+  const foreground = useRef(AppState.currentState === 'active');
   const [visibility, setVisibility] = useState(() => ({
-    active: AppState.currentState === 'active',
+    active: foreground.current,
     generation: 0,
   }));
   useEffect(() => {
-    const listener = AppState.addEventListener('change', (state) => {
+    function update(active: boolean) {
+      if (active === foreground.current) return;
+      foreground.current = active;
       generation.current += 1;
-      setVisibility({ active: state === 'active', generation: generation.current });
-    });
+      setVisibility({ active, generation: generation.current });
+    }
+    const listener = AppState.addEventListener('change', (state) => update(state === 'active'));
+    update(AppState.currentState === 'active');
     return () => listener.remove();
   }, []);
   const checkedRead = useCallback(async () => {
