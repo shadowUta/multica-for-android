@@ -392,12 +392,12 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
       {canGoOlder && <Button title="更早的消息" secondary disabled={snapshot.loading || !!error}
         onPress={() => changePage([...pages, next])} />}
       {data.messages.length === 0 && <Text style={styles.body}>{cursor ? '这一页暂无消息。' : '此会话暂无消息。'}</Text>}
-      {data.messages.map((message) => {
+      {data.messages.map((message, index) => {
         const own = message.role === 'user';
         const role = own ? '你' : message.role === 'assistant' ? '智能体' : message.role;
         const body = displayChatBody(message);
         return <ReadingRow key={message.id} id={message.id} style={[styles.chatEntry, own && styles.chatOwnEntry]}>
-          <MessageMetadata author={role} createdAt={message.createdAt} />
+          <MessageMetadata author={role} createdAt={message.createdAt} previousAt={data.messages[index - 1]?.createdAt} />
           {!!body && <ReadingBody item={`chat:${sessionId}:${message.id}`} label="聊天消息" source={body} />}
           {message.attachments.map(file => <AttachmentActions key={file.id} file={file} connection={connection} fontScale={fontScale}
             workspace={workspace} disabled={!!error} onAccessLost={refresh} verify={async () => {
