@@ -100,8 +100,11 @@ class AttachmentMediaView(context: Context, appContext: AppContext) : ExpoView(c
       val percent = (100 * zoom).roundToInt()
       less.isEnabled = zoom > 1f
       more.isEnabled = zoom < ImageViewport.MAX_ZOOM
-      reset.text = "复位 · $percent%"
-      reset.contentDescription = "还原图片大小，当前 $percent%"
+      val label = "复位 · $percent%"
+      if (reset.text != label || reset.contentDescription == null) {
+        reset.text = label
+        reset.contentDescription = "还原图片大小，当前 $percent%"
+      }
     }
     val target = ZoomableAttachmentImage(context, ::zoomChanged)
     less.setOnClickListener { target.zoomBy(0.5f) }
