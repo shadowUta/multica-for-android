@@ -156,7 +156,7 @@ function ProjectForm(props: ProjectManagerProps) {
       const fields = { ...values, title: values.title.trim() };
       if (!current()) return;
       const project = base
-        ? await updateManagedProject(scope, base, fields, current)
+        ? await updateManagedProject(scope, base, Object.fromEntries(changed.map(key => [key, fields[key]])), current)
         : await createManagedProject(scope, fields, attempt, current);
       return complete({ id: project.id, action }, entry);
     }, action);
