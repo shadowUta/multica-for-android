@@ -1,0 +1,55 @@
+{
+  "passed": true,
+  "workspace": "isolated synthetic fixture",
+  "checks": {
+    "direct": {
+      "pairReused": true,
+      "concurrentSendCount": 1,
+      "senderReceipt": true,
+      "peerHistory": true,
+      "orderedPages": true,
+      "priorMessages": 0
+    },
+    "file": {
+      "uploadReplay": true,
+      "metadataBound": true,
+      "originalAndDownloadedEqual": true,
+      "bytes": 288011,
+      "sha256": "f5425e42b429b56a4559026e1caba2e08e2bec3e5f9f491a96a29ce4e9adee01"
+    },
+    "group": {
+      "add": true,
+      "remove": true,
+      "leave": true,
+      "ownerTransfer": true,
+      "lastMemberClosed": true
+    }
+  },
+  "http": {
+    "200": 19,
+    "201": 5,
+    "204": 3
+  },
+  "upstream": "0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f",
+  "goVersion": "1.26.11",
+  "database": "PostgreSQL 17.12, fresh migrations through 757",
+  "productionServerSHA256": "48344283dc9866ba88d59c30b03fac04ba7ac47f0cdc2a4603cc811629413ec5",
+  "loopbackServerSHA256": "143c13f73be938fce019a4960c1e57ecc4b3cf9d4da7d2ab0e0d30feb69ea075",
+  "patchSHA256": "eb13644f0c3b8e43f5a419b7029efc5012be18fc961ae60cecfd01c03347936f",
+  "goTests": {
+    "topLevel": 4,
+    "subtests": 9,
+    "checked": [
+      "workspace and room membership",
+      "administrator outside room",
+      "role downgrade and membership removal",
+      "pending versus message-bound file access",
+      "room list and protected message, metadata and bytes routes",
+      "atomic attachment binding",
+      "quota and database chunk cleanup",
+      "cancelled and expired local staging",
+      "workspace rejoin creates a fresh direct room while the remaining member retains old history"
+    ]
+  },
+  "previousAgentChatPatchSHA256": "6e5715b8cadf47a4fb5710ab8381a4682ce3bf6560c0ac5ae097179db0bc6929"
+}
