@@ -122,8 +122,8 @@ function MemberChatDirectory({
       <ReadStatus {...rooms} label="成员会话" onRefresh={() => void rooms.refresh()} />
       {rooms.data && (
         <View style={styles.actions}>
-          <Button secondary title="发起私信" disabled={!!rooms.error} onPress={() => setCreating('direct')} />
-          <Button secondary title="新建群聊" disabled={!!rooms.error} onPress={() => setCreating('group')} />
+          <Button secondary icon={MessageCircle} title="发起私信" disabled={!!rooms.error} onPress={() => setCreating('direct')} />
+          <Button secondary icon={Users} title="新建群聊" disabled={!!rooms.error} onPress={() => setCreating('group')} />
         </View>
       )}
       {rooms.data?.length === 0 && <EmptyState>暂无成员会话。</EmptyState>}

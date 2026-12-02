@@ -1,4 +1,6 @@
 import { useContext, useState, type Ref } from 'react';
+import Check from 'lucide-react-native/icons/check';
+import X from 'lucide-react-native/icons/x';
 import { TextInput, View } from 'react-native';
 import { AuthError } from './auth';
 import { Button, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -24,8 +26,8 @@ export function ConfirmAction({ title, prompt, disabled, run }: { title: string;
   const [review, setReview] = useState(false);
   if (!review) return <Button title={title} danger disabled={disabled} onPress={() => setReview(true)} />;
   return <View style={styles.field}><Text style={styles.body}>{prompt}</Text>
-    <View style={styles.actions}><Button title={'确认' + title} danger disabled={disabled} onPress={() => { setReview(false); run(); }} />
-      <Button title="取消" secondary disabled={disabled} onPress={() => setReview(false)} /></View></View>;
+    <View style={styles.actions}><Button title={'确认' + title} icon={Check} danger disabled={disabled} onPress={() => { setReview(false); run(); }} />
+      <Button title="取消" icon={X} secondary disabled={disabled} onPress={() => setReview(false)} /></View></View>;
 }
 
 export function useAdminAction(s: PanelProps, page: string) {

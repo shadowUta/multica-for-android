@@ -1,10 +1,10 @@
 # Multica Android 预览
 
-当前私有预览版为 **0.4.49（versionCode 66）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.48 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.49)
+当前私有预览版为 **0.4.50（versionCode 67）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.49 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.50)
 
 ## 成员聊天服务端扩展
 
-要在 Android 预览版中启用「成员聊天」，工作区管理员需要给自托管 Multica OSS 安装配套扩展。它提供双人私信、群成员管理、消息历史和附件收发。服务端在每次读取消息、预览或下载附件时检查会话成员身份，未加入会话的工作区管理员也无法查看内容。Android 0.4.49 继续使用 0.4.47 的服务端扩展。
+要在 Android 预览版中启用「成员聊天」，工作区管理员需要给自托管 Multica OSS 安装配套扩展。它提供双人私信、群成员管理、消息历史和附件收发。服务端在每次读取消息、预览或下载附件时检查会话成员身份，未加入会话的工作区管理员也无法查看内容。Android 0.4.50 继续使用 0.4.47 的服务端扩展。
 
 部署使用固定上游源码构建服务，运行 PostgreSQL 迁移 757，再更新 API 服务。具体命令和双账号验收步骤见安装指南。[下载 0.4.47 服务端扩展](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/member-chat-server-0.4.47.zip) · [安装指南](dev/member-chat/README.md) · [Go 与 SQL 源码](dev/member-chat/overlay/server)
 
@@ -25,7 +25,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 安装与测试
 
-1. 下载 0.4.49 APK，核对 SHA-256 为 `497dba4b2b97a02990fb4a649f837c9354c13e253ef6a3c80b3ada4f8c16076b`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.49.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.49/multica-android-preview-0.4.49.apk)
+1. 下载 0.4.50 APK，核对 SHA-256 为 `1821ff938e197946e8ecd39231718a9b1e4f1499082e85b10903bb5856eba608`。使用 Android 文件管理器打开 APK，或执行 `adb install -r ./multica-android-preview-0.4.50.apk` 覆盖安装。[下载私有预览 APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.50/multica-android-preview-0.4.50.apk)
 2. 打开「Multica Android 预览」。首次登录时输入获授权的 Multica 部署的 HTTPS API 源地址，例如 `https://multica.example.com`。使用该部署实际提供移动 API 的域名，填写协议、主机和可选端口。
 3. 输入部署中的测试邮箱，点击「发送验证码」。如果发码响应丢失或限流，可点击「输入已收到的验证码」并使用该邮箱收到的 6 位验证码。修改邮箱后确认旧验证码输入已清空。登录成功后核对「你的账号」里的名称和邮箱。
 4. 强制停止应用后重新打开，核对是否恢复同一账号。已登录时断网再强制停止并打开，确认看到连接失败，联网后点击「重试检查」。
@@ -52,7 +52,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 ## 附件收发、预览与下载
 
-在「附件与关联」中选择议题文件，或点聊天输入框旁的回形针。一次最多选择 16 个文件，单文件上限为 100 MiB。发送后，收件人在议题或消息中点文件名即可预览，点「下载」可通过 Android 系统文件选择器保存独立副本。
+在「附件与关联」中选择议题文件，或在聊天输入框右侧点「＋」，再从下方工具栏选择「附件」。一次最多选择 16 个文件，单文件上限为 100 MiB。发送后，收件人在议题或消息中点文件名即可预览，点「下载」可通过 Android 系统文件选择器保存独立副本。
 
 点消息里的文件名可直接查看 JPEG、PNG、GIF 动图，或播放 Android 能解码的 MP4 视频。扩展名为 `.img` 的附件如果包含可解码的图片，也能直接查看。图片与 GIF 在全屏页中打开，可双指缩放、双击放大、拖动或一键复位。视频支持暂停、跳转和 0.5× 到 2× 倍速。系统返回会回到之前的消息或议题。预览时先将文件读入应用专用的临时空间，关闭预览后清理。只有点「下载」并选好位置才会保存独立副本。
 
@@ -64,7 +64,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 在「团队」点「新建智能体」，选择运行设备，填写名称、描述和工作指令。从所选运行设备提供的下拉选项中选择模型，再选择该模型支持的思考深度。也可按提供商支持的方式使用默认值，旧智能体仅编辑其他配置时保留原值。并发任务上限可设为 1 到 50。[设备模型目录与验收](dev/agent-model-catalog.md)Qoder Cloud 需要在桌面端完成专属绑定，模型由绑定的智能体管理。新建智能体的调用范围默认为私有。打开已有智能体的「智能体配置」，可以查看当前调用范围。智能体所有者、工作区所有者和管理员可以编辑常规配置，保存后应用会回读服务上的实际值。[智能体配置验收记录](dev/agent-settings-evidence.json)
 
-侧栏「文档」可浏览目录、创建和编辑文档、按原文局部替换。支持协作的部署通过短期票据连接文档服务；服务使用修订保存时，客户端保留冲突草稿供对照合并。
+固定版本的自托管 OSS 需在 API 服务设置 `FF_DOCS_V1=true` 并重启以启用文档。侧栏「文档」按文件夹和文档分行显示。点文件夹进入，点上方路径可回到任意上级。在当前目录可新建文档或文件夹，点条目右侧的「⋮」可改名、移动，或在具备权限时删除。删除文档会一并删除版本历史，文件夹清空后可删除。打开文档可以编辑正文或按原文局部替换。支持协作的部署通过短期票据连接文档服务；服务使用修订保存时，客户端保留冲突草稿供对照合并。
 
 议题详情的「议题工具」展示关联 PR 与检查结果、快捷操作及议题唤醒。侧栏「自动化」支持建立、编辑、暂停和运行 Autopilot，查阅运行历史及重放投递。「工作区管理」以两列图标卡片显示成员与角色、小队、Skill、代码集成，以及切换和添加工作区的入口。打开小队后，点成员卡可查看分工；有管理权限的账号可修改分工或确认移出成员。[隔离服务验收](dev/advanced-oss.md)
 
@@ -86,7 +86,7 @@ adb shell am start -n io.github.shadowuta.multica.preview/.MainActivity
 
 团队、项目、搜索结果和成员会话使用图标卡片。标题下方显示设备状态、项目说明或会话人数等信息。成员会话支持按成员名或群名搜索。聊天记录按本地日期显示时间，每天第一条可见消息保留完整日期，当天后续消息仅显示时分。
 
-登录后进入主页，查看当前工作区的最近收件和未读数。点「编辑快捷卡片」添加或移除常用入口，设置按账号和工作区保存在本机。从其他页面逐级返回会回到主页，账号设置可从侧栏进入。打开「工作区管理」即可切换或创建工作区。议题列表按工作区状态目录的顺序分组；工作区的自定义状态各自成组。选择「状态」可对服务端的所有匹配结果按状态筛选，筛选可和标题搜索一起使用。
+登录后进入主页，查看当前工作区的最近收件和未读数。点「编辑快捷卡片」，拖动右侧把手调整顺序，点红色减号移除入口，也可以从下方添加入口。TalkBack 用户可通过「前移」「后移」调整位置。顺序按账号和工作区保存在本机。从其他页面逐级返回会回到主页，账号设置可从侧栏进入。打开「工作区管理」即可切换或创建工作区。议题列表按工作区状态目录的顺序分组；工作区的自定义状态各自成组。选择「状态」可对服务端的所有匹配结果按状态筛选，筛选可和标题搜索一起使用。
 
 导航和常用登录操作使用 Lucide React Native 1.82.0 的按图标导入，搭配 Expo 57 指定的 react-native-svg 15.15.4。图标随 APK 打包，运行时无需联网获取。APK 的 `assets/icon-notices/` 保留 Lucide ISC、Feather MIT、SVG MIT 及相关依赖声明。 [Lucide React Native](https://lucide.dev/guide/react-native)
 

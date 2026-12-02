@@ -2,9 +2,22 @@ import { AuthError, httpsOrigin, object } from './auth.ts';
 import { assertWorkspace, requiredString, rows, type Workspace, type WorkspaceConnection } from './workspaces.ts';
 
 export type DocScope = { workspace: Workspace; connection: WorkspaceConnection };
-export type DocumentRow = { id: string; title: string; folder: string | null; revision: number };
+type DocumentMetadata = { creator?: { type: 'member' | 'agent'; id: string }; updatedAt?: string };
+export type DocumentRow = DocumentMetadata & { id: string; title: string; folder: string | null; revision: number };
 export type DocumentBody = DocumentRow & { content: string };
-type Folder = { id: string; parent: string | null; title: string };
+export type DocumentFolder = DocumentMetadata & { id: string; parent: string | null; title: string };
+export type DocumentTree = { folders: DocumentFolder[]; docs: DocumentRow[] };
+
+function metadata(row: Record<string, unknown>): DocumentMetadata {
+  const result: DocumentMetadata = {};
+  if (row.created_by_type === 'member' || row.created_by_type === 'agent') {
+    if (typeof row.created_by_id === 'string' && row.created_by_id) {
+      result.creator = { type: row.created_by_type, id: id(row.created_by_id) };
+    }
+  }
+  if (typeof row.updated_at === 'string' && row.updated_at) result.updatedAt = row.updated_at;
+  return result;
+}
 
 function id(value: unknown) {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(value)) throw new AuthError('protocol');
@@ -17,7 +30,8 @@ function title(value: unknown) {
 function readSummary(scope: DocScope, row: Record<string, unknown>): DocumentRow {
   assertWorkspace(row, scope.workspace);
   if (typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision <= 0) throw new AuthError('protocol');
-  return { id: id(row.id), title: title(row.title), folder: row.folder_id === null ? null : id(row.folder_id), revision: row.revision };
+  return { id: id(row.id), title: title(row.title), folder: row.folder_id === null ? null : id(row.folder_id),
+    revision: row.revision, ...metadata(row) };
 }
 function readBody(scope: DocScope, value: unknown, expected?: string): DocumentBody {
   const row = object(value);
@@ -27,9 +41,9 @@ function readBody(scope: DocScope, value: unknown, expected?: string): DocumentB
 }
 export async function loadDocumentTree(scope: DocScope) {
   const response = object(await scope.connection.request('/api/docs', 'GET', scope.workspace.slug));
-  const folders: Folder[] = rows(response.folders).map((row) => {
+  const folders: DocumentFolder[] = rows(response.folders).map((row) => {
     assertWorkspace(row, scope.workspace);
-    return { id: id(row.id), title: requiredString(row.title), parent: row.parent_id === null ? null : id(row.parent_id) };
+    return { id: id(row.id), title: requiredString(row.title), parent: row.parent_id === null ? null : id(row.parent_id), ...metadata(row) };
   });
   const docs = rows(response.docs).map((row) => readSummary(scope, row));
   const parents = new Map(folders.map((f) => [f.id, f.parent]));

@@ -147,19 +147,20 @@ export function NavigationShell({
     setDrawerOpen(false);
     if (menuButton.current) restoreScreenReaderFocus(menuButton.current);
   }, []);
+  const backAction = useRef(onBack);
+  useLayoutEffect(() => {
+    backAction.current = drawerOpen ? () => { closeDrawer(); return true; } : onBack;
+  }, [drawerOpen, closeDrawer, onBack]);
 
   useEffect(() => {
     if (canDock && drawerOpen) closeDrawer();
   }, [canDock, drawerOpen, closeDrawer]);
 
   useEffect(() => {
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!drawerOpen) return onBack();
-      closeDrawer();
-      return true;
-    });
+    // Android dispatches in reverse subscription order. Refreshing this shell must leave local controls first.
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => backAction.current());
     return () => listener.remove();
-  }, [drawerOpen, closeDrawer, onBack]);
+  }, []);
 
   function select(action: () => void) {
     Keyboard.dismiss();

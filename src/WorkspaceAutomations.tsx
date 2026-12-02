@@ -1,5 +1,13 @@
 import { useCallback, useContext, useImperativeHandle, useState, type Ref } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
+import CalendarPlus from 'lucide-react-native/icons/calendar-plus';
+import Check from 'lucide-react-native/icons/check';
+import History from 'lucide-react-native/icons/history';
+import Pause from 'lucide-react-native/icons/pause';
+import Pencil from 'lucide-react-native/icons/pencil';
+import Play from 'lucide-react-native/icons/play';
+import Send from 'lucide-react-native/icons/send';
+import X from 'lucide-react-native/icons/x';
 import { randomUUID } from 'expo-crypto';
 import { AuthError, object } from './auth';
 import { automationDetail, automationHistory, createAutomation, editAutomation, historyPageSize, loadAutomations,
@@ -149,10 +157,10 @@ function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; re
         {!!t.next && <Text style={styles.rowCaption}>下次 {readableDate(t.next)}</Text>}
       </View>)}
       {detail.writable && <View style={styles.actions}>
-        {detail.status === 'active' && <Button title="运行一次" disabled={action.busy} onPress={() => begin('run', detail)} />}
-        <Button title="编辑规则" secondary disabled={action.busy} onPress={() => begin('edit', detail)} />
-        <Button danger={detail.status === 'active'} title={detail.status === 'active' ? '暂停自动化' : '启用自动化'} secondary disabled={action.busy} onPress={() => begin('toggle', detail)} />
-        <Button title="添加定时触发器" secondary disabled={action.busy} onPress={() => begin('schedule', detail)} />
+        {detail.status === 'active' && <Button title="运行一次" icon={Play} disabled={action.busy} onPress={() => begin('run', detail)} />}
+        <Button title="编辑规则" icon={Pencil} secondary disabled={action.busy} onPress={() => begin('edit', detail)} />
+        <Button icon={detail.status === 'active' ? Pause : Play} danger={detail.status === 'active'} title={detail.status === 'active' ? '暂停自动化' : '启用自动化'} secondary disabled={action.busy} onPress={() => begin('toggle', detail)} />
+        <Button title="添加定时触发器" icon={CalendarPlus} secondary disabled={action.busy} onPress={() => begin('schedule', detail)} />
       </View>}
       {detail.writable && command && !command.delivery && <View style={styles.field}>
         {command.name === 'edit' ? <>
@@ -168,13 +176,13 @@ function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; re
           {!!schedule.error && <Button title={schedule.error + ' 重试'} secondary onPress={schedule.retry} />}
         </> : <Text style={styles.body}>{command.name === 'toggle' ? '确认更改规则的启用状态？'
           : command.delivery ? '再次处理这条投递？这可能触发新的运行。' : '按当前规则调度一次运行？这可能创建议题或启动任务。'}</Text>}
-        <View style={styles.actions}><Button danger={command.name === 'toggle' && detail.status === 'active'} title="确认操作" disabled={action.busy || command.name === 'edit' && (!title.trim() || !edit.ready || !!edit.error || edit.value.updated !== detail.updated) ||
+        <View style={styles.actions}><Button danger={command.name === 'toggle' && detail.status === 'active'} title="确认操作" icon={Check} disabled={action.busy || command.name === 'edit' && (!title.trim() || !edit.ready || !!edit.error || edit.value.updated !== detail.updated) ||
           command.name === 'schedule' && (!schedule.ready || !!schedule.error || !cron.trim() || !zone.trim())} onPress={() => void action.run(submit,
           async () => Promise.all([read.refresh(), refreshList(), history.refresh()]))} />
-          <Button title="取消" secondary disabled={action.busy} onPress={() => setCommand(undefined)} /></View>
+          <Button title="取消" icon={X} secondary disabled={action.busy} onPress={() => setCommand(undefined)} /></View>
       </View>}
       <WriteNotice text={action.notice} />
-      <View style={styles.actions}>{(['runs', 'deliveries'] as const).map(key => <Button key={key} title={key === 'runs' ? '运行历史' : '投递历史'}
+      <View style={styles.actions}>{(['runs', 'deliveries'] as const).map(key => <Button key={key} icon={key === 'runs' ? History : Send} title={key === 'runs' ? '运行历史' : '投递历史'}
         secondary={kind !== key} onPress={() => { setKind(key); setOffset(0); setCommand(undefined); }} />)}</View>
       <ReadStatus {...history} label={kind === 'runs' ? '运行历史' : '投递历史'} onRefresh={() => void history.refresh()} />
       {!history.error && history.data && <>
@@ -186,7 +194,7 @@ function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; re
           {detail.writable && detail.status === 'active' && item.replayable && (command?.delivery === item.id ? <View style={styles.field}>
             <Text style={styles.body}>再次处理这条投递？这可能触发新的运行。</Text>
             <View style={styles.actions}><Button title="确认重放" disabled={action.busy} onPress={() => void action.run(submit, history.refresh)} />
-              <Button title="取消" secondary onPress={() => setCommand(undefined)} /></View>
+              <Button title="取消" icon={X} secondary onPress={() => setCommand(undefined)} /></View>
           </View> : <Button title="重放这条投递" secondary disabled={action.busy} onPress={() => begin('run', detail, item.id)} />)}
         </View>)}
         <View style={styles.actions}>

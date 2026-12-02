@@ -18,7 +18,9 @@ import type { MemberChatContext, MemberChatHeader, MemberChatNavigation } from '
 import { MemberRoomMembers } from './MemberRoomMembers';
 import { listRoomMessages, readMemberRoom } from './memberChat';
 import { MessageMetadata } from './MessageMetadata';
-import { ReadingBody } from './ReadingBody';
+import { ChatMessageBody } from './ChatMessageBody';
+import ArrowDown from 'lucide-react-native/icons/arrow-down';
+import Users from 'lucide-react-native/icons/users';
 import { useMemberChatRead } from './useMemberChatRead';
 
 export function MemberChatHistory({
@@ -138,6 +140,7 @@ export function MemberChatHistory({
           <View style={[styles.actions, { paddingHorizontal: 16 }]}>
             <Button
               secondary
+              icon={Users}
               title={room.kind === 'group' ? '查看群成员' : '查看会话成员'}
               disabled={!!error}
               onPress={() => setMembers(true)}
@@ -179,7 +182,7 @@ export function MemberChatHistory({
                 >
                   <MessageMetadata author={author} createdAt={message.createdAt} previousAt={content.messages[index - 1]?.createdAt} />
                   {!!message.content && (
-                    <ReadingBody
+                    <ChatMessageBody
                       item={'member-chat:' + roomId + ':' + message.id}
                       label="成员消息"
                       source={message.content}
@@ -207,7 +210,7 @@ export function MemberChatHistory({
         )}
         {room && !showKeyboard && (cursor || !nearEnd) && (
           <View style={{ alignSelf: 'center' }}>
-            <Button secondary title="回到最新消息" onPress={latest} />
+            <Button secondary icon={ArrowDown} title="回到最新消息" onPress={latest} />
           </View>
         )}
         {content && (

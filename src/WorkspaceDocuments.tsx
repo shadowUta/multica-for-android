@@ -1,12 +1,19 @@
 import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { AppState, ScrollView, TextInput, View } from 'react-native';
+import FilePlus from 'lucide-react-native/icons/file-plus';
+import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import { AuthError } from './auth';
-import { Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
+import { DirectoryPath, DocumentDirectory } from './DocumentDirectory';
+import { DocumentFileActions } from './DocumentFileActions';
+import { DocumentCreateForm } from './DocumentCreateForm';
+import { canManageDocuments, type DirectoryEntry } from './documentFiles';
+import { readPreviewMember } from './workflowPreviews';
 import { joinDocumentLive, type LiveState } from './documentLive';
 import { DocumentEdits } from './DocumentEdits';
 import { documentDrafts, type BodyDraft as Draft, type DocJournal, type ReplacementDraft } from './documentDrafts';
 import type { SessionStorage } from './session';
-import { createDocumentItem, loadDocumentTree, readDocument, saveDocument, type DocScope, type DocumentBody } from './documents';
+import { loadDocumentTree, readDocument, saveDocument, type DocScope, type DocumentBody } from './documents';
 import { ReadingBody } from './ReadingBody';
 import { isAccessError, useRead } from './useRead';
 import { writeErrorMessage } from './WorkspaceWrite';
@@ -23,66 +30,70 @@ export function WorkspaceDocuments(props: Props) {
 function DocumentBrowser({ connection, workspace, userId, origin, invalidation, ref, storageFor }: Props) {
   const scope = useMemo(() => ({ workspace, connection }), [workspace, connection]);
   const { styles } = useContext(ThemeContext);
-  const input = useWorkspaceTextStyle(styles.input);
   const [folder, setFolder] = useState<string | null>(null);
   const [doc, setDoc] = useState('');
   const journal = useMemo(() => doc && storageFor ? documentDrafts(storageFor, origin, userId, workspace.id, doc) : undefined,
     [storageFor, origin, userId, workspace.id, doc]);
   const [create, setCreate] = useState<'doc' | 'folder'>();
-  const [title, setTitle] = useState('');
+  const [selected, setSelected] = useState<DirectoryEntry>();
+  const actions = useRef<DocumentNavigation>(null);
   const titleJournal = useMemo(() => create && storageFor
     ? documentDrafts(storageFor, origin, userId, workspace.id, JSON.stringify(['create', create, folder])) : undefined,
     [create, folder, origin, userId, workspace.id, storageFor]);
-  const [loadedTitle, setLoadedTitle] = useState<DocJournal>();
-  useEffect(() => {
-    let active = true;
-    if (titleJournal) void titleJournal.read().then(saved => {
-      if (active) { setTitle(saved?.kind === 'createTitle' ? saved.title : ''); setLoadedTitle(titleJournal); }
-    }, () => { if (active) setNotice('本机标题草稿读取失败，请重新打开。'); });
-    return () => { active = false; };
-  }, [titleJournal]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [discard, setDiscard] = useState(false);
   const edited = useRef(false);
-  const writing = useRef(false);
   const live = useRef(false);
   useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const load = useCallback(() => loadDocumentTree(scope), [scope]);
   const tree = useRead(load, 45_000, invalidation);
+  const member = useRead(useCallback(() => readPreviewMember(connection, workspace, userId), [connection, workspace, userId]),
+    45_000, invalidation);
+  const writable = !member.error && !tree.error && canManageDocuments(member.data?.role);
+  useEffect(() => {
+    if (isAccessError(tree.error) || isAccessError(member.error) || (member.data && !canManageDocuments(member.data.role))) {
+      setSelected(undefined); setCreate(undefined); setNotice('');
+    }
+  }, [tree.error, member.error, member.data]);
   const group = tree.data?.folders.find((item) => item.id === folder);
+  useEffect(() => {
+    if (!selected || !tree.data || tree.error) return;
+    const latest = selected.kind === 'folder' ? tree.data.folders.find(item => item.id === selected.id)
+      : tree.data.docs.find(item => item.id === selected.id);
+    if (!latest || latest.title !== selected.title || latest.updatedAt !== selected.updatedAt ||
+        ('folder' in latest ? latest.folder !== selected.parent || latest.revision !== selected.revision : latest.parent !== selected.parent)) {
+      setSelected(undefined);
+      setNotice('目录已更新，请重新选择要操作的项目。');
+    }
+  }, [selected, tree.data, tree.error]);
+  function changeFolder(next: string | null) {
+    setFolder(next); setCreate(undefined); setSelected(undefined); setNotice('');
+  }
   const back = () => {
     if (busy) return true;
     if (doc) {
       if (edited.current) { setDiscard(true); return true; }
       setDoc(''); return true;
     }
+    if (actions.current?.back()) return true;
+    if (selected) { setSelected(undefined); return true; }
     if (create) { setCreate(undefined); return true; }
-    if (folder) { setFolder(group?.parent ?? null); return true; }
+    if (folder) { changeFolder(group?.parent ?? null); return true; }
     return false;
   };
   useImperativeHandle(ref, () => ({ back }));
-  async function add() {
-    if (!create || writing.current || !title.trim()) return;
-    writing.current = true; setBusy(true); setNotice('');
-    try {
-      const ref = await createDocumentItem(scope, create, title, folder);
-      if (titleJournal) {
-        try {
-          const saved = await titleJournal.read();
-          if (saved?.kind === 'createTitle' && saved.title === title) await titleJournal.write(null);
-        } catch { if (live.current) setNotice('创建成功，本机标题草稿清理失败。'); }
-      }
-      if (!live.current) return;
-      setCreate(undefined); setTitle('');
-      await tree.refresh();
-      if (live.current) { if (create === 'doc') setDoc(ref); else setFolder(ref); }
-    } catch (error) {
-      if (live.current) {
-        setNotice(writeErrorMessage(error)); setCreate(undefined); void tree.refresh();
-      }
-    } finally { writing.current = false; if (live.current) setBusy(false); }
+  function refreshDirectory() {
+    void tree.refresh();
+    void member.refresh();
   }
+  function openEntry(item: DirectoryEntry) {
+    if (item.kind === 'folder') changeFolder(item.id);
+    else { setNotice(''); setDoc(item.id); }
+  }
+  const inDirectory = !!tree.data && (!folder || !!group);
+  const showActions = inDirectory && !!selected && writable;
+  const showCreate = inDirectory && !!create && writable;
   return <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}
     keyboardShouldPersistTaps="handled">
     {doc ? <>
@@ -96,51 +107,53 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
           }, () => { if (live.current) setNotice('无法清除本机草稿，请重试。'); });
         }} /></View>}
       {!isAccessError(tree.error) && <DocumentDetail key={doc} scope={scope} origin={origin} userId={userId} id={doc}
-        invalidation={invalidation} edited={edited} journal={journal} afterSave={tree.refresh} />}
+        invalidation={invalidation} edited={edited} journal={journal} afterSave={tree.refresh} canEdit={writable} />}
       {isAccessError(tree.error) && <ReadStatus {...tree} onRefresh={() => void tree.refresh()} />}
     </> : <>
-      <ReadStatus {...tree} heading={group?.title ?? '工作区文档'} label="文档目录" onRefresh={() => void tree.refresh()} />
-      {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-      {folder && <Button secondary title="返回上级目录" onPress={back} />}
-      {tree.data && (!folder || group) && <>
-        {create ? <View style={styles.field}>
-          <Text style={styles.label}>{create === 'doc' ? '新文档标题' : '新文件夹名称'}</Text>
-          <TextInput accessibilityLabel="文档或文件夹名称" {...input} editable={!busy && (!titleJournal || titleJournal === loadedTitle)}
-            value={!titleJournal || titleJournal === loadedTitle ? title : ''} onChangeText={value => {
-              setTitle(value);
-              void titleJournal?.write(value ? { kind: 'createTitle', title: value } : null)
-                .catch(() => { if (live.current) setNotice('本机标题草稿保存失败。'); });
-            }} />
-          <Button title="确认创建" disabled={!title.trim() || busy || (!!titleJournal && titleJournal !== loadedTitle)} onPress={() => void add()} />
-          <Button danger title="取消创建" disabled={busy} onPress={() => {
-            if (!titleJournal) { setCreate(undefined); return; }
-            void titleJournal.write(null).then(() => { if (live.current) setCreate(undefined); },
-              () => { if (live.current) setNotice('本机标题草稿清理失败。'); });
-          }} />
-        </View> : <View style={styles.actions}>
-          <Button secondary title="新建文档" onPress={() => { setTitle(''); setCreate('doc'); }} />
-          <Button secondary title="新建文件夹" onPress={() => { setTitle(''); setCreate('folder'); }} />
+      <ReadStatus {...tree} heading={group?.title ?? '工作区文档'} label="文档目录" onRefresh={refreshDirectory} />
+      {!!notice && <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text>}
+      {tree.data && folder && !selected && !create && <DirectoryPath tree={tree.data} folder={folder} open={changeFolder} />}
+      {folder && !selected && !create && <Button secondary title="返回上级目录" onPress={back} />}
+      {folder && tree.data && !group && <Text style={styles.rowCaption}>该文件夹已移除。</Text>}
+      {showActions && selected && member.data && tree.data && <DocumentFileActions ref={actions}
+        scope={scope} userId={userId} role={member.data.role} entry={selected} tree={tree.data}
+        nonempty={selected.kind === 'folder' && (tree.data.docs.some(item => item.folder === selected.id) ||
+          tree.data.folders.some(item => item.parent === selected.id))}
+        close={() => setSelected(undefined)} refresh={refreshDirectory}
+        done={message => { setSelected(undefined); setNotice(message); void tree.refresh(); }} />}
+      {showCreate && create && tree.data && <DocumentCreateForm key={create} scope={scope} userId={userId} folder={folder} kind={create}
+        journal={titleJournal} tree={tree.data} refresh={refreshDirectory} onBusy={setBusy}
+        close={() => setCreate(undefined)} created={(id, message) => {
+          setCreate(undefined); setNotice(message); void tree.refresh();
+          if (create === 'doc') setDoc(id); else setFolder(id);
+        }} />}
+      {inDirectory && tree.data && !showActions && !showCreate && <>
+        {writable && <View style={styles.actions}>
+          <Button secondary icon={FilePlus} title="新建文档" onPress={() => { setNotice(''); setCreate('doc'); }} />
+          <Button secondary icon={FolderPlus} title="新建文件夹" onPress={() => { setNotice(''); setCreate('folder'); }} />
         </View>}
-        {tree.data.folders.filter((item) => item.parent === folder).map((item) => <Button key={item.id} secondary
-          title={'文件夹 · ' + item.title} disabled={busy} onPress={() => { setCreate(undefined); setNotice(''); setFolder(item.id); }} />)}
-        {tree.data.docs.filter((item) => item.folder === folder).map((item) => <Button key={item.id} secondary
-          title={item.title || '无标题文档'} disabled={busy} onPress={() => { setCreate(undefined); setNotice(''); setDoc(item.id); }} />)}
-        {!tree.data.folders.some((item) => item.parent === folder) && !tree.data.docs.some((item) => item.folder === folder) &&
-          <EmptyState>此目录暂无文档。</EmptyState>}
+        {!!member.error && <ReadStatus {...member} label="文档操作权限" onRefresh={() => void member.refresh()} />}
+        <DocumentDirectory tree={tree.data} folder={folder} onOpen={openEntry}
+          onActions={writable ? item => { setNotice(''); setSelected(item); } : undefined} />
       </>}
     </>}
   </ScrollView>;
 }
 
-function DocumentDetail({ scope, origin, userId, id, invalidation, edited, afterSave, journal }: {
+function DocumentDetail({ scope, origin, userId, id, invalidation, edited, afterSave, journal, canEdit }: {
   scope: DocScope; origin: string; userId: string; id: string; invalidation: number; edited: { current: boolean };
-  afterSave: () => Promise<unknown>; journal?: DocJournal;
+  afterSave: () => Promise<unknown>; journal?: DocJournal; canEdit: boolean;
 }) {
+  const { styles } = useContext(ThemeContext);
   const load = useCallback(() => readDocument(scope, id), [scope, id]);
   const snapshot = useRead(load, 30_000, invalidation);
   return <><ReadStatus {...snapshot} label="文档" onRefresh={() => void snapshot.refresh()} />
-    {snapshot.data && <DocumentEditor scope={scope} origin={origin} userId={userId} doc={snapshot.data}
-      refresh={snapshot.refresh} edited={edited} journal={journal} afterSave={afterSave} />}</>;
+    {snapshot.data && (canEdit && !snapshot.error ? <DocumentEditor scope={scope} origin={origin} userId={userId} doc={snapshot.data}
+      refresh={snapshot.refresh} edited={edited} journal={journal} afterSave={afterSave} /> : <View style={styles.form}>
+      <Text accessibilityRole="header" style={styles.name}>{snapshot.data.title || '无标题文档'}</Text>
+      <Text style={styles.rowCaption}>只读 · 修订 {snapshot.data.revision}</Text>
+      {!!snapshot.data.content && <ReadingBody label="文档正文" source={snapshot.data.content} item={'doc:' + id} />}
+    </View>)}</>;
 }
 
 function DocumentEditor({ scope, origin, userId, doc, refresh, afterSave, edited, journal }: {
