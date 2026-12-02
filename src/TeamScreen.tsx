@@ -1,7 +1,14 @@
-import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
+import Bot from 'lucide-react-native/icons/bot';
+import Monitor from 'lucide-react-native/icons/monitor';
+import MonitorOff from 'lucide-react-native/icons/monitor-off';
+import Settings from 'lucide-react-native/icons/settings';
 import { AuthError } from './auth';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
+import { DirectoryCard } from './DirectoryCard';
+import { AgentCreateEntry, AgentSettingsScreen } from './AgentSettingsScreen';
+import type { SessionStorage } from './session';
 import { RunDetails, runStatusName, useRunAccess } from './RunDetails';
 import type { RunCommandJournal } from './runControls';
 import { getTeamAgent, listTeamAgentRuns, loadTeamRun, type TeamAgentScope, type TeamRunTarget } from './team';
@@ -10,12 +17,15 @@ import { runtimeStatus, type Devices, type Workspace, type WorkspaceConnection }
 
 export type TeamPage =
   | { kind: 'runtime'; id: string }
+  | { kind: 'agent-create' }
+  | { kind: 'agent-settings'; scope: TeamAgentScope }
   | { kind: 'agent'; scope: TeamAgentScope; cursors: string[] }
   | { kind: 'run'; scope: TeamAgentScope; target: TeamRunTarget };
 
 export type TeamVisit = { page: TeamPage; y: number };
 type TeamProps = {
   runJournal?: RunCommandJournal;
+  origin?: string; storageFor?: (key:string)=>SessionStorage;
   workspace: Workspace; userId: string; connection: WorkspaceConnection; invalidation: number;
   catalog: ReturnType<typeof useRead<Devices>>; page?: TeamPage;
   open: (page: TeamPage) => void; changePage: (page: TeamPage) => void;
@@ -36,12 +46,14 @@ function TeamRow({ title, caption, label, disabled, onPress }: {
   );
 }
 
-export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamProps) {
+export function TeamScreen({ catalog, page, open, changePage, origin, storageFor, ...reads }: TeamProps) {
   const { styles } = useContext(ThemeContext);
   const devices = catalog.data;
-  const runtimeId = page?.kind === 'runtime' ? page.id : page?.scope.runtimeId;
+  const runtimeId = page?.kind === 'runtime' ? page.id : page && 'scope' in page ? page.scope.runtimeId : undefined;
   const runtime = devices?.runtimes.find((entry) => entry.id === runtimeId);
-  const agentId = page?.kind === 'agent' || page?.kind === 'run' ? page.scope.agentId : undefined;
+  const agentId = page && 'scope' in page ? page.scope.agentId : undefined;
+  const settingsScope = useMemo(() => ({workspace:{ id:reads.workspace.id,slug:reads.workspace.slug,name:reads.workspace.name },
+    connection:reads.connection,userId:reads.userId}),[reads.workspace.id,reads.workspace.slug,reads.workspace.name,reads.connection,reads.userId]);
   const visibleAgent = devices?.agents.find((entry) => entry.id === agentId);
   const outOfScope = !!page && !!devices && (
     (!!runtimeId && !runtime) || (!!agentId && !visibleAgent) ||
@@ -62,12 +74,13 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
       {!page && devices && <View style={styles.field}>
         <Text accessibilityRole="header" style={styles.name}>运行设备</Text>
         {devices.runtimes.length === 0 && <EmptyState>此工作区暂无可见的运行设备。</EmptyState>}
-        {!!devices.runtimes.length && <View style={styles.rowGroup}>
+        {!!devices.runtimes.length && <View style={styles.directoryCards}>
           {devices.runtimes.map((item) => {
             const bound = devices.agents.filter((agent) => agent.runtimeId === item.id);
-            const bindings = bound.map((agent) => agent.name).join('、') || '暂无可见的绑定智能体';
-            return <TeamRow key={item.id} title={item.name} caption={runtimeStatus(item)}
-              label={`${item.name} · ${runtimeStatus(item)} · ${bindings}`} disabled={!canRead}
+            const bindings = bound.length ? '绑定 ' + bound.length + ' 个智能体' : '暂无绑定智能体';
+            const caption = [runtimeStatus(item),item.selectable ? bindings : '仅设备目录'].join(' · ');
+            return <DirectoryCard key={item.id} icon={item.status === 'offline' ? MonitorOff : Monitor}
+              title={item.name} caption={caption} description={item.selectable ? item.device : undefined} disabled={!canRead}
               onPress={() => open({ kind: 'runtime', id: item.id })} />;
           })}
         </View>}
@@ -83,11 +96,20 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
         </> : <Text style={styles.notice}>当前账号只能查看此设备的目录信息。</Text>}
       </View>}
       {devices && (!page || runtime?.selectable) && <View style={styles.field}>
-        <Text accessibilityRole="header" style={styles.name}>{page ? '绑定的智能体' : '智能体'}</Text>
+        <View style={styles.actions}>
+          <Text accessibilityRole="header" style={styles.name}>{page ? '绑定的智能体' : '智能体'}</Text>
+          {!page && canRead && origin && storageFor && <AgentCreateEntry scope={settingsScope} invalidation={reads.invalidation}
+            onPress={() => open({kind:'agent-create'})} />}
+        </View>
         {agents.length === 0 && <EmptyState>{page ? '暂无可见的绑定智能体。' : '此工作区暂无可见的智能体。'}</EmptyState>}
-        {!!agents.length && <View style={styles.rowGroup}>
-          {agents.map((item) => <TeamRow key={item.id} title={item.name} disabled={!canRead}
-            onPress={() => openAgent(item.id)} />)}
+        {!!agents.length && <View style={styles.directoryCards}>
+          {agents.map((item) => {
+            const device=devices.runtimes.find(entry => entry.id === item.runtimeId);
+            const binding = device?.name || (item.runtimeId ? '已绑定运行设备' : '暂无绑定设备');
+            return <DirectoryCard key={item.id} icon={Bot} title={item.name} description={item.description}
+              caption={[binding,item.archived ? '已归档' : item.callable ? '可调用' : '查看资料'].join(' · ')}
+              disabled={!canRead} onPress={() => openAgent(item.id)} />;
+          })}
         </View>}
       </View>}
     </>;
@@ -100,8 +122,16 @@ export function TeamScreen({ catalog, page, open, changePage, ...reads }: TeamPr
     </>;
   } else if (!canRead) {
     content = status;
+  } else if ((page.kind === 'agent-settings' || page.kind === 'agent-create') && origin && storageFor) {
+    content = <AgentSettingsScreen scope={settingsScope} origin={origin} storageFor={storageFor}
+      agentId={page.kind === 'agent-settings' ? page.scope.agentId : undefined} invalidation={reads.invalidation}
+      refreshCatalog={catalog.refresh} onCreated={id=>changePage({kind:'agent',scope:{agentId:id},cursors:['']})} />;
   } else if (page.kind === 'agent') {
-    content = <TeamAgent {...reads} page={page} open={open} changePage={changePage} />;
+    content = <>
+      {origin && storageFor && <View style={styles.actions}><Button title="智能体配置" icon={Settings} secondary
+        onPress={() => open({kind:'agent-settings',scope:{agentId:page.scope.agentId}})} /></View>}
+      <TeamAgent {...reads} page={page} open={open} changePage={changePage} />
+    </>;
   }
   return <View style={styles.form}>
     {outOfScope && <Text accessibilityRole="alert" style={styles.notice}>
