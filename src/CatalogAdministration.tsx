@@ -42,9 +42,11 @@ export function CatalogAdministration(props: Props) {
   </View>;
   const current = selected ? record.data : undefined;
   return <View style={styles.form}>
-    <Button title={'返回 ' + label + ' 列表'} secondary onPress={close} />
-    {selected && <ReadStatus {...record} label={label} onRefresh={() => void record.refresh()} />}
-    {kind === 'squads' && <ReadStatus {...agents} label="智能体" onRefresh={() => void agents.refresh()} />}
+    <Button title={kind === 'squads' ? '返回小队列表' : '返回 Skill 列表'} secondary onPress={close} />
+    {selected && (kind === 'skills' || editing || !current || record.error) &&
+      <ReadStatus {...record} label={label} onRefresh={() => void record.refresh()} />}
+    {kind === 'squads' && (!agents.data || agents.error) &&
+      <ReadStatus {...agents} label="智能体" onRefresh={() => void agents.refresh()} />}
     {(!selected || (current && !record.error)) && <CatalogRecord key={selected || 'new'} {...props} panelRef={inside} item={current}
       agents={agents.data ?? []} editing={editing} edit={edit} close={close} reload={() => update(n => n + 1)} />}
   </View>;
