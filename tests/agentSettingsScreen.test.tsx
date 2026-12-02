@@ -2,6 +2,7 @@ import { beforeEach, afterEach, expect, jest, test } from '@jest/globals';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState } from 'react-native';
 import * as api from '../src/agentSettings';
+import * as catalogApi from '../src/agentModelCatalog';
 import { AgentSettingsScreen } from '../src/AgentSettingsScreen';
 import { TeamScreen } from '../src/TeamScreen';
 import { AuthError } from '../src/auth';
@@ -27,6 +28,8 @@ const base: api.AgentSettings = {
   instructions: '校对日期。',
   systemInstructions: '保留原文。',
   model: '',
+  thinkingLevel: '',
+  serviceTier: '',
   runtimeId: 'rt-a',
   maxConcurrentTasks: 6,
   visibility: 'workspace',
@@ -73,7 +76,7 @@ function setup() {
     onCreated: jest.fn<(id: string) => void>(),
     invalidation: 0,
   };
-  return { props, devices };
+  return { props, devices, memory };
 }
 
 test('team cards expose the device, role, description and authorized creation action', async () => {
@@ -137,6 +140,7 @@ test('creating validates runtime, concurrency and Unicode description, then open
     instructions: '',
     description: '📝'.repeat(255),
     model: '',
+    thinkingLevel: '',
     maxConcurrentTasks: 3,
   });
 });
@@ -222,7 +226,50 @@ test('creating is unavailable for a guest and a bound Qoder model remains read-o
   const runtimes = jest.spyOn(api, 'listAgentRuntimes').mockResolvedValue(options);
   app.rerender(<AgentSettingsScreen {...props} agentId={base.id} />);
   await app.findByText('模型由绑定的 Qoder Cloud 智能体管理。');
-  expect(app.getByLabelText('模型')).toBeDisabled();
+  expect(app.getByRole('button', {name:'选择模型，managed'})).toBeDisabled();
   expect(app.getByLabelText('工作指令')).toBeEnabled();
   expect(runtimes).toHaveBeenCalledWith(expect.anything(), base.ownerId);
+});
+
+test('offers only advertised model and per-model effort values and saves their literal IDs', async () => {
+  jest.spyOn(api, 'readAgentSettings').mockResolvedValue(base);
+  jest.spyOn(api, 'listAgentRuntimes').mockResolvedValue([{id:'rt-a',name:'Device',provider:'codex'}]);
+  const noTiers = { tiers: [], explicitStandard:false, defaultLevel:'', preferred:false };
+  jest.spyOn(catalogApi,'readAgentModelCatalog').mockResolvedValue({runtimeId:'rt-a',supported:true,models:[
+    {...noTiers,id:'reasoning',label:'Reasoning',levels:[{value:'low',label:'Low'},{value:'high',label:'High'}]},
+    {...noTiers,id:'basic',label:'Basic',levels:[]},
+  ]});
+  const write = jest.spyOn(api,'saveAgentSettings').mockResolvedValue({...base,model:'reasoning',thinkingLevel:'high'});
+  const {props}=setup();
+  const app=render(<AgentSettingsScreen {...props} agentId={base.id}/>);
+  const model = await app.findByRole('button',{name:'选择模型，使用运行设备默认模型'});
+  await waitFor(()=>expect(model).toBeEnabled());
+  expect(app.getByRole('button',{name:'选择思考深度，使用模型默认深度'})).toBeDisabled();
+  fireEvent.press(model); fireEvent.press(app.getByRole('radio',{name:'Reasoning'}));
+  fireEvent.press(app.getByRole('button',{name:'选择思考深度，使用模型默认深度'}));
+  fireEvent.press(app.getByRole('radio',{name:'High'}));
+  fireEvent.press(app.getByRole('button',{name:'选择模型，Reasoning'}));
+  fireEvent.press(app.getByRole('radio',{name:'Basic'}));
+  expect(app.getByRole('button',{name:'选择思考深度，使用模型默认深度'})).toBeDisabled();
+  fireEvent.press(app.getByRole('button',{name:'选择模型，Basic'})); fireEvent.press(app.getByRole('radio',{name:'Reasoning'}));
+  fireEvent.press(app.getByRole('button',{name:'选择思考深度，使用模型默认深度'})); fireEvent.press(app.getByRole('radio',{name:'High'}));
+  fireEvent.press(app.getByRole('button',{name:'保存配置'}));
+  await waitFor(()=>expect(write).toHaveBeenCalledWith(expect.anything(),base,{model:'reasoning',thinkingLevel:'high'},expect.anything()));
+});
+
+test('an older local draft still opens when it has no thinkingLevel property',async()=>{
+  jest.spyOn(api,'readAgentSettings').mockResolvedValue(base);
+  jest.spyOn(api,'listAgentRuntimes').mockResolvedValue(options);
+  const {props,memory}=setup();
+  const first=render(<AgentSettingsScreen {...props} agentId={base.id}/>);
+  fireEvent.changeText(await first.findByLabelText('工作指令'),'Retained draft');
+  await waitFor(()=>expect([...memory.values()].some(value=>value.includes('Retained draft'))).toBe(true));
+  first.unmount();
+  for(const [key,raw] of memory) {
+    const entry=JSON.parse(raw);
+    if(entry?.fields) { delete entry.fields.thinkingLevel; memory.set(key,JSON.stringify(entry)); }
+  }
+  const reopened=render(<AgentSettingsScreen {...props} agentId={base.id}/>);
+  await reopened.findByDisplayValue('Retained draft');
+  expect(reopened.getByRole('button',{name:'保存配置'})).toBeEnabled();
 });

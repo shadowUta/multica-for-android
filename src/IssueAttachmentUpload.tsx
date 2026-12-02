@@ -90,13 +90,13 @@ export function IssueAttachmentUpload({ connection, workspace, issueId, identifi
   return <View style={styles.field}>
     {selected.map(file => <View key={file.id} style={styles.rowMeta}>
       <Text style={styles.body}>发送到 {identifier} · {file.name}（{fileSizeLabel(file.size)}）</Text>
-      {selected.length > 1 && <Button secondary title="移除" accessibilityLabel={'移除 ' + file.name} disabled={busy}
+      {selected.length > 1 && <Button danger title="移除" accessibilityLabel={'移除 ' + file.name} disabled={busy}
         onPress={() => replaceFiles(files.current.filter(value => value !== file))} />}
     </View>)}
     <View style={styles.actions}>
       {!!selected.length && <>
         <Button title={busy ? '正在发送附件…' : '确认发送附件'} disabled={busy} onPress={() => void chooseOrSend('send')} />
-        <Button title="取消选择" secondary disabled={busy} onPress={() => replaceFiles([])} />
+        <Button title="取消选择" danger disabled={busy} onPress={() => replaceFiles([])} />
       </>}
       {selected.length < 16 && <Button title={selected.length ? '继续选择附件' : '选择附件'} secondary disabled={busy} onPress={() => void chooseOrSend('pick')} />}
     </View>

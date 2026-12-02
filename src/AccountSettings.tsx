@@ -72,7 +72,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
                   <Button title="重试检查" secondary disabled={busy} onPress={() => { void session.refresh(true); }} />}
               </View>
               <View style={[styles.accountActions, styles.actions]}>
-                <Button title="退出登录" icon={LogOut} testID="logout" secondary disabled={busy}
+                <Button danger title="退出登录" icon={LogOut} testID="logout" secondary disabled={busy}
                   onPress={() => { void session.logout(); }} />
               </View>
             </>

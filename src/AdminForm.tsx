@@ -22,9 +22,9 @@ export function Field({ label, value, set, multiline, secret, editable = true }:
 export function ConfirmAction({ title, prompt, disabled, run }: { title: string; prompt: string; disabled: boolean; run: () => void }) {
   const { styles } = useContext(ThemeContext);
   const [review, setReview] = useState(false);
-  if (!review) return <Button title={title} secondary disabled={disabled} onPress={() => setReview(true)} />;
+  if (!review) return <Button title={title} danger disabled={disabled} onPress={() => setReview(true)} />;
   return <View style={styles.field}><Text style={styles.body}>{prompt}</Text>
-    <View style={styles.actions}><Button title={'确认' + title} disabled={disabled} onPress={() => { setReview(false); run(); }} />
+    <View style={styles.actions}><Button title={'确认' + title} danger disabled={disabled} onPress={() => { setReview(false); run(); }} />
       <Button title="取消" secondary disabled={disabled} onPress={() => setReview(false)} /></View></View>;
 }
 

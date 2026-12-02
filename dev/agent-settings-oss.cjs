@@ -7,6 +7,7 @@ async function main(){
   const {origin,workspaceId,workspaceName,slug,users,runtimeId}=JSON.parse(fs.readFileSync(configFile,'utf8'));
   assert.equal(new URL(origin).hostname,'127.0.0.1');
   const api=await import('../src/agentSettings.ts');
+  const { readAgentModelCatalog }=await import('../src/agentModelCatalog.ts');
   const {AuthError}=await import('../src/auth.ts');
   const workspace={id:workspaceId,name:workspaceName,slug};
   const [alice,bob,,admin]=users;
@@ -29,12 +30,21 @@ async function main(){
   assert.equal(await api.canCreateAgent(s),true);
   assert.ok((await api.listAgentRuntimes(s)).some(r=>r.id===runtimeId));
   const fields={name:'Mobile '+unique,description:'说明',instructions:'Private fixture instructions',model:'',runtimeId,maxConcurrentTasks:6};
+  const catalog=await readAgentModelCatalog(s,runtimeId,yes);
+  const reasoning=catalog.models.find(item=>item.id==='qa-reasoning');
+  assert.ok(reasoning?.levels.some(item=>item.value==='high'),'seed the synthetic runtime catalog before verification');
+  assert.ok(!catalog.models.some(item=>item.id==='qa-unavailable'));
   const a=memory();
-  const created=await api.createConfiguredAgent(s,fields,a,yes);
+  const created=await api.createConfiguredAgent(s,{...fields,model:reasoning.id,thinkingLevel:'high'},a,yes);
   assert.equal(created.ownerId,alice.id);assert.equal(created.permissionMode,'private');assert.ok(created.canEdit);
-  const updated=await api.saveAgentSettings(s,created,{name:fields.name+' revised',instructions:'Changed once',model:'fixture-model',maxConcurrentTasks:4},yes);
-  assert.equal(updated.instructions,'Changed once');assert.equal(updated.model,'fixture-model');assert.equal(updated.maxConcurrentTasks,4);
-  evidence.checks.createAndEdit={privateDefault:true,realReadback:true,edited:['name','instructions','model','max_concurrent_tasks']};
+  assert.equal(created.model,'qa-reasoning');assert.equal(created.thinkingLevel,'high');
+  await assert.rejects(api.saveAgentSettings(s,created,{model:'qa-unavailable'},yes),{kind:'request'});
+  await assert.rejects(api.saveAgentSettings(s,created,{model:'qa-fast',thinkingLevel:'high'},yes),{kind:'request'});
+  const updated=await api.saveAgentSettings(s,created,{name:fields.name+' revised',instructions:'Changed once',model:'qa-fast',thinkingLevel:'low',maxConcurrentTasks:4},yes);
+  assert.equal(updated.instructions,'Changed once');assert.equal(updated.model,'qa-fast');assert.equal(updated.thinkingLevel,'low');assert.equal(updated.maxConcurrentTasks,4);
+  evidence.checks.createAndEdit={privateDefault:true,realReadback:true,edited:['name','instructions','model','thinking_level','max_concurrent_tasks']};
+  evidence.checks.deviceCatalog={syntheticRuntime:true,catalogReadFromOSS:true,availableModels:catalog.models.length,
+    savedOnCreate:['qa-reasoning','high'],savedOnEdit:['qa-fast','low'],incompatibleEffortRefused:true,unavailableModelRefused:true};
 
   const target=await s.connection.request('/api/agents','POST',slug,{
     name:'Targeted '+unique,description:'fixture',runtime_id:runtimeId,permission_mode:'public_to',invocation_targets:[{target_type:'member',target_id:bob.id}]

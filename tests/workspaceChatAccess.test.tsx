@@ -67,7 +67,7 @@ test('a denial from a previous workspace mount hides a stale read until a fresh 
     await act(async () => { fireEvent.press(row); });
   }
 
-  await button('Alpha');
+  await app.findByText('Alpha');
   await openChat();
   await app.findByText(content);
   const input = app.getByLabelText('聊天消息');
@@ -76,9 +76,11 @@ test('a denial from a previous workspace mount hides a stale read until a fresh 
   await button('发送消息');
   await waitFor(() => expect(rejectPost).toBeDefined());
 
-  await menu('切换工作区');
+  await menu('工作区管理');
+  await button('切换工作区');
   await button('Beta');
-  await menu('切换工作区');
+  await menu('工作区管理');
+  await button('切换工作区');
   await button('Alpha');
   holdRead = true;
   await openChat();
