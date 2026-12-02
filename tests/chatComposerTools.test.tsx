@@ -3,6 +3,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import { BackHandler, Keyboard, TextInput } from 'react-native';
 import { ChatComposerBar } from '../src/ChatComposerBar';
 import { ChatMessageBody } from '../src/ChatMessageBody';
+import { NavigationShell } from '../src/NavigationShell';
 import { ReadingBody } from '../src/ReadingBody';
 
 test('tools open without picking or sending. Back, input focus, and read-only access close them', () => {
@@ -53,4 +54,45 @@ test('long chat messages retain selectable Markdown, headings, and expansion wit
   expect(view.getByText(paragraph).props.selectable).toBe(true);
   const issue = render(<ReadingBody source="议题正文" />);
   expect(issue.getByText('议题正文')).toHaveStyle({ fontSize: 16, lineHeight: 26 });
+});
+
+test('a shell refresh while chat tools are open preserves Android Back priority and the latest navigation destination', () => {
+  type Handler = Parameters<typeof BackHandler.addEventListener>[1];
+  const handlers = new Set<Handler>();
+  const events = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_name, fn) => {
+    handlers.add(fn);
+    return { remove: () => { handlers.delete(fn); } };
+  });
+  const previous = jest.fn(() => true);
+  const refreshed = jest.fn(() => true);
+  const pressBack = () => act(() => {
+    expect(Array.from(handlers).reverse().some(fn => fn({ type: 'hardwareBackPress', timeStamp: 0 }))).toBe(true);
+  });
+  const shell = (onBack: () => boolean) => (
+    <NavigationShell navigation={{ accountOpen: false, pickerOpen: false, hasWorkspace: true,
+      onAccount: jest.fn(), layout: { canDock: false, docked: false, toggle: jest.fn() } }}
+      title="会话" tab="chat" onBack={onBack}>
+      <ChatComposerBar canAttach disabled={false} attachmentLabel="选择聊天附件" choose={async () => {}}
+        sendLabel="发送消息" sendDisabled={false} busy={false} onSend={() => {}}>
+        {close => <TextInput accessibilityLabel="草稿" value="保留这段文字" onFocus={close} />}
+      </ChatComposerBar>
+    </NavigationShell>
+  );
+  try {
+    const view = render(shell(previous));
+    fireEvent.press(view.getByRole('button', { name: '展开聊天工具' }));
+    view.rerender(shell(refreshed));
+    expect(view.getByLabelText('选择聊天附件')).toBeTruthy();
+    pressBack();
+    expect(refreshed).not.toHaveBeenCalled();
+    expect(view.queryByLabelText('选择聊天附件')).toBeNull();
+    expect(view.getByLabelText('草稿').props.value).toBe('保留这段文字');
+    pressBack();
+    expect(refreshed).toHaveBeenCalledTimes(1);
+    expect(previous).not.toHaveBeenCalled();
+    view.unmount();
+    expect(handlers.size).toBe(0);
+  } finally {
+    events.mockRestore();
+  }
 });
