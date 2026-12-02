@@ -47,34 +47,40 @@ function uuid(id: unknown) {
   return id;
 }
 const roomPath = (id: string) => root + '/rooms/' + uuid(id);
-function unique(ids: string[]) {
+function requireUniqueIds(ids: string[]) {
   if (new Set(ids).size !== ids.length) throw new AuthError('protocol');
 }
+
 function person(row: Record<string, unknown>): MemberPerson {
-  return { id: uuid(row.user_id), name: requiredString(row.name) };
+  const id = uuid(row.user_id);
+  if (typeof row.name !== 'string') throw new AuthError('protocol');
+  return { id, name: row.name.trim() || id };
 }
-function parseRoom(s: MemberChatScope, raw: unknown, expected?: string): MemberRoom {
-  const row = object(raw),
-    id = uuid(row.id);
+
+function parseRoom(scope: MemberChatScope, raw: unknown, expected?: string): MemberRoom {
+  const row = object(raw);
+  const id = uuid(row.id);
   if (
-    row.workspace_id !== s.workspace.id ||
+    row.workspace_id !== scope.workspace.id ||
     (expected && expected !== id) ||
     (row.kind !== 'direct' && row.kind !== 'group') ||
     typeof row.title !== 'string'
-  )
+  ) {
     throw new AuthError('protocol');
+  }
   const members = rows(row.members).map(person);
-  unique(members.map((m) => m.id));
-  if (!members.some((m) => m.id === s.userId)) throw new AuthError('forbidden');
+  requireUniqueIds(members.map((m) => m.id));
+  if (!members.some((m) => m.id === scope.userId)) throw new AuthError('forbidden');
   const ownerId = row.owner_id === null ? null : uuid(row.owner_id);
   if (
     (row.kind === 'direct' && (members.length > 2 || ownerId !== null)) ||
     (row.kind === 'group' && !members.some((m) => m.id === ownerId))
-  )
+  ) {
     throw new AuthError('protocol');
+  }
   return {
     id,
-    workspaceId: s.workspace.id,
+    workspaceId: scope.workspace.id,
     kind: row.kind,
     title: row.title,
     ownerId,
@@ -82,39 +88,52 @@ function parseRoom(s: MemberChatScope, raw: unknown, expected?: string): MemberR
     updatedAt: requiredString(row.updated_at),
   };
 }
-export async function listMemberPeople(s: MemberChatScope) {
-  const data = object(await s.connection.request(root + '/members', 'GET', s.workspace.slug));
+
+export async function listMemberPeople(scope: MemberChatScope) {
+  const data = object(await scope.connection.request(root + '/members', 'GET', scope.workspace.slug));
   const people = rows(data.members).map(person);
-  unique(people.map((p) => p.id));
-  return people.filter((p) => p.id !== s.userId);
+  requireUniqueIds(people.map((p) => p.id));
+  return people.filter((p) => p.id !== scope.userId);
 }
-export async function listMemberRooms(s: MemberChatScope) {
-  const data = object(await s.connection.request(root + '/rooms', 'GET', s.workspace.slug));
-  const rooms = rows(data.rooms).map((r) => parseRoom(s, r));
-  unique(rooms.map((r) => r.id));
+
+export async function listMemberRooms(scope: MemberChatScope) {
+  const data = object(await scope.connection.request(root + '/rooms', 'GET', scope.workspace.slug));
+  const rooms = rows(data.rooms).map((row) => parseRoom(scope, row));
+  requireUniqueIds(rooms.map((row) => row.id));
   return rooms;
 }
-export async function readMemberRoom(s: MemberChatScope, roomId: string) {
-  return parseRoom(s, await s.connection.request(roomPath(roomId), 'GET', s.workspace.slug), roomId);
+
+export async function readMemberRoom(scope: MemberChatScope, roomId: string) {
+  return parseRoom(
+    scope,
+    await scope.connection.request(roomPath(roomId), 'GET', scope.workspace.slug),
+    roomId,
+  );
 }
+
 export async function createMemberRoom(
-  s: MemberChatScope,
+  scope: MemberChatScope,
   input: { kind: 'direct' | 'group'; title?: string; memberIds: string[]; submissionId: string },
 ) {
-  const { kind } = input,
-    ids = input.memberIds.map(uuid),
-    title = input.title?.trim() ?? '';
-  unique(ids);
-  if (
-    ids.includes(s.userId) ||
-    (kind === 'direct'
-      ? ids.length !== 1 || !!title
-      : kind !== 'group' || !ids.length || ids.length > 63 || !title || Array.from(title).length > 100)
-  )
+  const { kind } = input;
+  const ids = input.memberIds.map(uuid);
+  const title = input.title?.trim() ?? '';
+  requireUniqueIds(ids);
+  if (ids.includes(scope.userId)) throw new AuthError('request');
+  if (kind === 'direct') {
+    if (ids.length !== 1 || title) throw new AuthError('request');
+  } else if (
+    kind !== 'group' ||
+    !ids.length ||
+    ids.length > 63 ||
+    !title ||
+    Array.from(title).length > 100
+  ) {
     throw new AuthError('request');
+  }
   const room = parseRoom(
-    s,
-    await s.connection.request(root + '/rooms', 'POST', s.workspace.slug, {
+    scope,
+    await scope.connection.request(root + '/rooms', 'POST', scope.workspace.slug, {
       kind,
       ...(kind === 'group' ? { title } : {}),
       member_ids: ids,
@@ -125,10 +144,11 @@ export async function createMemberRoom(
     throw new AuthError('protocol');
   return room;
 }
-export async function addRoomMember(s: MemberChatScope, roomId: string, userId: string) {
+
+export async function addRoomMember(scope: MemberChatScope, roomId: string, userId: string) {
   const room = parseRoom(
-    s,
-    await s.connection.request(roomPath(roomId) + '/members', 'POST', s.workspace.slug, {
+    scope,
+    await scope.connection.request(roomPath(roomId) + '/members', 'POST', scope.workspace.slug, {
       user_id: uuid(userId),
     }),
     roomId,
@@ -137,14 +157,15 @@ export async function addRoomMember(s: MemberChatScope, roomId: string, userId: 
     throw new AuthError('protocol');
   return room;
 }
-export async function removeRoomMember(s: MemberChatScope, roomId: string, userId: string) {
-  if (userId === s.userId) throw new AuthError('request');
+
+export async function removeRoomMember(scope: MemberChatScope, roomId: string, userId: string) {
+  if (userId === scope.userId) throw new AuthError('request');
   const room = parseRoom(
-    s,
-    await s.connection.request(
+    scope,
+    await scope.connection.request(
       roomPath(roomId) + '/members/' + uuid(userId),
       'DELETE',
-      s.workspace.slug,
+      scope.workspace.slug,
     ),
     roomId,
   );
@@ -152,185 +173,216 @@ export async function removeRoomMember(s: MemberChatScope, roomId: string, userI
     throw new AuthError('protocol');
   return room;
 }
-export async function leaveMemberRoom(s: MemberChatScope, roomId: string) {
-  const response = await s.connection.request(roomPath(roomId) + '/leave', 'POST', s.workspace.slug);
+
+export async function leaveMemberRoom(scope: MemberChatScope, roomId: string) {
+  const response = await scope.connection.request(
+    roomPath(roomId) + '/leave',
+    'POST',
+    scope.workspace.slug,
+  );
   if (response !== null) throw new AuthError('protocol');
 }
-function parseFile(s: MemberChatScope, roomId: string, raw: unknown): MemberFile {
-  const r = object(raw);
+
+function parseFile(scope: MemberChatScope, roomId: string, raw: unknown): MemberFile {
+  const row = object(raw);
   if (
-    r.workspace_id !== s.workspace.id ||
-    r.room_id !== roomId ||
-    typeof r.size_bytes !== 'number' ||
-    !Number.isSafeInteger(r.size_bytes) ||
-    r.size_bytes < 0 ||
-    r.size_bytes > memberChatFileLimit
-  )
+    row.workspace_id !== scope.workspace.id ||
+    row.room_id !== roomId ||
+    typeof row.size_bytes !== 'number' ||
+    !Number.isSafeInteger(row.size_bytes) ||
+    row.size_bytes < 0 ||
+    row.size_bytes > memberChatFileLimit
+  ) {
     throw new AuthError('protocol');
+  }
   return {
-    id: uuid(r.id),
-    workspaceId: s.workspace.id,
+    id: uuid(row.id),
+    workspaceId: scope.workspace.id,
     roomId,
-    uploaderId: uuid(r.uploader_id),
-    name: requiredString(r.filename),
-    mime: requiredString(r.content_type),
-    size: r.size_bytes,
-    messageId: r.message_id === null ? null : uuid(r.message_id),
+    uploaderId: uuid(row.uploader_id),
+    name: requiredString(row.filename),
+    mime: requiredString(row.content_type),
+    size: row.size_bytes,
+    messageId: row.message_id === null ? null : uuid(row.message_id),
   };
 }
-function parseMessage(s: MemberChatScope, roomId: string, raw: unknown): MemberMessage {
-  const r = object(raw),
-    id = uuid(r.id),
-    senderId = uuid(r.sender_id);
-  if (r.workspace_id !== s.workspace.id || r.room_id !== roomId || typeof r.content !== 'string')
+
+function parseMessage(scope: MemberChatScope, roomId: string, raw: unknown): MemberMessage {
+  const row = object(raw);
+  const id = uuid(row.id);
+  const senderId = uuid(row.sender_id);
+  if (
+    row.workspace_id !== scope.workspace.id ||
+    row.room_id !== roomId ||
+    typeof row.content !== 'string'
+  )
     throw new AuthError('protocol');
-  const attachments = rows(r.attachments).map((file) => parseFile(s, roomId, file));
-  unique(attachments.map((f) => f.id));
+  const attachments = rows(row.attachments).map((file) => parseFile(scope, roomId, file));
+  requireUniqueIds(attachments.map((f) => f.id));
   if (attachments.some((f) => f.messageId !== id || f.uploaderId !== senderId))
     throw new AuthError('protocol');
   return {
     id,
-    workspaceId: s.workspace.id,
+    workspaceId: scope.workspace.id,
     roomId,
     senderId,
-    submissionId: uuid(r.submission_id),
-    createdAt: requiredString(r.created_at),
-    content: r.content,
+    submissionId: uuid(row.submission_id),
+    createdAt: requiredString(row.created_at),
+    content: row.content,
     attachments,
   };
 }
-export async function listRoomMessages(s: MemberChatScope, roomId: string, before?: string) {
+
+export async function listRoomMessages(scope: MemberChatScope, roomId: string, before?: string) {
   const data = object(
-    await s.connection.request(
+    await scope.connection.request(
       roomPath(roomId) + '/messages?limit=50' + (before ? '&before=' + encodeURIComponent(before) : ''),
       'GET',
-      s.workspace.slug,
+      scope.workspace.slug,
     ),
   );
-  const messages = rows(data.messages).map((m) => parseMessage(s, roomId, m));
-  unique(messages.map((m) => m.id));
+  const messages = rows(data.messages).map((m) => parseMessage(scope, roomId, m));
+  requireUniqueIds(messages.map((m) => m.id));
   const nextCursor = data.next_cursor === null ? null : requiredString(data.next_cursor);
   if (nextCursor && nextCursor === before) throw new AuthError('protocol');
   return { messages, nextCursor };
 }
-async function readFile(s: MemberChatScope, roomId: string, fileId: string) {
+
+async function readFile(scope: MemberChatScope, roomId: string, fileId: string) {
   const file = parseFile(
-    s,
+    scope,
     roomId,
-    await s.connection.request(roomPath(roomId) + '/files/' + uuid(fileId), 'GET', s.workspace.slug),
+    await scope.connection.request(
+      roomPath(roomId) + '/files/' + uuid(fileId),
+      'GET',
+      scope.workspace.slug,
+    ),
   );
   if (file.id !== fileId) throw new AuthError('protocol');
   return file;
 }
+
 export async function verifyRoomFile(
-  s: MemberChatScope,
+  scope: MemberChatScope,
   roomId: string,
   messageId: string,
   file: MemberFile,
 ) {
   if (
     file.roomId !== roomId ||
-    file.workspaceId !== s.workspace.id ||
+    file.workspaceId !== scope.workspace.id ||
     !messageId ||
     file.messageId !== messageId
-  )
+  ) {
     throw new AuthError('protocol');
-  const current = await readFile(s, roomId, file.id);
+  }
+  const current = await readFile(scope, roomId, file.id);
   if (
     current.messageId !== messageId ||
     current.uploaderId !== file.uploaderId ||
     current.size !== file.size ||
     current.name !== file.name ||
     current.mime !== file.mime
-  )
+  ) {
     throw new AuthError('protocol');
+  }
 }
+
 export async function uploadRoomFile(
-  s: MemberChatScope,
+  scope: MemberChatScope,
   roomId: string,
   file: PickedAttachment,
   operation: string,
   signal = new AbortController().signal,
 ) {
-  if (!s.connection.uploadMemberRoomFile || signal.aborted) throw new AuthError('request');
+  if (!scope.connection.uploadMemberRoomFile || signal.aborted) throw new AuthError('request');
   uuid(operation);
-  const room = await readMemberRoom(s, roomId);
+  const room = await readMemberRoom(scope, roomId);
   if (room.kind === 'direct' && room.members.length !== 2) throw new AuthError('conflict');
   if (signal.aborted) throw new AuthError('sessionChange');
   const saved = parseFile(
-    s,
+    scope,
     roomId,
-    await s.connection.uploadMemberRoomFile(s.workspace.slug, roomId, file, operation, signal),
+    await scope.connection.uploadMemberRoomFile(scope.workspace.slug, roomId, file, operation, signal),
   );
   if (signal.aborted) throw new AuthError('sessionChange');
   if (
     saved.messageId !== null ||
-    saved.uploaderId !== s.userId ||
+    saved.uploaderId !== scope.userId ||
     saved.name !== file.name ||
     saved.size !== file.size
-  )
+  ) {
     throw new AuthError('protocol');
+  }
   return saved;
 }
+
 function submission(input: RoomSubmission) {
   const ids = input.attachmentIds.map(uuid);
-  unique(ids);
+  requireUniqueIds(ids);
   if (
     ids.length > memberChatMaxFiles ||
     (!input.content.trim() && !ids.length) ||
     Array.from(input.content).length > memberChatTextLimit ||
     input.content.includes('\0')
-  )
+  ) {
     throw new AuthError('request');
+  }
   return { submission_id: uuid(input.submissionId), content: input.content, attachment_ids: ids };
 }
-function receipt(s: MemberChatScope, roomId: string, input: RoomSubmission, raw: unknown) {
-  const m = parseMessage(s, roomId, raw);
+
+function receipt(scope: MemberChatScope, roomId: string, input: RoomSubmission, raw: unknown) {
+  const message = parseMessage(scope, roomId, raw);
   if (
-    m.submissionId !== input.submissionId ||
-    m.senderId !== s.userId ||
-    m.content !== input.content ||
-    m.attachments.length !== input.attachmentIds.length ||
-    m.attachments.some((f) => !input.attachmentIds.includes(f.id))
-  )
+    message.submissionId !== input.submissionId ||
+    message.senderId !== scope.userId ||
+    message.content !== input.content ||
+    message.attachments.length !== input.attachmentIds.length ||
+    message.attachments.some((file, index) => file.id !== input.attachmentIds[index])
+  ) {
     throw new AuthError('protocol');
-  return m;
+  }
+  return message;
 }
+
 export async function postRoomMessage(
-  s: MemberChatScope,
+  scope: MemberChatScope,
   roomId: string,
   input: RoomSubmission,
   isCurrent = () => true,
 ) {
   const body = submission(input);
-  const room = await readMemberRoom(s, roomId);
+  const room = await readMemberRoom(scope, roomId);
   if (room.kind === 'direct' && room.members.length !== 2) throw new AuthError('conflict');
   if (!isCurrent()) throw new AuthError('sessionChange');
   return receipt(
-    s,
+    scope,
     roomId,
     input,
-    await s.connection.request(roomPath(roomId) + '/messages', 'POST', s.workspace.slug, body),
+    await scope.connection.request(roomPath(roomId) + '/messages', 'POST', scope.workspace.slug, body),
   );
 }
-export async function readRoomReceipt(s: MemberChatScope, roomId: string, input: RoomSubmission) {
+
+export async function readRoomReceipt(scope: MemberChatScope, roomId: string, input: RoomSubmission) {
   submission(input);
   try {
-    const raw = await s.connection.request(
+    const raw = await scope.connection.request(
       roomPath(roomId) + '/submissions/' + uuid(input.submissionId),
       'GET',
-      s.workspace.slug,
+      scope.workspace.slug,
     );
-    return receipt(s, roomId, input, raw);
+    return receipt(scope, roomId, input, raw);
   } catch (e) {
+    if (!(e instanceof AuthError) || e.kind !== 'missing') throw e;
+    const detail = e.http?.body;
     if (
-      !(e instanceof AuthError) ||
-      e.kind !== 'missing' ||
-      !e.http ||
-      object(e.http.body).error !== 'submission not found'
+      !detail ||
+      typeof detail !== 'object' ||
+      !('error' in detail) ||
+      detail.error !== 'submission not found'
     )
       throw e;
-    await readMemberRoom(s, roomId);
+    await readMemberRoom(scope, roomId);
     return null;
   }
 }

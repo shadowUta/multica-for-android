@@ -165,7 +165,10 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   ): Promise<T> {
     if (!/^[a-zA-Z0-9_-]+$/.test(id) || !/^[a-zA-Z0-9_-]+$/.test(slug) ||
         !Number.isSafeInteger(size) || size < 0 || size > attachmentSizeLimit) throw new AuthError('protocol');
-    if (!token || (memberRoomId !== undefined && (!operationId.test(memberRoomId) || !operationId.test(id)))) throw new AuthError('protocol');
+    if (!token) throw new AuthError('protocol');
+    if (memberRoomId !== undefined && (!operationId.test(memberRoomId) || !operationId.test(id))) {
+      throw new AuthError('protocol');
+    }
     const url = httpsOrigin(origin) + (memberRoomId === undefined ? '/api/attachments/' + id :
       '/api/member-chat/rooms/' + memberRoomId + '/files/' + id) + '/download';
     const controller = new AbortController();
@@ -185,8 +188,11 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       let target: URL;
       try {
         check();
-        if (memberRoomId !== undefined && initial.status !== 200) throw new AuthError(initial.status >= 300 && initial.status < 400 ?
-          'redirect' : initial.status >= 200 && initial.status < 300 ? 'protocol' : httpFailure(initial.status));
+        if (memberRoomId !== undefined && initial.status !== 200) {
+          if (initial.status >= 300 && initial.status < 400) throw new AuthError('redirect');
+          if (initial.status >= 200 && initial.status < 300) throw new AuthError('protocol');
+          throw new AuthError(httpFailure(initial.status));
+        }
         if (initial.status >= 200 && initial.status < 300) return await transfer.read(initial);
         if (![301, 302, 303, 307, 308].includes(initial.status)) throw new AuthError(httpFailure(initial.status));
         const location = initial.headers?.get('location');
@@ -316,9 +322,15 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
           !/^[a-zA-Z0-9_-]+$/.test(slug) || !file.name.trim() || !Number.isSafeInteger(file.size) ||
           file.size < 0 || file.size > attachmentSizeLimit) throw new AuthError('request');
       if (signal.aborted) throw new AuthError('sessionChange');
-      const {status,body} = await uploadTransport(httpsOrigin(origin) + '/api/member-chat/rooms/' + roomId + '/files', {
-        headers:{...clientHeaders(),Authorization:`Bearer ${token}`, 'X-Workspace-Slug':slug, 'Idempotency-Key':key},
-        file, target:{memberRoomId:roomId}, signal,
+      const url = httpsOrigin(origin) + '/api/member-chat/rooms/' + roomId + '/files';
+      const { status, body } = await uploadTransport(url, {
+        headers: {
+          ...clientHeaders(),
+          Authorization: `Bearer ${token}`,
+          'X-Workspace-Slug': slug,
+          'Idempotency-Key': key,
+        },
+        file, target: { memberRoomId: roomId }, signal,
       });
       if (status >= 300 && status < 400) throw new AuthError('redirect');
       if (status !== 200 && status !== 201) throw new AuthError(status >= 200 && status < 300 ? 'protocol' : httpFailure(status));

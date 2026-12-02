@@ -77,37 +77,49 @@ export function AttachmentActions({ file, connection, workspace, verify, disable
     previewFile.current = null;
   }
 
-  const permission = useRef({verify,onAccessLost});
-  permission.current = {verify,onAccessLost};
+  const permission = useRef({ verify, onAccessLost });
+  permission.current = { verify, onAccessLost };
   useEffect(() => {
     if (!memberRoomId || (!preview && !busy)) return;
-    let live = true, checking = false;
+    let live = true;
+    let checking = false;
     async function check() {
       if (checking || AppState.currentState !== 'active') return;
       checking = true;
-      try { await permission.current.verify(); }
-      catch (cause) {
+      try {
+        await permission.current.verify();
+      } catch (cause) {
         if (!live) return;
-        transfer.current?.abort(); closePreview(); setError(errorMessage(cause));
-        if (cause instanceof AuthError && ['missing','forbidden','signedOut','sessionChange'].includes(cause.kind)) permission.current.onAccessLost?.();
-      } finally { checking = false; }
+        transfer.current?.abort();
+        closePreview();
+        setError(errorMessage(cause));
+        if (cause instanceof AuthError && ['missing', 'forbidden', 'signedOut', 'sessionChange'].includes(cause.kind)) {
+          permission.current.onAccessLost?.();
+        }
+      } finally {
+        checking = false;
+      }
     }
-    const timer=setInterval(() => void check(),5_000);
-    const change=AppState.addEventListener('change',state=>{
-      if (state==='active') void check();
+    const timer = setInterval(() => void check(), 5_000);
+    const change = AppState.addEventListener('change', state => {
+      if (state === 'active') void check();
       else {
         if (readingPreview.current) transfer.current?.abort();
         if (preview) closePreview();
       }
     });
-    return () => { live=false; clearInterval(timer); change.remove(); };
-  },[memberRoomId,preview,busy]);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      change.remove();
+    };
+  }, [memberRoomId, preview, busy]);
 
   async function read(action: 'preview' | 'download') {
     if (!alive.current || transfer.current) return;
     if (file.size > attachmentSizeLimit) { setError('此文件超过 100 MiB，无法打开。'); return; }
     const controller = new AbortController();
-    readingPreview.current = action==='preview';
+    readingPreview.current = action === 'preview';
     transfer.current = controller;
     const current = () => alive.current && transfer.current === controller && !controller.signal.aborted;
     const verifyCurrent = async () => {

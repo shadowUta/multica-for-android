@@ -173,7 +173,8 @@ test('keeps account navigation usable with an empty workspace directory and leav
   await screen.findByRole('header', { name: '你的账号' });
   fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
   expect(screen.getByRole('button', { name: '账号与设置', selected: true })).toBeOnTheScreen();
-  expect(screen.getByRole('button', { name: '聊天' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '智能体聊天' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '成员聊天' })).toBeDisabled();
   fireEvent.press(screen.getByRole('button', { name: '切换工作区' }));
   await screen.findByText('当前账号暂无可访问的工作区。');
   fireEvent.press(screen.getByRole('button', { name: '打开导航' }));
