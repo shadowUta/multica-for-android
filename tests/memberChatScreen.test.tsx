@@ -126,7 +126,7 @@ test('a direct conversation selects only one other member, groups name and selec
 
 test('group owner can add and remove upon confirmation; ordinary members can leave', async () => {
   let current = { ...room };
-  jest.spyOn(api, 'readMemberRoom').mockImplementation(async () => current);
+  const read = jest.spyOn(api, 'readMemberRoom').mockImplementation(async () => current);
   jest.spyOn(api, 'listRoomMessages').mockResolvedValue({ messages: [], nextCursor: null });
   jest.spyOn(api, 'listMemberPeople').mockResolvedValue([alice, bob, chen]);
   const add = jest
@@ -142,15 +142,31 @@ test('group owner can add and remove upon confirmation; ordinary members can lea
   fireEvent.press(view.getByRole('button', { name: '添加群成员' }));
   fireEvent.press(await view.findByRole('radio', { name: chen.name }));
   expect(add).not.toHaveBeenCalled();
-  fireEvent.press(view.getByRole('button', { name: '确认添加成员' }));
+  await act(async () => {
+    fireEvent.press(view.getByRole('button', { name: '确认添加成员' }));
+  });
   fireEvent.press(await view.findByRole('button', { name: '移除' + chen.name }));
-  fireEvent.press(view.getByRole('button', { name: '确认移除成员' }));
-  await waitFor(() => expect(view.queryByRole('button', { name: '移除' + chen.name })).toBeNull());
+  await act(async () => {
+    fireEvent.press(view.getByRole('button', { name: '确认移除成员' }));
+  });
+  expect(view.getByText('群成员 · 2 人')).toBeOnTheScreen();
+  expect(view.queryByText(chen.name)).toBeNull();
   expect(add).toHaveBeenCalledTimes(1);
   expect(remove).toHaveBeenCalledTimes(1);
-  current = { ...current, ownerId: bob.id };
-  view.rerender(<MemberChatScreen {...props} invalidation={1} />);
-  await waitFor(() => expect(view.queryByRole('button', { name: '添加群成员' })).toBeNull());
+  let finishOwnerRead!: (room: api.MemberRoom) => void;
+  const ownerRead = new Promise<api.MemberRoom>(resolve => { finishOwnerRead = resolve; });
+  const readsBeforeChange = read.mock.calls.length;
+  read.mockReturnValueOnce(ownerRead);
+  await act(async () => {
+    view.rerender(<MemberChatScreen {...props} invalidation={1} />);
+  });
+  expect(read).toHaveBeenCalledTimes(readsBeforeChange + 1);
+  await act(async () => {
+    current = { ...current, ownerId: bob.id };
+    finishOwnerRead(current);
+  });
+  expect(view.queryByRole('button', { name: '添加群成员' })).toBeNull();
+  expect(view.queryByRole('button', { name: '移除' + bob.name })).toBeNull();
   fireEvent.press(view.getByRole('button', { name: '退出群聊' }));
   expect(leave).not.toHaveBeenCalled();
   fireEvent.press(view.getByRole('button', { name: '确认退出群聊' }));
