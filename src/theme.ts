@@ -57,6 +57,8 @@ const dark: Palette = {
 };
 
 function makeTheme(colors: Palette) {
+  const noticeFrame = { backgroundColor: colors.errorSurface, borderColor: colors.errorBorder, borderWidth: 1, borderRadius: 10, padding: 12 };
+  const noticeText = { color: colors.errorText, fontSize: 14, lineHeight: 21 };
   return {
     colors,
     styles: StyleSheet.create({
@@ -122,10 +124,9 @@ function makeTheme(colors: Palette) {
       focusedControl: { outlineColor: colors.focus, outlineWidth: 2, outlineOffset: -2 },
       disabled: { opacity: 0.48 },
       actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
-      notice: {
-        color: colors.errorText, backgroundColor: colors.errorSurface, borderColor: colors.errorBorder,
-        borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 14, lineHeight: 21,
-      },
+      notice: { ...noticeFrame, ...noticeText },
+      noticeFrame,
+      noticeText,
       account: {
         paddingVertical: 4, gap: 12, flexDirection: 'row', alignItems: 'flex-start',
       },

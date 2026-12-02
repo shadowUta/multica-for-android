@@ -36,6 +36,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
   }
 
   const account = {
+    notice: notice && notice !== 'address' ? <SessionNotice notice={notice} /> : undefined,
     onLeave: cancelEdit,
     onBack: () => {
       if (!editing) return false;
@@ -83,10 +84,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
   };
 
   return (
-    <>
-      <SessionNotice notice={notice === 'address' ? undefined : notice} />
-      <WorkspaceScreen connection={connection} userId={user.id} origin={origin} storageFor={storageFor}
-        navigation={navigation} account={account} />
-    </>
+    <WorkspaceScreen connection={connection} userId={user.id} origin={origin} storageFor={storageFor}
+      navigation={navigation} account={account} />
   );
 }
