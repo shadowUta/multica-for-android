@@ -2,6 +2,12 @@
 
 当前私有预览版为 **0.4.47（versionCode 64）**，应用 ID 为 `io.github.shadowuta.multica.preview`，面向 Android 16（API 36），包含 arm64-v8a 和 x86_64。APK 沿用预览签名，可从 0.4.46 覆盖安装。成员私信与群聊使用配套自托管服务，真机验收暂缓。[下载与验收材料](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.47)
 
+## 成员聊天服务端扩展
+
+要在 Android 0.4.47 中启用「成员聊天」，工作区管理员需要给自托管 Multica OSS 安装配套扩展。它提供双人私信、群成员管理、消息历史和附件收发。服务端在每次读取消息、预览或下载附件时检查会话成员身份，未加入会话的工作区管理员也无法查看内容。
+
+部署使用固定上游源码构建服务，运行 PostgreSQL 迁移 757，再更新 API 服务。具体命令和双账号验收步骤见安装指南。[下载 0.4.47 服务端扩展](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/member-chat-server-0.4.47.zip) · [安装指南](dev/member-chat/README.md) · [Go 与 SQL 源码](dev/member-chat/overlay/server)
+
 ## 新电脑开发
 
 先按指南安装 JDK 21 和 Android SDK 36 工具并设置环境变量。使用已有 GitHub 私库权限克隆，使用 Node 24.19.0 和 npm 11.17.0 从锁文件安装。以下安装命令假设仅连接一台干净的 Android 16 AVD 或测试手机。[Windows 新电脑开发指南](docs/windows-development.md)
