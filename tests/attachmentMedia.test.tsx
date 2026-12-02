@@ -17,6 +17,7 @@ jest.mock('../src/AttachmentMedia', () => {
 test.each([
   ['portrait', 'image/jpeg', 'image'],
   ['two.GIF', 'application/octet-stream', 'image'],
+  ['unlabelled.img', 'application/octet-stream', 'image'],
   ['frame.avif', '', 'image'],
   ['photo.WEBP', 'binary/octet-stream', 'image'],
   ['clip.MP4', 'application/octet-stream; charset=binary', 'video'],

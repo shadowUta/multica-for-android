@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.Animatable
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -108,6 +109,9 @@ class AttachmentMediaView(context: Context, appContext: AppContext) : ExpoView(c
         if (drawable == null) {
           fail()
         } else {
+          if (drawable is Animatable && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            target.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+          }
           target.setImageDrawable(drawable)
           animation = drawable as? Animatable
           animation?.start()

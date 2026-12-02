@@ -15,6 +15,6 @@ export function attachmentMediaKind(name: string, contentType: string): Attachme
   if (videoMime.has(mime)) return 'video';
   // Some storage providers supply an opaque type. Explicit document or text types take precedence.
   if (mime && mime !== 'application/octet-stream' && mime !== 'binary/octet-stream') return;
-  if (/\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif|avif)$/i.test(name.trim())) return 'image';
+  if (/\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif|avif|img)$/i.test(name.trim())) return 'image';
   if (/\.(mp4|m4v|webm|mkv|mov|3gp|3g2)$/i.test(name.trim())) return 'video';
 }
