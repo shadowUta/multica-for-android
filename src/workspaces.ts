@@ -4,8 +4,8 @@ import type { PreviewSession } from './session.ts';
 export type WorkspaceScope = { id: string; slug: string };
 export type Workspace = WorkspaceScope & { name: string };
 type Connection = ReturnType<PreviewSession['workspaceConnection']>;
-export type WorkspaceConnection = Omit<Connection, 'uploadAttachment' | 'canUploadAttachment'> &
-  Partial<Pick<Connection, 'uploadAttachment' | 'canUploadAttachment'>>;
+type OptionalTransfers = 'uploadAttachment' | 'canUploadAttachment' | 'uploadMemberRoomFile';
+export type WorkspaceConnection = Omit<Connection, OptionalTransfers> & Partial<Pick<Connection, OptionalTransfers>>;
 export type Runtime = {
   id: string;
   name: string;

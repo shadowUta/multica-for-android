@@ -139,7 +139,7 @@ test('the workspace keeps a pending inbox mark across tabs and reconciles it wit
   await act(async () => fireEvent.press(app.getByText('Unique notice')));
   await press('标记此通知为已读');
   await press('确认标记已读');
-  await tab('聊天');
+  await tab('智能体聊天');
   await app.findByText('当前账号暂无可见会话。');
   await tab('收件箱');
   await app.findByText('正在提交已读请求…');

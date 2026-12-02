@@ -17,7 +17,7 @@ export function documentFormat(name: string, mime: string): DocumentFormat | und
 
 export function DocumentReader({ file, format, initial, verify, denied, open }: {
   file: StagedAttachment; format: DocumentFormat; initial?: DocumentPage; verify: () => Promise<void>;
-  denied: () => void; open: () => void;
+  denied: () => void; open?: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const { width } = useWindowDimensions();
@@ -66,8 +66,8 @@ export function DocumentReader({ file, format, initial, verify, denied, open }: 
         <Image accessibilityLabel={'PDF 第 ' + (pageNumber + 1) + ' 页'} source={{ uri: page.image }} resizeMode="contain"
           style={{ width: imageWidth, height: imageWidth / (page.ratio || 1) }} />
       </ScrollView> : <Text selectable style={styles.prose}>{page.text || '本页没有可提取的文字。'}</Text>}
-    </> : <Text style={styles.body}>此文档无法在应用内预览，可使用其他应用查看。</Text>}
+    </> : <Text style={styles.body}>{open ? '此文档无法在应用内预览，可使用其他应用查看。' : '此文档无法在聊天室内预览。可下载到所选位置。'}</Text>}
     {!!error && <Text style={styles.notice} accessibilityRole="alert">{error}</Text>}
-    <Button secondary title="用其他应用打开" disabled={busy} onPress={open} />
+    {open && <Button secondary title="用其他应用打开" disabled={busy} onPress={open} />}
   </View>;
 }

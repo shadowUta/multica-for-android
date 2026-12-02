@@ -80,3 +80,15 @@ test('multipart sends the selected handle to one bound target and never resubmit
   expect(docs.beginUpload).toHaveBeenCalledWith(url, options.headers, 'selection', { issue_id: 'issue' });
   expect(docs.beginUpload).toHaveBeenCalledTimes(2);
 });
+
+test('member room multipart sends only the file and uses its dedicated operation key', async () => {
+  const room='10000000-0000-4000-8000-000000000001';
+  const key='20000000-0000-4000-8000-000000000001';
+  const url='https://workspace.test/api/member-chat/rooms/'+room+'/files';
+  const headers={Authorization:'Bearer fixture','X-Workspace-Slug':'team','Idempotency-Key':key};
+  docs.uploadResult.mockResolvedValueOnce({status:201,text:'{"id":"saved"}'});
+  const result=await attachmentUploadTransport(url,{headers,signal:new AbortController().signal,
+    file:{id:'selected',name:'report.txt',size:3,mime:'text/plain'},target:{memberRoomId:room}});
+  expect(result).toEqual({status:201,body:{id:'saved'}});
+  expect(docs.beginUpload).toHaveBeenCalledWith(url,headers,'selected',{});
+});
