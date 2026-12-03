@@ -5,6 +5,8 @@ import Network from 'lucide-react-native/icons/network';
 import BookOpen from 'lucide-react-native/icons/book-open';
 import GitBranch from 'lucide-react-native/icons/git-branch';
 import Cable from 'lucide-react-native/icons/cable';
+import Building2 from 'lucide-react-native/icons/building-2';
+import Workflow from 'lucide-react-native/icons/workflow';
 import Layers from 'lucide-react-native/icons/layers';
 import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import { ActionTile, TileGrid } from './ActionTiles';
@@ -15,13 +17,15 @@ import { MemberAdministration } from './MemberAdministration';
 import { CatalogAdministration } from './CatalogAdministration';
 import { CodeIntegrations } from './CodeIntegrations';
 import { WorkspaceMcpSettings } from './WorkspaceMcpSettings';
+import { WorkspaceDetailsPanel } from './WorkspaceDetailsPanel';
+import { WorkspaceWorkflowSettings } from './WorkspaceWorkflowSettings';
 import type { PanelHandle, PanelProps } from './AdminForm';
 
 export type AdministrationHandle = { back: () => boolean };
 type WorkspaceActions = { onSwitchWorkspace?: () => void; onAddWorkspace?: () => void };
-export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & { ref?: Ref<AdministrationHandle> };
-const panels = { members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务' } as const;
-const icons = { members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable };
+export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & { ref?: Ref<AdministrationHandle>; onChanged?:()=>void };
+const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流' } as const;
+const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow };
 type Panel = keyof typeof panels;
 
 export function WorkspaceManagementTiles({ onSwitchWorkspace, onAddWorkspace, onPanel }: WorkspaceActions & { onPanel?: (panel: Panel) => void }) {
@@ -52,13 +56,20 @@ export function WorkspaceAdministration({ ref, onSwitchWorkspace, onAddWorkspace
   if (panel === 'mcp' && role && role !== 'guest') {
     return <WorkspaceMcpSettings {...props} ref={inner} onBack={() => setPanel(undefined)} />;
   }
+  if(panel==='workflow' && role && role!=='guest') {
+    return <WorkspaceWorkflowSettings {...props} ref={inner} onBack={()=>setPanel(undefined)} />;
+  }
   return <ScrollView key={JSON.stringify([props.origin, workspace.id, userId, panel])} contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled">
     {panel && <View style={styles.actions}>
       <Text accessibilityRole="header" style={styles.name}>{panels[panel]}</Text>
       <Button title="返回工作区管理" secondary onPress={() => setPanel(undefined)} />
     </View>}
     {(!panel || !role || read.error) && <ReadStatus {...read} label="成员权限" onRefresh={() => void read.refresh()} />}
-    {role === 'guest' && <Text style={styles.body}>访客可在已共享项目中协作。</Text>}
+    {role === 'guest' && !panel && <><Text style={styles.body}>访客可在已共享项目中协作。</Text>
+      <ActionTile icon={Building2} title={panels.details} onPress={()=>setPanel('details')} /></>}
+    {panel==='details' && role && <WorkspaceDetailsPanel {...props} role={role}
+      lastOwner={role==='owner' && read.data!.list.filter(member=>member.role==='owner').length===1}
+      onDeparted={onSwitchWorkspace} />}
     {!panel && <WorkspaceManagementTiles onPanel={role && role !== 'guest' ? setPanel : undefined}
       onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
     {role && role !== 'guest' && <View style={styles.form}>

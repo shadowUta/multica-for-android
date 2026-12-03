@@ -1,9 +1,10 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Platform, StatusBar, useColorScheme } from 'react-native';
+import { AppState, Platform, StatusBar } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AccountSettings } from './AccountSettings';
+import { AppearanceProvider } from './AppearanceSettings';
 import { makeApi } from './auth';
 import { attachmentFileTransport } from './attachmentFileTransport';
 import { attachmentUploadTransport } from './attachmentSelection';
@@ -74,10 +75,9 @@ function Authenticated({ user, state }: {
 }
 
 export default function App() {
-  const theme = useColorScheme() === 'dark' ? previewTheme.dark : previewTheme.light;
   return (
     <SafeAreaProvider>
-      <ThemeContext.Provider value={theme}><Preview /></ThemeContext.Provider>
+      <AppearanceProvider><Preview /></AppearanceProvider>
     </SafeAreaProvider>
   );
 }

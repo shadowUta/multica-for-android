@@ -528,7 +528,7 @@ function WorkspaceHub({
           origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
         {tab === 'usage' && showingWorkspace && <WorkspaceUsageDashboard workspace={workspace} connection={connection} invalidation={invalidation} />}
         {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
-          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor}
+          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} onChanged={onInvalidate}
           onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection} userId={userId}
           notice={projectNotice} filter={projectFilter} onFilter={next => { setProjectFilter(next); setProjectNotice(''); }} onCreate={mayWriteProject ? () => setProjectPanel('create') : undefined}
@@ -586,6 +586,7 @@ function WorkspaceHub({
               verifyProject={verifyBoardProject}
               disabled={dispatching || !!project.error} onIssue={openIssue} onResetScroll={resetListScroll} />}
             {projectAvailable && !board && <IssueList workspace={workspace} connection={connection} projectId={projectId}
+              userId={userId} onInvalidate={onInvalidate}
               onOpen={openIssue} invalidation={invalidation} selectedId={issueId}
               navigationLocked={dispatching || !!project.error}
               query={query} page={page} status={status} onPage={changePage}
