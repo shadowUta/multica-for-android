@@ -4,11 +4,13 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import Send from 'lucide-react-native/icons/send';
 import { Keyboard, ScrollView, TextInput, View } from 'react-native';
 import { ChatComposerBar } from './ChatComposerBar';
+import { ChatTurnControls } from './ChatTurnControls';
+import {decodeRestoredFiles,type RestoredTurn,type TurnScope} from './chatTurns';
 import { appendDictation } from './dictatedText';
 import { AuthError, type PickedAttachment } from './auth';
 import { pickAttachments, discardAttachment } from './attachmentSelection';
 import {
-  ChatFileAccessUnconfirmed, chatMessageLimit, messageWithFiles, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
+  ChatFileAccessUnconfirmed, chatMessageLimit, displayChatBody, messageWithFiles, type ChatAttempt, type ChatDeliveryResult, type makeChatDelivery,
 } from './chatDelivery';
 import { Button, Text, ThemeContext } from './controls';
 import { useWorkspaceForm } from './useWorkspaceForm';
@@ -19,6 +21,8 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   rejected: '服务拒绝了发送，消息未送达。',
   invocationDenied: '当前无权调用此智能体，消息未送达。',
   sent: '消息已发送。',
+  steered: '补充说明已送入正在生成的回复。',
+  queued: '跟进消息已加入队列。',
   sameText: '请撰写不同的新消息。原发送仍待核对。',
   retryMismatch: '正文与原消息不一致，请核对后重试。',
   attachmentsMissing: '消息已发送，服务未将所选附件关联到消息。',
@@ -28,9 +32,11 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
 type FileDraft = { key: string; file: PickedAttachment; uploaded: boolean };
 const fingerprint = (id: string, body: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, id + ':' + body);
 
-export function ChatComposer({ scope, delivery, active, archived, privateFiles = false, shortKeyboard, canSend, afterSent, afterReconcile }: {
+const restoredDraftFields=['restoredFiles','restoreId'] as const;
+export function ChatComposer({ scope, delivery, turnScope, active, archived, privateFiles = false, shortKeyboard, canSend, afterSent, afterReconcile }: {
   scope: { origin: string; userId: string; workspace: {id:string}; sessionId: string; storageFor: (key:string) => SessionStorage };
   delivery: ReturnType<typeof makeChatDelivery>;
+  turnScope?:TurnScope;
   active: boolean;
   archived: boolean;
   privateFiles?: boolean;
@@ -40,8 +46,11 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
   afterReconcile: () => void;
 }) {
   const { colors, styles } = useContext(ThemeContext);
-  const form = useWorkspaceForm(scope, 'chat.compose/' + scope.sessionId, { text: '' });
+  const form = useWorkspaceForm(scope, 'chat.compose/' + scope.sessionId, { text: '',restoredFiles:'[]',restoreId:'' },restoredDraftFields);
   const draft = form.value.text;
+  const decodedRestores=decodeRestoredFiles(form.value.restoredFiles);
+  const restored=decodedRestores??[];
+  const [steerHead,setSteerHead]=useState('');
   const [focused, setFocused] = useState(false);
   const [newMessage, setNewMessage] = useState(false);
   const [retryId, setRetryId] = useState('');
@@ -90,7 +99,7 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
     try {
       const selected = await pickAttachments(controller.signal);
       if (!selected.length) return;
-      if (!current.current || activeDelivery.current !== delivery || !allowed.current || selection.current.length + selected.length > 16) {
+      if (!current.current || activeDelivery.current !== delivery || !allowed.current || restored.length+selection.current.length + selected.length > 16) {
         selected.forEach(discardAttachment);
         if (current.current && activeDelivery.current === delivery && allowed.current) setFileNotice('每条消息最多可选择 16 个附件。');
         return;
@@ -127,10 +136,19 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
 
   const canStartNew = !!attempts?.length && attempts.every((attempt) => attempt.receiptMissing && attempt.fingerprint);
   const composing = !!attempts && (!attempts.length || (canStartNew && newMessage));
+  async function restore(r:RestoredTurn) {
+    if(!composing || !form.ready || !decodedRestores || !allowed.current || running.current)throw new AuthError('conflict');
+    if(form.value.restoreId===r.id){await form.flush();return;}
+    const files=[...restored,...r.files.filter(f=>!restored.some(old=>old.id===f.id))];
+    const text=[draft,displayChatBody({role:'user',kind:'',content:r.content,attachments:r.files})].filter(Boolean).join('\n\n');
+    if(files.length+selection.current.length>16 || messageWithFiles(text,files).length>chatMessageLimit)throw new AuthError('request');
+    form.change({text,restoredFiles:JSON.stringify(files),restoreId:r.id});
+    await form.flush();
+  }
 
   async function act(id?: string, resubmit = false, allowWorkspaceFiles = false) {
-    if (running.current || (!id && (!allowed.current || !composing || !form.ready || !!form.error || (!draft.trim() && !selection.current.length)))) return;
-    if (!id && selection.current.length && !privateFiles && !allowWorkspaceFiles) {
+    if (running.current || (!id && (!allowed.current || !composing || !form.ready || !decodedRestores || !!form.error || (!draft.trim() && !selection.current.length && !restored.length)))) return;
+    if (!id && (selection.current.length || restored.length) && !privateFiles && !allowWorkspaceFiles) {
       Keyboard.dismiss();
       setReviewFiles(true);
       return;
@@ -168,7 +186,7 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
           transfer.current = undefined;
         }
       }
-      const files = id ? [] : selection.current.map(entry => entry.file);
+      const files = id ? [] : [...restored,...selection.current.map(entry => entry.file)];
       const content = messageWithFiles(draft, files);
       if (!id && content.length > chatMessageLimit) {
         setFileNotice('正文和附件链接超出消息长度，请缩短正文。');
@@ -179,9 +197,11 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
         await delivery.reconcile(id, sameView, fingerprint, form.clearVersion) : await delivery.submit({
           content, ...(files.length ? { attachmentIds: files.map(file => file.id), attachmentNames: files.map(file => file.name) } : {}),
           createId: () => { began = true; return randomUUID(); }, newMessage, fingerprint, isCurrent,
+          ...(steerHead && {steerHead}),
+          reportMode:!!turnScope,
           draftVersion: sent?.version, clearDraft: form.clearVersion,
         });
-      const accepted = outcome === 'sent' || outcome === 'attachmentsMissing' || outcome === 'attachmentsUnverified';
+      const accepted = outcome === 'sent' || outcome==='steered' || outcome==='queued' || outcome === 'attachmentsMissing' || outcome === 'attachmentsUnverified';
       const consumed = !id && (accepted || (began && outcome === 'pending'));
       if (began && outcome === 'pending') await form.clear(sent);
       if (!sameView()) return;
@@ -195,6 +215,7 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
       setResult(outcome);
       if (resubmit && outcome !== 'retryMismatch') setRetryId('');
       if (consumed) {
+        setSteerHead('');
         if (outcome === 'pending') setRetryDraft(draft);
         replaceFiles([]);
         setNewMessage(false);
@@ -212,10 +233,15 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
     }
   }
 
-  const sendDisabled = busy || !canSend || !form.ready || !!form.error || (!draft.trim() && !attachments.length);
+  const sendDisabled = busy || !canSend || !form.ready || !decodedRestores || !!form.error || (!draft.trim() && !attachments.length && !restored.length);
   return <ScrollView ref={composerScroll} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: shortKeyboard ? '100%' : '45%',
     borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}
     contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: shortKeyboard ? 0 : 6, gap: 5 }}>
+    {turnScope && !shortKeyboard && <ChatTurnControls scope={turnScope} disabled={busy||!canSend} canImport={composing && form.ready && active}
+      onRestore={restore} onSteer={setSteerHead} changed={afterReconcile}/>}
+    {!!steerHead && <Button secondary title="正在补充当前回复，改为排队" disabled={busy} onPress={()=>setSteerHead('')}/>}
+    {!decodedRestores && <Button danger title="取回的附件记录损坏，移除记录并保留正文" disabled={busy}
+      onPress={()=>form.change({restoredFiles:'[]',restoreId:''})}/>}
     {result && messages[result] && <Text accessibilityLiveRegion="polite" style={styles.body}>{messages[result]}</Text>}
     {!!fileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{fileNotice}</Text>}
     {readError && <Text accessibilityRole="alert" style={styles.notice}>无法确认会话状态，消息未提交。</Text>}
@@ -246,19 +272,23 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
         onPress={() => { setNewMessage(true); setResult(undefined); }} />}
       {active && composing && <>
         {!!attempts?.length && <Text style={styles.rowCaption}>请输入不同的新消息。原发送仍可核对。</Text>}
+        {restored.map(file=><View key={file.id} style={styles.rowMeta}><Text style={styles.rowCaption}>{file.name}</Text>
+          <Button danger title={'移除取回的附件 '+file.name} disabled={busy} onPress={()=>{
+            form.change({restoredFiles:JSON.stringify(restored.filter(f=>f.id!==file.id))});
+          }}/></View>)}
         {attachments.map(entry => <View key={entry.key} style={styles.rowMeta}>
           <Text style={styles.rowCaption}>{entry.file.name}</Text>
           <Button danger title="移除附件" accessibilityLabel={attachments.length === 1 ? '移除附件' : '移除附件 ' + entry.file.name}
             disabled={busy} onPress={() => { replaceFiles(selection.current.filter(file => file !== entry)); setFileNotice(''); }} />
         </View>)}
-        {reviewFiles && !!attachments.length && <View style={styles.field}>
+        {reviewFiles && (attachments.length+restored.length)>0 && <View style={styles.field}>
           <Text accessibilityRole="alert" style={styles.body}>此服务尚未确认私聊文件的访问权限。其他工作区成员可能读取这些附件。请只发送可在工作区内共享的文件。</Text>
           <View style={styles.actions}>
             <Button icon={Send} title="确认发送这些文件" disabled={sendDisabled} onPress={() => void act(undefined, false, true)} />
             <Button icon={ChevronLeft} title="返回检查文件" secondary onPress={() => setReviewFiles(false)} />
           </View>
         </View>}
-        <ChatComposerBar key={scope.sessionId} canAttach={delivery.canAttach && attachments.length < 16} disabled={busy || !canSend}
+        <ChatComposerBar key={scope.sessionId} canAttach={delivery.canAttach && attachments.length+restored.length < 16} disabled={busy || !canSend}
           onDictation={form.ready && active ? spoken=>{
             const value=appendDictation(draft,spoken,chatMessageLimit);
             if(value===undefined)return false;

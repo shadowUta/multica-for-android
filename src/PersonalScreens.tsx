@@ -436,6 +436,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
       <Button icon={ArrowDown} title="回到最新" secondary onPress={toLatest} />
     </View> : null}
     {newest && (delivery && origin && storageFor ? <ChatComposer key={dispatchKey(origin,userId,workspace.id,sessionId)}
+      turnScope={{connection,workspace,userId,sessionId}}
       scope={{origin,userId,workspace,sessionId,storageFor}} delivery={delivery} active={newest.session.active} archived={newest.session.archived} privateFiles={newest.session.privateFiles}
       shortKeyboard={shortKeyboard} canSend={!error} afterSent={toLatest} afterReconcile={() => void latest.refresh()} /> :
       <Text style={[styles.rowCaption, { paddingHorizontal: 16, paddingVertical: 8 }]}>聊天发送暂不可用。</Text>)}

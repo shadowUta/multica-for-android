@@ -237,6 +237,9 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       ...clientHeaders(),
     };
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    if (options.token && options.slug && method==='POST' && /^\/api\/tasks\/[\w-]+\/cancel(?:\?|$)/.test(path)) {
+      headers['X-Client-Capabilities'] += ',chat-draft-restore-v1';
+    }
     if (options.slug) {
       if (!/^[a-zA-Z0-9_-]+$/.test(options.slug)) throw new AuthError('protocol');
       headers['X-Workspace-Slug'] = options.slug;
