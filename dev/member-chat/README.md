@@ -2,7 +2,7 @@
 
 本扩展为 Android 0.4.47 提供成员私信、群聊、消息历史和受会话权限保护的附件。适配的 Multica OSS 提交为 `0c5ee1f07d87dc62cc9c6138cef7f7f44a74eb9f`。完整补丁包含 Go 路由、服务启动逻辑、授权测试和数据库迁移，可与此前的智能体聊天文件授权补丁同时使用。
 
-从私有发布页下载并解压 `member-chat-server-0.4.47.zip`，或直接使用本目录的 `member-chat.patch`。发布压缩包的 SHA-256 为 `24b75c1b132eba7199a97f2a991449e533e974e7f6dfa0c556e3c577fb1c4df9`。[下载服务端扩展](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/member-chat-server-0.4.47.zip)
+从 GitHub Releases 下载并解压 `member-chat-server-0.4.47.zip`，或直接使用本目录的 `member-chat.patch`。发布压缩包的 SHA-256 为 `24b75c1b132eba7199a97f2a991449e533e974e7f6dfa0c556e3c577fb1c4df9`。[下载服务端扩展](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.47/member-chat-server-0.4.47.zip)
 
 ## 安装
 
