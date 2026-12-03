@@ -11,6 +11,7 @@ import { canManageDocuments, type DirectoryEntry } from './documentFiles';
 import { readPreviewMember } from './workflowPreviews';
 import { joinDocumentLive, type LiveState } from './documentLive';
 import { DocumentEdits } from './DocumentEdits';
+import { DocumentActivity } from './DocumentActivity';
 import { documentDrafts, type BodyDraft as Draft, type DocJournal, type ReplacementDraft } from './documentDrafts';
 import type { SessionStorage } from './session';
 import { loadDocumentTree, readDocument, saveDocument, type DocScope, type DocumentBody } from './documents';
@@ -153,6 +154,7 @@ function DocumentDetail({ scope, origin, userId, id, invalidation, edited, after
       <Text accessibilityRole="header" style={styles.name}>{snapshot.data.title || '无标题文档'}</Text>
       <Text style={styles.rowCaption}>只读 · 修订 {snapshot.data.revision}</Text>
       {!!snapshot.data.content && <ReadingBody label="文档正文" source={snapshot.data.content} item={'doc:' + id} />}
+      {!snapshot.error && <DocumentActivity scope={scope} doc={snapshot.data} userId={userId} canWrite={false} refresh={snapshot.refresh}/>}
     </View>)}</>;
 }
 
@@ -283,6 +285,8 @@ function DocumentEditor({ scope, origin, userId, doc, refresh, afterSave, edited
       {shown.current.content ? <ReadingBody label="文档正文" source={shown.current.content} item={'doc:' + doc.id} /> :
         <Text style={styles.body}>暂无正文。</Text>}
       {!partial && <Button secondary title="编辑文档" onPress={() => { change(fresh(shown.current)); setNotice(''); }} />}
+      {!partial && <DocumentActivity scope={scope} doc={shown.current} userId={userId} canWrite
+        refresh={()=>Promise.all([refresh(),afterSave()])} />}
       <DocumentEdits scope={scope} doc={shown.current} recovered={replacement} onDraft={persist}
         onDirty={(value) => { setPartial(value); if (!value) setReplacement(undefined); edited.current = value; }}
         onRefresh={() => { void refresh(); }} onUpdate={(value) => { shown.current = value; void refresh(); void afterSave(); }} />
