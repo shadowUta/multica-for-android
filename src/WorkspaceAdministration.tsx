@@ -10,6 +10,8 @@ import Workflow from 'lucide-react-native/icons/workflow';
 import Blocks from 'lucide-react-native/icons/blocks';
 import Wallet from 'lucide-react-native/icons/wallet';
 import Monitor from 'lucide-react-native/icons/monitor';
+import Zap from 'lucide-react-native/icons/zap';
+import { QuickActionSettings } from './QuickActionSettings';
 import Layers from 'lucide-react-native/icons/layers';
 import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import { ActionTile, TileGrid } from './ActionTiles';
@@ -30,8 +32,8 @@ import type { PanelHandle, PanelProps } from './AdminForm';
 export type AdministrationHandle = { back: () => boolean };
 type WorkspaceActions = { onSwitchWorkspace?: () => void; onAddWorkspace?: () => void };
 export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & { ref?: Ref<AdministrationHandle>; onChanged?:()=>void };
-const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流', integrations:'应用与集成', runtimes:'运行设备与执行配置', billing:'订阅与积分' } as const;
-const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow, integrations:Blocks, runtimes:Monitor, billing:Wallet };
+const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流', quickActions:'议题快捷动作', integrations:'应用与集成', runtimes:'运行设备与执行配置', billing:'订阅与积分' } as const;
+const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow, quickActions:Zap, integrations:Blocks, runtimes:Monitor, billing:Wallet };
 type Panel = keyof typeof panels;
 
 export function WorkspaceManagementTiles({ onSwitchWorkspace, onAddWorkspace, onPanel }: WorkspaceActions & { onPanel?: (panel: Panel) => void }) {
@@ -88,6 +90,7 @@ export function WorkspaceAdministration({ ref, onSwitchWorkspace, onAddWorkspace
       {panel === 'members' && <MemberAdministration {...props} panelRef={inner} role={role} list={read.data!.list} reload={read.refresh} />}
       {(panel === 'squads' || panel === 'skills') && <CatalogAdministration key={panel} {...props} panelRef={inner} role={role} kind={panel} list={read.data!.list} />}
       {panel === 'code' && <CodeIntegrations {...props} role={role} />}
+      {panel === 'quickActions' && <QuickActionSettings {...props} panelRef={inner} role={role} />}
       {panel === 'billing' && <BillingSettings {...props} role={role}/>}
     </View>}
   </ScrollView>;
