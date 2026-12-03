@@ -20,6 +20,9 @@ import type { Devices } from './workspaces';
 import { useForegroundRead } from './useForegroundRead';
 import { useWorkspaceForm } from './useWorkspaceForm';
 import { AgentModelFields } from './AgentModelFields';
+import { emptyBuilderDraft, type BuilderDraft } from './agentBuilderProtocol';
+import { qoderCatalog } from './agentProviderConfig';
+import { Choice } from './DefinitionEditor';
 
 export type CatalogRefresh = () => Promise<{ data: Devices } | { error: string } | undefined>;
 type FormValues = {
@@ -41,7 +44,7 @@ const initial: FormValues = {
   maxConcurrentTasks: '6',
 };
 export const agentFormFields = Object.keys(initial) as (keyof FormValues)[];
-const addedFields = ['thinkingLevel'] as const;
+const addedFields = ['thinkingLevel','qoder'] as const;
 const labels: Record<keyof FormValues, string> = {
   name: '智能体名称',
   description: '描述',
@@ -71,6 +74,7 @@ export function AgentSettingsEditor({
   refresh,
   refreshCatalog,
   onCreated,
+  onBuilder,
   denied,
 }: {
   scope: AgentSettingsScope & { origin: string; storageFor: (key: string) => SessionStorage };
@@ -81,11 +85,12 @@ export function AgentSettingsEditor({
   refresh: () => Promise<unknown>;
   refreshCatalog: CatalogRefresh;
   onCreated: (id: string) => void;
+  onBuilder?: (seed: { runtimeId: string; draft: BuilderDraft }) => void;
   denied: () => void;
 }) {
   const { styles, colors } = useContext(ThemeContext);
   const creating = !base;
-  const defaults = { ...initial, changed: '[]', revision: '' };
+  const defaults = { ...initial, changed: '[]', revision: '', qoder:'' };
   const form = useWorkspaceForm(scope, 'agent.settings/' + (base?.id || 'create'), defaults, addedFields);
   const changed = useMemo((): (keyof FormValues)[] => {
     try {
@@ -142,6 +147,10 @@ export function AgentSettingsEditor({
   const selected = options.find((r) => r.id === values.runtimeId);
   const runtimeChanged = creating || values.runtimeId !== base?.runtimeId;
   const presetModel = selected?.provider === 'qoder_cloud';
+  const bindingCloud = presetModel && runtimeChanged;
+  const readCloud = useCallback(() => bindingCloud ? qoderCatalog(scope) : Promise.resolve([]),[scope,bindingCloud]);
+  const cloud = useForegroundRead(readCloud,30000,invalidation);
+  const cloudId = bindingCloud ? form.value.qoder : undefined;
   const stale = !!base && changed.length > 0 && form.value.revision !== revision;
   const number = Number(values.maxConcurrentTasks);
   const invalidCount = !/^\d+$/.test(values.maxConcurrentTasks) || number < 1 || number > 50;
@@ -167,8 +176,8 @@ export function AgentSettingsEditor({
     !invalidCount &&
     !invalidDescription &&
     !!values.name.trim() &&
-    (!runtimeChanged || (!!selected && !presetModel)) &&
-    (!presetModel || values.model === base?.model) &&
+    (!runtimeChanged || (!!selected && (!bindingCloud || cloud.data?.some(x=>x.id===cloudId)))) &&
+    (!presetModel || (bindingCloud ? !values.model && !values.thinkingLevel : values.model===base?.model)) &&
     (creating ||
       changed.some((key) =>
         key === 'maxConcurrentTasks'
@@ -197,14 +206,18 @@ export function AgentSettingsEditor({
       if (!active.current) return;
       const fields: AgentSettingsFields = { ...values, name: values.name.trim(), maxConcurrentTasks: number };
       if (!base) {
-        const created = await createConfiguredAgent(scope, fields, attempt, current);
+        const created = cloudId ? await createConfiguredAgent(scope, fields, attempt, current,undefined,cloudId) :
+          await createConfiguredAgent(scope, fields, attempt, current);
         await form.clear(entry).catch(() => {});
         await createDone(created.id);
       } else {
         const changes = Object.fromEntries(
           changed.filter((key) => fields[key] !== base[key]).map((key) => [key, fields[key]]),
         );
-        if (Object.keys(changes).length) await saveAgentSettings(scope, base, changes, current);
+        if (Object.keys(changes).length) {
+          if (cloudId) await saveAgentSettings(scope,base,changes,current,cloudId);
+          else await saveAgentSettings(scope,base,changes,current);
+        }
         await form.clear(entry);
         if (active.current) {
           setNotice('配置已保存。');
@@ -354,6 +367,16 @@ export function AgentSettingsEditor({
     );
   return (
     <View style={styles.form}>
+      {creating && onBuilder && <Button title="使用 AI 创建助手" secondary disabled={disabled} onPress={() => {
+        onBuilder({ runtimeId: values.runtimeId, draft: {
+          ...emptyBuilderDraft,
+          name: values.name,
+          description: values.description,
+          instructions: values.instructions,
+          model: values.model,
+          thinking_level: values.thinkingLevel,
+        } });
+      }} />}
       {creating && <Text style={styles.rowCaption}>新建智能体默认仅自己可调用。</Text>}
       {input('name', '智能体名称')}
       {input('description', '描述', true)}
@@ -404,9 +427,9 @@ export function AgentSettingsEditor({
                 accessibilityLabel={item.name}
                 accessibilityState={{
                   checked: values.runtimeId === item.id,
-                  disabled: disabled || (item.provider === 'qoder_cloud' && item.id !== base?.runtimeId),
+                  disabled,
                 }}
-                disabled={disabled || (item.provider === 'qoder_cloud' && item.id !== base?.runtimeId)}
+                disabled={disabled}
                 style={({ pressed }) => [
                   styles.listRow,
                   values.runtimeId === item.id && styles.selectedRow,
@@ -419,15 +442,19 @@ export function AgentSettingsEditor({
               >
                 <Text style={styles.rowTitle}>{item.name}</Text>
                 {!!item.provider && <Text style={styles.rowCaption}>{item.provider}</Text>}
-                {item.provider === 'qoder_cloud' && item.id !== base?.runtimeId && (
-                  <Text style={styles.rowCaption}>请在桌面端绑定 Qoder Cloud 智能体。</Text>
-                )}
               </ActionPressable>
             ))}
             {runtimes.data && !options.length && <Text style={styles.body}>当前没有可用的运行设备。</Text>}
           </View>
         )}
       </View>
+      {bindingCloud && <View style={styles.field}>
+        <ReadStatus {...cloud} label="Qoder 云端智能体目录" onRefresh={()=>void cloud.refresh()}/>
+        <Choice label="绑定 Qoder 云端智能体" items={cloud.data??[]} value={cloudId??''} onChange={qoder=>form.change({qoder})}
+          disabled={disabled || !cloud.data?.length}/>
+        {cloud.data?.length===0 && <Text style={styles.body}>此工作区没有可绑定的 Qoder 云端智能体。</Text>}
+        {base && <Text style={styles.notice}>切换后将使用所选云端智能体的运行配置、模型和服务等级。</Text>}
+      </View>}
       <AgentModelFields key={values.runtimeId} scope={scope} runtime={selected} values={values}
         savedModel={base?.model} serviceTier={base?.serviceTier} disabled={disabled} onChange={editFields} />
       {input('maxConcurrentTasks', '并发任务上限')}

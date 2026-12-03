@@ -1,4 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { CollaborationIssuePicker } from './CollaborationIssuePicker';
+import { issueReference } from './issueCollaboration';
 import { AccessibilityInfo, AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +17,8 @@ import { restoreScreenReaderFocus } from './sidebarFocus';
 import { LocalStatusPreview } from './LocalStatusPreview';
 import { ConfirmStatusChange } from './IssueEditor';
 import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
+import { steerableTurns } from './commentRunRouting';
+import { useCommentPreferences } from './IssueEditingPreferences';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
@@ -23,7 +27,8 @@ export type PreviewAction = { kind: 'status' } | {
 
 type Preview = { revision: number; target: string } & (
   { kind: 'status'; value: Awaited<ReturnType<typeof previewStatus>> } |
-  { kind: 'comment'; content: string; parentId: string | null; parent?: DiscussionComment; operation?: string; value: Awaited<ReturnType<typeof previewComment>> }
+  { kind: 'comment'; content: string; parentId: string | null; parent?: DiscussionComment; operation?: string; value: Awaited<ReturnType<typeof previewComment>>;
+    turns?:Awaited<ReturnType<typeof steerableTurns>>; steerTaskIds?:string[] }
 );
 
 function canPreview(role?: string) {
@@ -76,6 +81,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
   const local = usesLocalContract(delivery);
+  const replyPreference=useCommentPreferences().reply;
   const canSend = local || !!delivery?.submit;
   const [status, setStatus] = useState('');
   const parentId = action.kind === 'comment' ? action.parentId : undefined;
@@ -89,6 +95,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
   const draftValue = useRef('');
   const [deliveryNotice, setDeliveryNotice] = useState('');
   const [focused, setFocused] = useState(false);
+  const [pickReference,setPickReference] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -209,6 +216,12 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
             value: { agents: [], blocked: 0 } }
           : { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null, parent: checkedParent,
             value: await previewComment(connection, workspace, issue.id, draft, parentId) };
+      if(!local && canSend && data.kind==='comment' && data.value.agents.length) {
+        try {
+          data.turns=await steerableTurns(connection,workspace,issue.id,data.value.agents,checkedParent);
+          data.steerTaskIds=data.turns.filter(t=>t.sameThread && replyPreference==='steer').map(t=>t.id);
+        } catch { /* Older servers can still accept a normal follow-up comment. */ }
+      }
       await verify();
       setResult(data);
     } catch (failure) {
@@ -261,6 +274,10 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
         }
         const latest = await previewComment(connection, workspace, issue.id, confirmed.content, parentId);
         if (!sameCommentPreview(confirmed.value, latest)) throw new AuthError('conflict');
+        if(confirmed.steerTaskIds?.length){
+          const active=await steerableTurns(connection,workspace,issue.id,latest.agents,currentParent);
+          if(!confirmed.steerTaskIds.every(id=>active.some(t=>t.id===id))) throw new AuthError('conflict');
+        }
         await verifyIssue();
         await verifyCommentMember(delivery);
       }, current, { operation: confirmed.operation, revision: confirmed.revision, draftVersion: confirmedVersion });
@@ -365,6 +382,15 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
               {!!parentSummary && <Text style={styles.body}>{parentSummary}</Text>}
             </View>}
             {draftInput}
+            {!local && <Button title={pickReference ? '收起引用议题' : '引用其他议题'} secondary expanded={pickReference}
+              disabled={busy || draftState === 'loading' || draftState === 'loadError'} onPress={() => setPickReference(!pickReference)} />}
+            {!local && pickReference && <CollaborationIssuePicker scope={scope} exclude={scope.issue.id} disabled={busy}
+              select={target => {
+                const next = [draft.trimEnd(),issueReference(target)].filter(Boolean).join(' ');
+                if (next.length > 8000) { setError('评论超过 8000 字符，请精简后插入引用。'); return; }
+                editDraft(next);
+                setPickReference(false);
+              }}/>}
             {local && draftPending && <Text style={styles.notice}>此草稿已有待核对记录。请在讨论中按原编号核对。</Text>}
           </>}
           {deliveryNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{deliveryNotice}</Text>}
@@ -387,6 +413,11 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
             </> : <>
               <Text style={styles.label}>{result.value.agents.length ? '可能唤起的智能体' : '预计不会唤起智能体。'}</Text>
               {result.value.agents.map((agent) => <Text key={agent.id} style={styles.body}>{agent.name}</Text>)}
+              {result.turns?.map(t=>{
+                const selected=result.steerTaskIds?.includes(t.id);
+                return <Button secondary key={t.id} disabled={busy || sending} title={t.name+' · '+(selected?'补充到当前运行':'当前运行结束后跟进')}
+                  onPress={()=>setResult({...result,steerTaskIds:selected?result.steerTaskIds?.filter(id=>id!==t.id):[...(result.steerTaskIds??[]),t.id]})}/>;
+              })}
               {result.value.blocked > 0 && <Text style={styles.body}>服务标记了 {result.value.blocked} 个受限的提及目标。</Text>}
               {canSend && (attempts && !draftPending
                 ? <Button title={sending ? '正在发送…' : '确认发送'} disabled={!ready} onPress={() => void confirmComment()} />

@@ -6,17 +6,20 @@ import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { ReadingBody } from './ReadingBody';
 import { SquadMembers } from './SquadMembers';
 import { SkillResources } from './SkillResources';
+import { SkillArchiveExport, SkillArchiveImport, SkillAvailability } from './SkillArchiveActions';
+import { SquadInsights } from './TeamDirectoryDetails';
+import type { DirectoryLinks } from './teamDirectory';
 import { useRead } from './useRead';
 import { adminRequest, agentChoices, catalog, catalogItem, detail, isAdmin, manages, members, validatedSkillBody,
   type CatalogItem, type CatalogKind } from './administrationApi';
 import { WriteNotice } from './WorkspaceWrite';
 import { useWorkspaceForm } from './useWorkspaceForm';
 
-type Props = PanelProps & { kind: CatalogKind; list: Awaited<ReturnType<typeof members>> };
+type Props = PanelProps & DirectoryLinks & { kind: CatalogKind; list: Awaited<ReturnType<typeof members>>; initialId?:string; onReturnSearch?:()=>void };
 export function CatalogAdministration(props: Props) {
   const { workspace, connection, userId, kind, invalidation } = props;
   const { styles } = useContext(ThemeContext);
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState<string|undefined>(props.initialId);
   const [updated, update] = useState(0);
   const [editing, edit] = useState(false);
   const inside = useRef<PanelHandle>(null);
@@ -26,7 +29,10 @@ export function CatalogAdministration(props: Props) {
     [workspace, connection, userId, kind, selected]), 60_000, invalidation + updated, undefined, !!selected);
   const agents = useRead(useCallback(() => agentChoices({ workspace, connection, userId }), [workspace, connection, userId]),
     60_000, invalidation, undefined, kind === 'squads' && (!!selected || editing));
-  function close() { edit(false); select(undefined); update(n => n + 1); }
+  function close() {
+    if (selected && selected===props.initialId && props.onReturnSearch) { props.onReturnSearch(); return; }
+    edit(false); select(undefined); update(n => n + 1);
+  }
   useImperativeHandle(props.panelRef, () => ({ back() {
     if (inside.current?.back()) return true;
     if (editing && selected) { edit(false); return true; }
@@ -39,10 +45,11 @@ export function CatalogAdministration(props: Props) {
     {read.data?.length === 0 && <Text style={styles.body}>暂无{label}。</Text>}
     {read.data?.map(item => <Button key={item.id} title={item.name} secondary onPress={() => select(item.id)} />)}
     <Button title={'新建 ' + label} disabled={!read.data || !!read.error} onPress={() => edit(true)} />
+    {kind === 'skills' && read.data && !read.error && <SkillArchiveImport {...props} onOpen={id=>{ update(n=>n+1); select(id); }} />}
   </View>;
   const current = selected ? record.data : undefined;
   return <View style={styles.form}>
-    <Button title={kind === 'squads' ? '返回小队列表' : '返回 Skill 列表'} secondary onPress={close} />
+    <Button title={selected && selected===props.initialId?'返回搜索结果':kind === 'squads' ? '返回小队列表' : '返回 Skill 列表'} secondary onPress={close} />
     {selected && (kind === 'skills' || editing || !current || record.error) &&
       <ReadStatus {...record} label={label} onRefresh={() => void record.refresh()} />}
     {kind === 'squads' && (!agents.data || agents.error) &&
@@ -135,7 +142,8 @@ function CatalogRecord(props: RecordProps) {
       <Text style={styles.rowTitle}>{item.name}</Text>
       {!!item.description && <Text style={styles.body}>{item.description}</Text>}
       {!!item.content && <ReadingBody source={item.content} label={squad ? '团队指令' : 'Skill 正文'} />}
-      {!squad && <SkillResources {...props} item={item} />}
+      {!squad && <><SkillResources {...props} item={item} /><SkillArchiveExport {...props} item={item} />
+        <SkillAvailability {...props} item={item} /></>}
       {item.leader && <Text style={styles.rowCaption}>负责人 · {agents.find(a => a.id === item.leader)?.name ?? item.leader}</Text>}
       {canManage && <><Button title={'编辑 ' + label} secondary disabled={action.busy} onPress={() => edit(true)} />
         <ConfirmAction title={(squad ? '归档 ' : '删除 ') + label} prompt={squad ? '归档后，当前指派将转交给负责人。' : '删除这个工作区 Skill 及其内容？'} disabled={action.busy} run={() => void destroy()} /></>}
@@ -143,6 +151,8 @@ function CatalogRecord(props: RecordProps) {
     {squad && item && !editing && <SquadMembers {...props} squad={item} onDetail={setMemberDetail}
       people={[...agents.map(asAgent), ...props.list.map(asMember)]}
       candidates={[...allowedAgents.map(asAgent), ...props.list.filter(m => m.role !== 'guest').map(asMember)]} />}
+    {squad && item && !editing && !memberDetail && <SquadInsights {...props} id={item.id} canManage={canManage}
+      people={[...agents.map(asAgent), ...props.list.map(asMember)]}/>}
     <WriteNotice text={action.notice} />
   </View>;
 }

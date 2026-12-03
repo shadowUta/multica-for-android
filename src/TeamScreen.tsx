@@ -8,6 +8,7 @@ import { AuthError } from './auth';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { DirectoryCard } from './DirectoryCard';
 import { AgentCreateEntry, AgentSettingsScreen } from './AgentSettingsScreen';
+import { ArchivedAgentsEntry } from './AgentManagementPanel';
 import type { SessionStorage } from './session';
 import { RunDetails, runStatusName, useRunAccess } from './RunDetails';
 import type { RunCommandJournal } from './runControls';
@@ -28,7 +29,7 @@ type TeamProps = {
   origin?: string; storageFor?: (key:string)=>SessionStorage;
   workspace: Workspace; userId: string; connection: WorkspaceConnection; invalidation: number;
   catalog: ReturnType<typeof useRead<Devices>>; page?: TeamPage;
-  open: (page: TeamPage) => void; changePage: (page: TeamPage) => void;
+  open: (page: TeamPage) => void; changePage: (page: TeamPage) => void; onManageRuntime?:(id:string)=>void;
 };
 type TeamReads = Pick<TeamProps, 'workspace' | 'userId' | 'connection' | 'invalidation' | 'runJournal'>;
 
@@ -46,7 +47,7 @@ function TeamRow({ title, caption, label, disabled, onPress }: {
   );
 }
 
-export function TeamScreen({ catalog, page, open, changePage, origin, storageFor, ...reads }: TeamProps) {
+export function TeamScreen({ catalog, page, open, changePage, origin, storageFor, onManageRuntime, ...reads }: TeamProps) {
   const { styles } = useContext(ThemeContext);
   const devices = catalog.data;
   const runtimeId = page?.kind === 'runtime' ? page.id : page && 'scope' in page ? page.scope.runtimeId : undefined;
@@ -93,6 +94,7 @@ export function TeamScreen({ catalog, page, open, changePage, origin, storageFor
           {!!runtime.device && <Text style={styles.body}>{runtime.device}</Text>}
           {!!runtime.lastSeen && <Text style={styles.body}>最近心跳 {new Date(runtime.lastSeen).toLocaleString()}</Text>}
           <Text style={styles.body}>从当前可见的绑定智能体查看此设备的议题运行。</Text>
+          {onManageRuntime && <Button title="管理此设备" secondary icon={Settings} disabled={!canRead} onPress={()=>onManageRuntime(runtime.id)}/>}
         </> : <Text style={styles.notice}>当前账号只能查看此设备的目录信息。</Text>}
       </View>}
       {devices && (!page || runtime?.selectable) && <View style={styles.field}>
@@ -101,6 +103,7 @@ export function TeamScreen({ catalog, page, open, changePage, origin, storageFor
           {!page && canRead && origin && storageFor && <AgentCreateEntry scope={settingsScope} invalidation={reads.invalidation}
             onPress={() => open({kind:'agent-create'})} />}
         </View>
+        {!page && canRead && origin && storageFor && <ArchivedAgentsEntry scope={settingsScope} invalidation={reads.invalidation} onChanged={catalog.refresh}/>}
         {agents.length === 0 && <EmptyState>{page ? '暂无可见的绑定智能体。' : '此工作区暂无可见的智能体。'}</EmptyState>}
         {!!agents.length && <View style={styles.directoryCards}>
           {agents.map((item) => {

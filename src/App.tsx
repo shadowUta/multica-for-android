@@ -1,15 +1,20 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { getItemAsync, setItemAsync } from 'expo-secure-store';
 import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Platform, StatusBar, useColorScheme } from 'react-native';
+import { AppState, Platform, StatusBar } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AccountSettings } from './AccountSettings';
+import { AppearanceProvider } from './AppearanceSettings';
+import { ReadingPreferencesProvider } from './ReadingPreferences';
+import { KeyboardPreferencesProvider } from './KeyboardPreferences';
+import { CommentPreferencesProvider } from './IssueEditingPreferences';
 import { makeApi } from './auth';
 import { attachmentFileTransport } from './attachmentFileTransport';
 import { attachmentUploadTransport } from './attachmentSelection';
 import { LoginScreen } from './LoginScreen';
 import { PreviewSession, type SessionStorage } from './session';
-import { previewTheme } from './theme';
+import {ThemeLibraryProvider} from './ThemeLibrary';
+import {isDarkBackground} from './installedThemes';
 import { ThemeContext } from './controls';
 import type { WorkspaceNavigation } from './WorkspaceScreen';
 import config from '../app.json';
@@ -20,6 +25,10 @@ const storageFor = (key: string): SessionStorage => ({
   write: (value) => setItemAsync(key, value),
 });
 const session = new PreviewSession(makeApi(expoFetch, config.expo.version, attachmentFileTransport, attachmentUploadTransport), storageFor(storageKey));
+const typographyStorage=storageFor('multica.appearance.typography');
+const paletteStorage=storageFor('multica.appearance.palette-library');
+const shortcutStorage=storageFor('multica.input.shortcuts');
+const commentStorage=storageFor('multica.issue.comment-preferences');
 // The Android Activity may recreate its React surface during the same authenticated session.
 let androidWorkspace: { origin: string; userId: string; navigation: WorkspaceNavigation } | undefined;
 session.subscribe(() => {
@@ -51,7 +60,7 @@ function Preview() {
 
   return (
     <SafeAreaView testID="preview-root" style={theme.styles.root}>
-      <StatusBar barStyle={theme === previewTheme.dark ? 'light-content' : 'dark-content'} />
+      <StatusBar barStyle={isDarkBackground(theme.colors.background) ? 'light-content' : 'dark-content'} />
       {state.phase === 'account' && state.user ?
         <Authenticated key={state.origin + ':' + state.user.id} user={state.user} state={state} /> :
         <LoginScreen session={session} state={state} />}
@@ -74,10 +83,11 @@ function Authenticated({ user, state }: {
 }
 
 export default function App() {
-  const theme = useColorScheme() === 'dark' ? previewTheme.dark : previewTheme.light;
   return (
     <SafeAreaProvider>
-      <ThemeContext.Provider value={theme}><Preview /></ThemeContext.Provider>
+      <AppearanceProvider><ThemeLibraryProvider storage={paletteStorage}><ReadingPreferencesProvider storage={typographyStorage}>
+        <KeyboardPreferencesProvider storage={shortcutStorage}><CommentPreferencesProvider storage={commentStorage}><Preview /></CommentPreferencesProvider></KeyboardPreferencesProvider>
+      </ReadingPreferencesProvider></ThemeLibraryProvider></AppearanceProvider>
     </SafeAreaProvider>
   );
 }

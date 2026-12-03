@@ -15,39 +15,46 @@ export function documentFormat(name: string, mime: string): DocumentFormat | und
   if (suffix === 'pdf' || suffix === 'docx' || suffix === 'pptx' || suffix === 'xlsx') return suffix;
 }
 
+type ReaderState =
+  | { kind:'ready'; index:number; page:DocumentPage }
+  | { kind:'loading'|'error'; index:number }
+  | { kind:'unavailable' };
+
 export function DocumentReader({ file, format, initial, verify, denied, open }: {
   file: StagedAttachment; format: DocumentFormat; initial?: DocumentPage; verify: () => Promise<void>;
   denied: () => void; open?: () => void;
 }) {
   const { styles } = useContext(ThemeContext);
   const { width } = useWindowDimensions();
-  const [page, setPage] = useState(initial);
-  const [pageNumber, setNumber] = useState(0);
+  const [reader, setReader] = useState<ReaderState>(() => initial
+    ? {kind:'ready',index:0,page:initial} : {kind:'unavailable'});
   const [zoom, setZoom] = useState(false);
   const [asText, setAsText] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const active = useRef(false);
   const locked = useRef(false);
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   async function move(next: number) {
     if (locked.current || !file.documentPage) return;
-    locked.current = true; setBusy(true); setError('');
+    locked.current = true;
+    setReader({kind:'loading',index:next});
     try {
       await verify();
       if (!active.current) return;
       const nextPage = await file.documentPage(format, next);
       await verify();
-      if (active.current) { setPage(nextPage); setNumber(next); }
+      if (active.current) setReader({kind:'ready',index:next,page:nextPage});
     } catch (cause) {
       if (active.current) {
         if (cause instanceof AuthError && ['missing', 'forbidden', 'signedOut', 'sessionChange'].includes(cause.kind)) denied();
-        else setError('暂时无法显示这一页。');
+        else setReader({kind:'error',index:next});
       }
-    } finally { locked.current = false; if (active.current) setBusy(false); }
+    } finally { locked.current = false; }
   }
 
+  const page = reader.kind==='ready' ? reader.page : undefined;
+  const pageNumber = reader.kind==='ready' ? reader.index : 0;
+  const busy = reader.kind==='loading';
   const imageWidth = Math.max(160, Math.min(width - 48, 760)) * (zoom ? 1.8 : 1);
   return <View style={styles.field}>
     {page ? <>
@@ -66,8 +73,10 @@ export function DocumentReader({ file, format, initial, verify, denied, open }: 
         <Image accessibilityLabel={'PDF 第 ' + (pageNumber + 1) + ' 页'} source={{ uri: page.image }} resizeMode="contain"
           style={{ width: imageWidth, height: imageWidth / (page.ratio || 1) }} />
       </ScrollView> : <Text selectable style={styles.prose}>{page.text || '本页没有可提取的文字。'}</Text>}
-    </> : <Text style={styles.body}>{open ? '此文档无法在应用内预览，可使用其他应用查看。' : '此文档无法在聊天室内预览。可下载到所选位置。'}</Text>}
-    {!!error && <Text style={styles.notice} accessibilityRole="alert">{error}</Text>}
+    </> : reader.kind==='loading' ? <Text style={styles.body} accessibilityLiveRegion="polite">正在读取页面…</Text> :
+      reader.kind==='error' ? <><Text style={styles.notice} accessibilityRole="alert">暂时无法显示这一页。</Text>
+        <Button secondary title="重新读取此页" onPress={()=>void move(reader.index)} /></> :
+      <Text style={styles.body}>{open ? '此文档无法在应用内预览，可使用其他应用查看。' : '此文档无法在聊天室内预览。可下载到所选位置。'}</Text>}
     {open && <Button secondary title="用其他应用打开" disabled={busy} onPress={open} />}
   </View>;
 }

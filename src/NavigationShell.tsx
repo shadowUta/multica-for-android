@@ -20,13 +20,15 @@ import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
 import BookOpen from 'lucide-react-native/icons/book-open';
 import Workflow from 'lucide-react-native/icons/workflow';
+import ChartColumnIncreasing from 'lucide-react-native/icons/chart-column-increasing';
 import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
 import Users from 'lucide-react-native/icons/users';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
 import { handOffSidebarFocus, restoreScreenReaderFocus, setDrawerGestureArea } from './sidebarFocus';
+import {useNavigationShortcuts} from './KeyboardPreferences';
 
-export type WorkspaceTab = 'home' | 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'memberChat' | 'docs' | 'automations' | 'administration';
+export type WorkspaceTab = 'home' | 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'memberChat' | 'docs' | 'automations' | 'usage' | 'administration';
 export const sidebarWidth = 240;
 
 export function useSidebarLayout(usableWidth: number, splitWidth: number) {
@@ -48,6 +50,7 @@ const collaborationLinks = [
   { tab: 'chat', title: '智能体聊天', icon: MessageSquare },
   { tab: 'devices', title: '团队', icon: Users },
   { tab: 'automations', title: '自动化', icon: Workflow },
+  { tab: 'usage', title: '用量看板', icon: ChartColumnIncreasing },
   { tab: 'administration', title: '工作区管理', icon: SlidersHorizontal },
 ] as const;
 export const workspaceDestinations = [...workLinks, ...collaborationLinks];
@@ -94,6 +97,7 @@ export function NavigationShell({
   const shellView = useRef<View>(null);
   const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
   const canSwipe = !locked && !docked && !drawerOpen && !leading;
+  useNavigationShortcuts(hasWorkspace && !locked && !leading && !drawerOpen && !pickerOpen,tab=>onNavigate?.(tab));
 
   useLayoutEffect(() => {
     if (shellView.current) setDrawerGestureArea(shellView.current, canSwipe);

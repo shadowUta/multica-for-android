@@ -26,7 +26,8 @@ export type StagedAttachment = {
 export type DocumentFormat = 'pdf' | 'docx' | 'xlsx' | 'pptx';
 export type DocumentPage = { total: number; title: string; text: string; image?: string; ratio?: number };
 export type PickedAttachment = { id: string; name: string; mime: string; size: number };
-export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string } | { memberRoomId: string };
+export type SkillConflictStrategy = 'fail' | 'overwrite' | 'rename' | 'skip';
+export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string } | { memberRoomId: string } | {pluginWorkspaceId:string} | {skillConflict:SkillConflictStrategy};
 export type AttachmentUploadTransport = (url: string, options: {
   headers: Record<string, string>; signal: AbortSignal; file: PickedAttachment; target: AttachmentUploadTarget;
 }) => Promise<{ status: number; body: unknown }>;
@@ -36,7 +37,7 @@ export type AttachmentFileTransport = (url: string, init: AttachmentRequest) => 
   save(name: string, size: number): Promise<StagedAttachment>;
   close(): void;
 }>;
-type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
+type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' | 'browserSite' | 'browserExpired' | 'browserUnavailable' |
   'forbidden' | 'missing' | 'conflict' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
 
 export class AuthError extends Error {
@@ -96,7 +97,7 @@ function readUser(value: unknown): User {
   return { id, name, email };
 }
 
-function readToken(value: unknown): string {
+export function readToken(value: unknown): string {
   if (typeof value !== 'string' || !/^[\x21-\x7e]+$/.test(value)) {
     throw new AuthError('protocol');
   }
@@ -237,6 +238,9 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       ...clientHeaders(),
     };
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    if (options.token && options.slug && method==='POST' && /^\/api\/tasks\/[\w-]+\/cancel(?:\?|$)/.test(path)) {
+      headers['X-Client-Capabilities'] += ',chat-draft-restore-v1';
+    }
     if (options.slug) {
       if (!/^[a-zA-Z0-9_-]+$/.test(options.slug)) throw new AuthError('protocol');
       headers['X-Workspace-Slug'] = options.slug;
@@ -252,8 +256,10 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     const autopilot = method === 'POST' && path.match(/^\/api\/autopilots\/([^/]+)\/(?:trigger|deliveries\/([^/]+)\/replay)$/);
     const keyedAutopilot = !!autopilot && operationId.test(autopilot[1]) &&
       (autopilot[2] === undefined || operationId.test(autopilot[2]));
-    if (commentPost || commentReceipt || autopilot || options.idempotencyKey !== undefined) {
-      if (!(commentPost || commentReceipt || keyedAutopilot) || !options.token || !options.slug ||
+    const wecomScan = method === 'POST' && /^\/api\/workspaces\/[A-Za-z0-9_-]+\/wecom\/install\/begin\?agent_id=[A-Za-z0-9_-]+$/.test(path);
+    const subscriptionWrite = method === 'POST' && /^\/api\/cloud-subscriptions\/(checkout-sessions|portal-sessions|plan-changes|seats\/purchases|autopilot-addon\/checkout-sessions)$/.test(path);
+    if (commentPost || commentReceipt || autopilot || wecomScan || subscriptionWrite || options.idempotencyKey !== undefined) {
+      if (!(commentPost || commentReceipt || keyedAutopilot || wecomScan || subscriptionWrite) || !options.token || !options.slug ||
           !options.idempotencyKey || !operationId.test(options.idempotencyKey)) throw new AuthError('forbidden');
       headers['Idempotency-Key'] = options.idempotencyKey;
     }
@@ -273,9 +279,34 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       if (!response.ok) {
         const { status } = response;
         const kind = httpFailure(status);
+        if (method === 'GET' && path === '/api/apps' && status === 403) {
+          try {
+            const raw = await response.text();
+            const code = raw.length <= 8192 ? object(JSON.parse(raw)).code : undefined;
+            if (code === 'apps_not_configured') throw new AuthError(kind, {status, body: {code}});
+          } catch (error) { if (error instanceof AuthError && error.http) throw error; }
+          throw new AuthError(kind);
+        }
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
         const taskCommand = method === 'POST' && /^\/api\/tasks\/[A-Za-z0-9_-]+\/(cancel|rerun)$/.test(path);
+        const runtimePlan = status === 409 && (
+          ((method === 'PATCH' || method === 'DELETE') && /^\/api\/runtimes\/[A-Za-z0-9_-]+$/.test(path)) ||
+          (method === 'POST' && /^\/api\/runtimes\/[A-Za-z0-9_-]+\/(unbind-agents-and-delete|revoke-workspace-access)$/.test(path))
+        );
+        if (runtimePlan) {
+          let plan: unknown;
+          try {
+            const value = object(JSON.parse(await response.text()));
+            const ids = (v: unknown) => Array.isArray(v) ? v.map(item => {
+              const agent = object(item);
+              return {id:agent.id, name:agent.name};
+            }) : undefined;
+            plan = {code:value.code, active_agents:ids(value.active_agents), nonowner_agents:ids(value.nonowner_agents),
+              active_task_ids:value.active_task_ids};
+          } catch { /* An incomplete plan cannot authorize a dependent operation. */ }
+          throw new AuthError(kind, {status,body:plan});
+        }
         if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || taskCommand ||
              threadNotFound || commentReceipt || commentPost || keyedAutopilot || localIssueRequest || chatSubmission || memberChat) &&
             status >= 400 && status < 500) {
@@ -316,6 +347,31 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   }
 
   return {
+    async importSkillArchive(origin: string, token: string, workspace: {id: string; slug: string}, file: PickedAttachment,
+      strategy: SkillConflictStrategy, signal: AbortSignal) {
+      if (!uploadTransport || !token || !operationId.test(workspace.id) || !/^[A-Za-z0-9_-]+$/.test(workspace.slug) ||
+          !/\.(skill|zip)$/i.test(file.name) || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 16 * 1024 * 1024 ||
+          !['fail','rename','overwrite','skip'].includes(strategy)) throw new AuthError('request');
+      if (signal.aborted) throw new AuthError('sessionChange');
+      const { status, body } = await uploadTransport(httpsOrigin(origin) + '/api/skills/import', {
+        headers: { ...clientHeaders(), Authorization: 'Bearer ' + token, 'X-Workspace-Slug': workspace.slug },
+        file, target: { skillConflict: strategy }, signal,
+      });
+      if (status >= 300 && status < 400) throw new AuthError('redirect');
+      if (status !== 201 && status !== 200) throw new AuthError(httpFailure(status), {status, body});
+      return body;
+    },
+    async uploadPluginBundle(origin:string,token:string,workspace:{id:string;slug:string},file:PickedAttachment,signal:AbortSignal) {
+      if (!uploadTransport || !token || !operationId.test(workspace.id) || !/^[A-Za-z0-9_-]+$/.test(workspace.slug) ||
+          !file.name.trim() || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 2 * 1024 * 1024) throw new AuthError('request');
+      if (signal.aborted) throw new AuthError('sessionChange');
+      const {status,body} = await uploadTransport(httpsOrigin(origin) + '/api/workspaces/' + workspace.id + '/plugins/packages',{
+        headers:{...clientHeaders(),Authorization:'Bearer '+token,'X-Workspace-Slug':workspace.slug},file,target:{pluginWorkspaceId:workspace.id},signal,
+      });
+      if (status >= 300 && status < 400) throw new AuthError('redirect');
+      if (status !== 201) throw new AuthError(status >= 200 && status < 300 ? 'protocol' : httpFailure(status));
+      return body;
+    },
     async uploadMemberRoomFile(origin: string, token: string, slug: string, roomId: string, file: PickedAttachment,
       key: string, signal: AbortSignal) {
       if (!uploadTransport || !token || !operationId.test(roomId) || !operationId.test(key) ||
@@ -385,9 +441,41 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         timeout: 300_000,
       }, memberRoomId);
     },
+    async downloadThemePackage(origin:string,token:string,id:string,size:number){
+      if(!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)||!Number.isSafeInteger(size)||size<=0||size>1024*1024)throw new AuthError('request');
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),20000);
+      try{
+        const reply=await send(httpsOrigin(origin)+'/api/theme-store/themes/'+id+'/package',{
+          method:'GET',signal:controller.signal,headers:{...clientHeaders(),Authorization:'Bearer '+token}});
+        if(reply.status>=300&&reply.status<400)throw new AuthError('redirect');
+        if(reply.status!==200)throw new AuthError(httpFailure(reply.status));
+        return await readAttachmentBytes(reply,size);
+      }finally{clearTimeout(timeout);}
+    },
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));
       if (typeof result.message !== 'string' || !result.message) throw new AuthError('protocol');
+    },
+    async browserLoginSite(service:string) {
+      const origin=httpsOrigin(service);
+      // The managed deployment publishes neither URL in /api/config.
+      if(origin==='https://api.multica.ai')return 'https://multica.ai';
+      let config:Record<string,unknown>;
+      try{config=object(await request(origin,'/api/config','GET'));}
+      catch(error){if(error instanceof AuthError && error.kind==='missing')return origin;throw error;}
+      if(!config.daemon_app_url)return origin;
+      const declared=(value:unknown)=>{
+        try{return typeof value==='string'?httpsOrigin(value):'';}catch{return '';}
+      };
+      const site=declared(config.daemon_app_url);
+      if(!site || site===origin)return origin;
+      // A custom API must not use the official sign-in site (or another deployment)
+      // as a token issuer. Both independently authenticated HTTPS origins must agree.
+      if(site==='https://multica.ai' || declared(config.daemon_server_url)!==origin)throw new AuthError('browserSite');
+      let mirror:Record<string,unknown>;
+      try{mirror=object(await request(site,'/api/config','GET'));}catch{throw new AuthError('browserSite');}
+      if(declared(mirror.daemon_app_url)!==site || declared(mirror.daemon_server_url)!==origin)throw new AuthError('browserSite');
+      return site;
     },
     async verifyCode(origin: string, email: string, code: string) {
       const result = object(await request(origin, '/auth/verify-code', 'POST', {

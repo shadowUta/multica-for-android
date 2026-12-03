@@ -32,10 +32,10 @@ export async function previewStatus(
 }
 
 export async function previewComment(
-  connection: WorkspaceConnection, workspace: Workspace, issueId: string, content: string, parentId?: string,
+  connection: WorkspaceConnection, workspace: Workspace, issueId: string, content: string, parentId?: string, editingCommentId?: string,
 ) {
   const preview = object(await connection.request(issuePath(issueId) + '/comments/trigger-preview',
-    'POST', workspace.slug, { content, parent_id: parentId }));
+    'POST', workspace.slug, { content, parent_id: parentId, ...(editingCommentId && { editing_comment_id: editingCommentId }) }));
   return {
     agents: rows(preview.agents).map((row) => ({ id: requiredString(row.id), name: requiredString(row.name) })),
     blocked: preview.blocked === undefined ? 0 : rows(preview.blocked).length,

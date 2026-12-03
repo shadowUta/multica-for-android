@@ -1,11 +1,12 @@
 import { AuthError, object } from './auth.ts';
 import { issuePath, readIssue, type Issue } from './issues.ts';
 import { fieldBody, type IssueFields } from './issueMutations.ts';
+import { extraFields, type CreationExtras } from './issueCreationFields.ts';
 import { getProject } from './projects.ts';
 import type { SessionStorage } from './session.ts';
 import { assertWorkspace, requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
 
-export type IssueDraft = { title: string; description: string } & IssueFields;
+export type IssueDraft = { title: string; description: string } & IssueFields & CreationExtras;
 type Scope = { connection: WorkspaceConnection; workspace: Workspace; userId: string };
 type LocalScope = Scope & { storage: SessionStorage; key: string };
 // An upgrade can retain a pending project creation from 0.3.6.
@@ -105,7 +106,7 @@ export function submitIssue(scope: LocalScope, draft: IssueDraft, foreground: ()
     if (!draft.title.trim() || /\0/.test(draft.title + draft.description)) {
       throw new AuthError('request');
     }
-    const fields = fieldBody(draft);
+    const fields = {...fieldBody(draft),...extraFields(draft)};
     if (await creationRole(scope) !== 'member') throw new AuthError('forbidden');
     if (draft.projectId) await getProject(connection, workspace, draft.projectId);
     const before = await readCreationPage(scope, 0);

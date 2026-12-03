@@ -9,7 +9,11 @@ import {
 } from './createIssue';
 import type { Issue } from './issues';
 import { useRead } from './useRead';
-import { IssueFieldPicker, type FieldLabels } from './IssueFieldPicker';
+import type { FieldLabels } from './IssueFieldPicker';
+import { CreateIssueFields } from './CreateIssueFields';
+import { validIssueDate } from './issueCreationFields';
+import { QuickIssueForm,type QuickCreateScope } from './QuickIssueForm';
+import { useWorkspaceForm } from './useWorkspaceForm';
 
 function notice(error: unknown) {
   if (error instanceof AuthError) {
@@ -27,16 +31,35 @@ function notice(error: unknown) {
   return '无法完成操作，请检查服务并重试。';
 }
 
-export function CreateIssueScreen({ scope, onCreated, onBusy, initialProject }: {
+type CreateProps = {
   initialProject?: { id: string; title: string };
-  scope: Parameters<typeof submitIssue>[0]; onCreated: (issue: Issue) => void; onBusy: (busy: boolean) => void;
-}) {
+  scope: Parameters<typeof submitIssue>[0] & {quick?:QuickCreateScope}; onCreated: (issue: Issue) => void; onBusy: (busy: boolean) => void;
+};
+type StoredDraft = {draft:IssueDraft;labels:FieldLabels};
+export function CreateIssueScreen(props:CreateProps) {
+  return props.scope.quick ? <RememberedIssueForm {...props} editing={props.scope.quick}/> : <CreateIssueForm {...props}/>;
+}
+function RememberedIssueForm({editing,...props}:CreateProps&{editing:QuickCreateScope}) {
+  const {styles}=useContext(ThemeContext);
+  const form=useWorkspaceForm(editing,'manual-issue-create/'+(props.initialProject?.id || 'workspace'),{draft:''});
+  if(!form.ready || form.error) return <View style={styles.field}><Text style={styles.body}>{form.error?'暂时无法恢复议题草稿。':'正在读取议题草稿…'}</Text>
+    {!!form.error && <Button secondary title="重新读取议题草稿" onPress={form.retry}/>}</View>;
+  let saved:StoredDraft|undefined;
+  try {if(form.value.draft){const v=JSON.parse(form.value.draft);if(typeof v?.draft?.title==='string' && typeof v?.draft?.description==='string' && v.labels && typeof v.labels==='object')saved=v;}}
+  catch { /* A missing or obsolete local draft starts with the normal form. */ }
+  return <CreateIssueForm {...props} saved={saved} remember={value=>form.change({draft:JSON.stringify(value)})}
+    onCreated={issue=>{void form.clear(form.entry).catch(()=>{});props.onCreated(issue);}}/>;
+}
+function CreateIssueForm({ scope, onCreated, onBusy, initialProject,saved,remember }:CreateProps & {saved?:StoredDraft;remember?:(s:StoredDraft)=>void}) {
   const { styles } = useContext(ThemeContext);
   const titleStyle = useWorkspaceTextStyle(styles.input);
   const descriptionStyle = useWorkspaceTextStyle([styles.input, styles.descriptionInput]);
-  const [draft, setDraft] = useState<IssueDraft>({ title: '', description: '', ...(initialProject && { projectId: initialProject.id }) });
-  const [labels, setLabels] = useState<FieldLabels>(initialProject ? { projectId: initialProject.title } : {});
+  const [draft, setDraft] = useState<IssueDraft>(saved?.draft ?? { title: '', description: '', ...(initialProject && { projectId: initialProject.id }) });
+  const [labels, setLabels] = useState<FieldLabels>(saved?.labels ?? (initialProject ? { projectId: initialProject.title } : {}));
+  function updateDraft(next:IssueDraft,display=labels) {setDraft(next);setLabels(display);remember?.({draft:next,labels:display});}
   const [review, setReview] = useState<IssueDraft>();
+  const [quick,setQuick]=useState(false),[quickBusy,setQuickBusy]=useState(false);
+  const quickActivity=useCallback((v:boolean)=>{setQuickBusy(v);onBusy(v);},[onBusy]);
   const [pending, setPending] = useState<CreationAttempt | null>();
   const [search, setSearch] = useState<Awaited<ReturnType<typeof findCreationCandidates>>>();
   const [identifier, setIdentifier] = useState('');
@@ -139,8 +162,7 @@ export function CreateIssueScreen({ scope, onCreated, onBusy, initialProject }: 
       if (!live.current) return;
       if (issue) onCreated(issue);
       else {
-        setDraft({ title: '', description: '' });
-        setLabels({});
+        updateDraft({title:'',description:''},{});
         setIdentifier('');
         setPending(null);
       }
@@ -155,7 +177,9 @@ export function CreateIssueScreen({ scope, onCreated, onBusy, initialProject }: 
         {failure}
       </Text>}
       {reading ? <Text style={styles.body}>正在读取本机创建记录…</Text> : pending === undefined ?
-        <Button title="重新读取创建记录" secondary onPress={() => void readPending()} /> : pending ?
+        <Button title="重新读取创建记录" secondary onPress={() => void readPending()} /> : pending && role !== 'member' ?
+          <View style={styles.form}><Text style={styles.body}>需要有效的工作区成员权限才能核对创建记录。</Text>
+            <Button title="刷新权限" secondary onPress={() => void permission.refresh()} /></View> : pending ?
           <View style={styles.form}>
             <Text accessibilityRole="header" style={styles.name}>创建结果待核对</Text>
             <Text style={styles.label}>{pending.title}</Text>
@@ -206,12 +230,20 @@ export function CreateIssueScreen({ scope, onCreated, onBusy, initialProject }: 
             </Text>
             {role !== 'member' && !permission.loading && <Button title="刷新权限" secondary
               onPress={() => void permission.refresh()} />}
-            {role === 'member' && (review ? <View style={styles.confirmation}>
+            {role==='member' && scope.quick && !review && <View style={styles.actions}>
+              <Button title="手动创建" secondary={quick} disabled={busy || quickBusy} onPress={()=>setQuick(false)}/>
+              <Button title="智能体快速创建" secondary={!quick} disabled={busy || quickBusy} onPress={()=>setQuick(true)}/>
+            </View>}
+            {role==='member' && quick && scope.quick ? <QuickIssueForm scope={scope.quick} initialProject={initialProject} onBusy={quickActivity}/> :
+            role === 'member' && (review ? <View style={styles.confirmation}>
               <Text accessibilityRole="header" style={styles.name}>确认新建议题</Text>
               <Text style={styles.body}>{scope.workspace.name} · {labels.projectId || '无项目'}</Text>
               {!!labels.status && <Text style={styles.body}>状态 · {labels.status}</Text>}
               {!!labels.priority && <Text style={styles.body}>优先级 · {labels.priority}</Text>}
               {!!labels.assignee && <Text style={styles.body}>负责人 · {labels.assignee}</Text>}
+              {!!review.labels?.length && <Text style={styles.body}>标签 · {review.labels.map(l=>l.name).join('、')}</Text>}
+              {!!review.startDate && <Text style={styles.body}>开始日期 · {review.startDate}</Text>}
+              {!!review.dueDate && <Text style={styles.body}>截止日期 · {review.dueDate}</Text>}
               {(!!review.projectId || !!review.status || !!review.assignee) && <Text style={styles.notice}>
                 服务会应用项目和工作区规则，可能自动指派负责人或启动智能体运行。
               </Text>}
@@ -223,16 +255,16 @@ export function CreateIssueScreen({ scope, onCreated, onBusy, initialProject }: 
               <View style={styles.field}>
                 <Text style={styles.label}>标题（必填）</Text>
                 <TextInput accessibilityLabel="议题标题" {...titleStyle}
-                  value={draft.title} onChangeText={(title) => setDraft({ ...draft, title })} />
+                  value={draft.title} onChangeText={(title) => updateDraft({ ...draft, title })} />
               </View>
               <View style={styles.field}>
                 <Text style={styles.label}>描述（选填）</Text>
                 <TextInput accessibilityLabel="议题描述" multiline {...descriptionStyle}
-                  value={draft.description} onChangeText={(description) => setDraft({ ...draft, description })} />
+                  value={draft.description} onChangeText={(description) => updateDraft({ ...draft, description })} />
               </View>
-              <IssueFieldPicker scope={scope} fields={draft} labels={labels}
-                onChange={(change, display) => { setDraft({ ...draft, ...change }); setLabels({ ...labels, ...display }); }} />
-              <Button title="继续" disabled={!allowed || !draft.title.trim()} onPress={preview} />
+              <CreateIssueFields scope={scope} fields={draft} labels={labels} mode="manual"
+                change={(change, display) => updateDraft({...draft,...change},{...labels,...display})} />
+              <Button title="继续" disabled={!allowed || !draft.title.trim() || !validIssueDate(draft.startDate??'') || !validIssueDate(draft.dueDate??'')} onPress={preview} />
             </View>)}
           </>}
     </ScrollView>

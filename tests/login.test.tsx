@@ -30,6 +30,45 @@ const getItem = jest.mocked(getItemAsync);
 const setItem = jest.mocked(setItemAsync);
 const appStateDescriptor = Object.getOwnPropertyDescriptor(AppState, 'currentState');
 
+test('returns from member issues and owned agents to the same directory profile with Android Back',async()=>{
+  Object.defineProperty(AppState,'currentState',{configurable:true,value:'active'});
+  const workspace={id:'directory',slug:'directory',name:'Directory workspace'};
+  const member={id:'membership',workspace_id:workspace.id,user_id:account.id,name:'Alice',email:'alice@example.test',role:'owner'};
+  const issue={id:'directory-issue',workspace_id:workspace.id,identifier:'DIR-1',title:'Directory task',status:'todo',
+    assignee_id:account.id,assignee_type:'member'};
+  const agent={id:'directory-agent',workspace_id:workspace.id,owner_id:account.id,name:'Directory helper',permission_mode:'private',
+    invocation_targets:[],runtime_bound:false,archived_at:null};
+  const back=jest.spyOn(BackHandler,'addEventListener');
+  const request=async(path:string)=>{
+    if(path==='/api/workspaces')return [workspace];
+    if(path.endsWith('/members'))return [member];
+    if(path==='/api/agents')return [agent];
+    if(path==='/api/agents/'+agent.id)return agent;
+    if(path==='/api/issues/'+issue.id)return issue;
+    if(path.startsWith('/api/issues?'))return {issues:[issue],total:1};
+    if(path.includes('/notifications'))return {notifications:[],total:0};
+    if(path==='/api/issue-statuses')return {statuses:[{key:'todo',name:'待处理'}]};
+    return [];
+  };
+  render(<WorkspaceScreen userId={account.id} origin={origin} connection={{request,authenticateSocket(){},
+    downloadAttachment:async()=>new Uint8Array(),downloadAttachmentFile:async()=>{throw Error();}}}
+    storageFor={()=>({read:async()=>null,write:async()=>{}})} onClose={()=>{}}/>);
+  const press=async(name:string)=>fireEvent.press(await screen.findByRole('button',{name}));
+  const pop=()=>act(()=>{expect(back.mock.calls.at(-1)?.[1]({} as never)).toBe(true);});
+  await screen.findByText(workspace.name);
+  await press('打开导航'); await press('工作区管理'); await press('成员与角色'); await press('查看 Alice 的资料');
+  await press(issue.title);
+  expect(await screen.findByRole('header',{name:issue.title})).toBeVisible();
+  pop();
+  expect(await screen.findByText(member.email)).toBeVisible();
+  await press(agent.name);
+  expect(await screen.findByRole('header',{name:agent.name})).toBeVisible();
+  pop();
+  expect(await screen.findByText(member.email)).toBeVisible();
+  pop();
+  expect(await screen.findByRole('button',{name:'查看 Alice 的资料'})).toBeVisible();
+});
+
 function reply(data: object, status = 200) {
   return {
     status, ok: status >= 200 && status < 300, text: async () => JSON.stringify(data),

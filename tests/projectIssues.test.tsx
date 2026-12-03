@@ -1,6 +1,6 @@
 import { expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { BackHandler } from 'react-native';
+import { AppState, BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthError } from '../src/auth';
 import { IssueScreen } from '../src/IssueScreen';
@@ -20,6 +20,67 @@ function issue(id: string, projectId: string) {
   };
 }
 const storage = { read: async () => null, write: async () => {} };
+
+test('workspace object search opens a document body, folder and member profile, then restores the submitted search',async()=>{
+  const previous=AppState.currentState;
+  AppState.currentState='active';
+  const doc={id:'doc',workspace_id:workspace.id,title:'Handbook',revision:1,folder_id:'folder',content:'Turnip instructions'};
+  const folder={id:'folder',workspace_id:workspace.id,title:'Turnip plans',parent_id:null};
+  const user={id:'membership',user_id:'user',role:'member',workspace_id:workspace.id,name:'Turnip author',email:'reader@example.test'};
+  const view={id:'turnip-view',workspace_id:workspace.id,name:'Turnip priority',owner_id:'user',visibility:'private',scope_type:'workspace',
+    revision:1,definition_version:1,query:{},display:{}};
+  const skill={id:'turnip-skill',workspace_id:workspace.id,name:'Turnip rules',created_by:'user',revision:1,content:'Source lines',files:[]};
+  const chat={id:'turnip-chat',workspace_id:workspace.id,creator_id:'user',title:'Turnip conversation',status:'active',updated_at:'2026-12-01',unread_count:0};
+  const visited:string[]=[];
+  const request:WorkspaceConnection['request']=async(path)=>{
+    visited.push(path);
+    if(path==='/api/workspaces')return [workspace];
+    if(path.endsWith('/members'))return [user];
+    if(path==='/api/docs')return {docs:[doc],folders:[folder]};
+    if(path==='/api/skills')return [skill];
+    if(path==='/api/skills/'+skill.id)return skill;
+    if(path.startsWith('/api/issue-views?'))return [view];
+    if(path==='/api/issue-views/'+view.id)return view;
+    if(path.startsWith('/api/issue-views/'+view.id+'/issues?'))return {issues:[],next_cursor:null,has_more:false};
+    if(path==='/api/chat/sessions')return [chat];
+    if(path==='/api/chat/sessions/'+chat.id+'/messages/page?limit=20')return {messages:[],limit:20,has_more:false,next_cursor:null};
+    if(path==='/api/chat/sessions/'+chat.id)return chat;
+    if(path.startsWith('/api/docs/search?'))return {docs:[{...doc,match_source:'content',matched_snippet:'Turnip instructions'}]};
+    if(path.startsWith('/api/docs/doc?'))return doc;
+    if(path.startsWith('/api/projects/search'))return {projects:[]};
+    if(path.startsWith('/api/issues/search') || path.startsWith('/api/issues?'))return {issues:[],total:0};
+    if(path==='/api/autopilots')return {autopilots:[]};
+    if(path.includes('/member-chat/rooms'))return {rooms:[]};
+    return [];
+  };
+  const app=render(<SafeAreaProvider initialMetrics={{frame:{x:0,y:0,width:390,height:780},insets:{top:0,bottom:0,left:0,right:0}}}>
+    <WorkspaceScreen connection={{request,authenticateSocket(){},downloadAttachment:async()=>new Uint8Array(),downloadAttachmentFile:async()=>{throw Error();}}}
+      origin="https://work.example.test" userId="user" storageFor={()=>storage} onClose={()=>{}}/>
+  </SafeAreaProvider>);
+  async function press(name:string) {
+    const button=await app.findByRole('button',{name});
+    await act(async()=>{fireEvent.press(button);});
+  }
+  try{
+    await app.findByText(workspace.name);await press('打开导航');await press('工作区搜索');
+    fireEvent.changeText(app.getByLabelText('搜索当前工作区'),'Turnip');await press('搜索');
+    await press('文档 Handbook');
+    await app.findByRole('button',{name:'返回搜索结果'});
+    await press('返回搜索结果');expect(app.getByLabelText('搜索当前工作区')).toHaveDisplayValue('Turnip');
+    await press('文件夹 Turnip plans');
+    await app.findByRole('header',{name:'Turnip plans'});
+    await press('返回搜索结果');
+    await press('成员 Turnip author'); expect(await app.findByText(user.email)).toBeVisible();
+    await press('返回搜索结果'); expect(await app.findByRole('button',{name:'文档 Handbook'})).toBeVisible();
+    await press('Skill Turnip rules');expect(await app.findByText('Source lines')).toBeVisible();await press('返回搜索结果');
+    await press('智能体会话 Turnip conversation');await waitFor(()=>expect(visited).toContain('/api/chat/sessions/'+chat.id));await press('返回搜索结果');
+    await press('已保存视图 Turnip priority');await waitFor(()=>expect(visited.some(p=>p.startsWith('/api/issue-views/'+view.id+'/issues?'))).toBe(true));
+    await press('返回搜索结果');
+    fireEvent.changeText(app.getByLabelText('搜索当前工作区'),'新建议题');await press('搜索');
+    await press('新建操作 新建议题');
+    expect(await app.findByRole('header',{name:'新建议题'})).toBeVisible();
+  }finally{app.unmount();AppState.currentState=previous;}
+});
 
 test('workspace search replaces delayed results and returns from typed targets to the submitted query', async () => {
   let finishOld: ((value: unknown) => void) | undefined;

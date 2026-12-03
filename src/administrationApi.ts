@@ -24,6 +24,7 @@ export async function members(s: AdminScope) {
     const role = requiredString(row.role);
     if (!(Object.hasOwn(roleNames, role))) throw new AuthError('protocol');
     return { id, user: pathId(row.user_id), name: textField(row.name) || textField(row.email) || String(row.user_id),
+      email: textField(row.email), joined: textField(row.created_at),
       role: role as Role, projects: Array.isArray(row.project_ids) ? row.project_ids.map(pathId) : [] };
   });
 }

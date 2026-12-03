@@ -9,6 +9,11 @@ import type { CommentDelivery } from './commentDelivery';
 import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
 import { IssueTools } from './IssueTools';
+import { IssueCollaborationPanel } from './IssueCollaborationPanel';
+import { IssueDeliverablesPanel } from './IssueDeliverablesPanel';
+import { IssueDeletionAction } from './IssueDeletionAction';
+import { IssuePropertiesPanel } from './IssuePropertiesPanel';
+import { IssueViewBrowser, issueModes } from './IssueViewBrowser';
 import { IssueEditor, type IssueDraftStorage } from './IssueEditor';
 import type { RunCommandJournal } from './runControls';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -46,8 +51,10 @@ function workflowLabel(key: string, label?: string) {
 }
 
 type IssueListProps = {
+  initialViewId?:string;
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onOpen: (id: string) => void;
   projectId?: string;
+  userId?:string; onInvalidate?:()=>void;
   selectedId: string; navigationLocked: boolean;
   query: string; page: number; status: string;
   onSearch: (query: string) => void; onPage: (page: number) => void; onStatus: (status: string) => void;
@@ -55,10 +62,24 @@ type IssueListProps = {
 
 export function IssueList(props: IssueListProps) {
   const { workspace, connection, invalidation, query, page, status, projectId } = props;
+  const { styles } = useContext(ThemeContext);
+  const [mode,setMode] = useState<keyof typeof issueModes|undefined>(props.initialViewId?'saved':undefined);
+  const scope=useMemo(()=>({workspace,connection,userId:props.userId??''}),[workspace,connection,props.userId]);
   const read = useCallback(() => listIssueStatuses(connection, workspace), [connection, workspace]);
   const catalog = useRead(read, 60_000, invalidation);
-  return <IssueListPage key={JSON.stringify([projectId, query, page, status])} {...props}
-    catalog={catalog.data} refreshCatalog={catalog.refresh} />;
+  return <View style={styles.field}>
+    {props.userId && <View style={styles.actions}>
+      {mode && <Button title="返回议题列表" secondary disabled={props.navigationLocked} onPress={()=>setMode(undefined)}/>}
+      {(Object.keys(issueModes) as (keyof typeof issueModes)[]).filter(k=>k!=='my'||!projectId).map(k=>
+        <Button key={k} title={issueModes[k]} secondary={mode!==k} disabled={props.navigationLocked}
+          onPress={()=>setMode(mode===k?undefined:k)}/>)}
+    </View>}
+    {mode && props.userId ? <IssueViewBrowser key={JSON.stringify([mode,projectId,props.userId])} scope={scope} initialViewId={props.initialViewId}
+      projectId={projectId||''} mode={mode} status={status} statuses={catalog.data??[]} disabled={props.navigationLocked}
+      invalidation={invalidation} open={props.onOpen} changed={props.onInvalidate??(()=>{})}/> :
+      <IssueListPage key={JSON.stringify([projectId, query, page, status])} {...props}
+        catalog={catalog.data} refreshCatalog={catalog.refresh} />}
+  </View>;
 }
 
 function IssueListPage({
@@ -207,8 +228,8 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
-    openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, runJournal, editDraftStorage,
+  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor: notificationAnchor,
+    openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, onIssueDeleted, onDeleteBusy, runJournal, editDraftStorage,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -242,10 +263,14 @@ export function IssueScreen({
   } : undefined;
   const hasIssue = !!issue;
   const issueProjectId = issue?.projectId ?? null;
+  const sourceScope = useMemo(() => ({}), [connection, workspace.id, userId, issueId, issueProjectId, notificationAnchor]);
+  const [source, setSource] = useState<{ scope: object; id: string; visit: number }>();
+  const fileSource = source?.scope === sourceScope ? source : undefined;
+  const discussionAnchor = fileSource?.id ?? notificationAnchor;
   // Discussion remounts when returning from a run. Only a new notification
   // visit may automatically move focus to its reply.
   const notificationFocus = useMemo(() => ({ pending: !!discussionAnchor }),
-    [connection, workspace.id, issueId, issueProjectId, discussionAnchor]);
+    [connection, workspace.id, issueId, issueProjectId, discussionAnchor, fileSource?.visit]);
   useLayoutEffect(() => {
     if (runId) notificationFocus.pending = false;
   }, [runId, notificationFocus]);
@@ -257,12 +282,14 @@ export function IssueScreen({
     if (statusPreview && (statusPreview !== previewView || !canOpenPreview)) setStatusPreview(undefined);
   }, [statusPreview, previewView, canOpenPreview]);
   const discussion = issue && !runId && (!verifyProject || !snapshot.error || isRetryableReadError(snapshot.error)) && (
-    <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}:${discussionAnchor ?? ''}`}
+    <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}:${discussionAnchor ?? ''}:${fileSource?.visit ?? ''}`}
       connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation}
       verifyProject={verifyProject} previewScope={previewScope} previewView={previewView}
       delivery={commentDelivery}
+      actionStorage={editDraftStorage}
+      onOpenIssue={resources?.onIssue}
       scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error}
-      discussionAnchor={discussionAnchor} notificationFocus={notificationFocus} />
+      discussionAnchor={discussionAnchor} fileSource={!!fileSource} notificationFocus={notificationFocus} />
   );
 
   return (
@@ -292,8 +319,18 @@ export function IssueScreen({
           if (updated.projectId !== issue.projectId) onIssueMoved?.(updated.projectId ?? null);
           onInvalidate();
         }} />}
+      {canOpenPreview && issue && editDraftStorage && <IssueCollaborationPanel key={issue.id + '/' + issueProjectId}
+        workspace={workspace} connection={connection} userId={userId} issueId={issue.id} projectId={issueProjectId}
+        invalidation={invalidation} invalidate={onInvalidate} openIssue={resources?.onIssue} />}
       {canOpenPreview && issue && <IssueTools key={issue.id + '/' + issue.projectId} workspace={workspace} connection={connection}
         issueId={issue.id} userId={userId} agents={devices?.agents} invalidation={invalidation} verify={verifyIssueProject} invalidate={onInvalidate} />}
+      {canOpenPreview && issue && editDraftStorage && <View key={JSON.stringify([workspace.id,userId,issue.id,issueProjectId])} style={styles.form}>
+        <IssuePropertiesPanel scope={{connection,workspace,userId,issueId,projectId:issueProjectId}}
+          storage={editDraftStorage} invalidation={invalidation} invalidate={onInvalidate}/>
+        <IssueDeliverablesPanel scope={{connection,workspace,userId,issueId,projectId:issueProjectId}}
+          identifier={issue.identifier} origin={editDraftStorage.origin} invalidation={invalidation} fontScale={fontScale}
+          locate={id=>setSource(previous=>({scope:sourceScope,id,visit:(previous?.visit??0)+1}))}/>
+      </View>}
       {canOpenPreview && previewScope && statusPreview === previewView && <IssuePreview action={{ kind: 'status' }}
         scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)}
         statusDelivery={statusDelivery} onStatusChanged={onInvalidate} />}
@@ -310,6 +347,9 @@ export function IssueScreen({
           verifyProject={verifyProject} verifyIssue={verifyIssueProject} />
       )}
       {!discussionAnchor && discussion}
+      {!runId && onIssueDeleted && onDeleteBusy && <IssueDeletionAction connection={connection} workspace={workspace}
+        userId={userId} issueId={issueId} issue={scopeUnavailable ? undefined : issue} invalidation={invalidation}
+        disabled={!!resources?.disabled} onBusy={onDeleteBusy} onChanged={onInvalidate} onClosed={onIssueDeleted} />}
     </View>
   );
 }
@@ -317,6 +357,8 @@ export function IssueScreen({
 type IssueScreenProps = {
   editDraftStorage?: IssueDraftStorage;
   onIssueMoved?: (projectId: string | null) => void;
+  onIssueDeleted?: (id: string, outcome: 'deleted' | 'unavailable') => void;
+  onDeleteBusy?: (busy: boolean) => void;
   runJournal?: RunCommandJournal;
   workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;
   runId: string; onRun: (id: string, place?: ReadingPlace) => void; getRunPlace?: (id: string) => ReadingPlace | undefined;

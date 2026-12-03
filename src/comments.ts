@@ -1,6 +1,6 @@
 import { AuthError } from './auth.ts';
 import { issuePath } from './issues.ts';
-import { requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
+import { pathId, requiredString, rows, textField, type Workspace, type WorkspaceConnection } from './workspaces.ts';
 
 export type CommentCursor = { before: string; id: string };
 
@@ -30,10 +30,24 @@ function readComments(response: unknown, workspace: Workspace, issueId: string) 
     if (row.issue_id !== issueId || (row.workspace_id !== undefined && row.workspace_id !== workspace.id) ||
         seen.has(id) || typeof row.content !== 'string') throw new AuthError('protocol');
     seen.add(id);
+    const files=row.deleted_at?[]:rows(row.attachments??[]).flatMap(a=>{
+      if(a.workspace_id!==workspace.id || a.comment_id!==id || (a.issue_id!=null && a.issue_id!==issueId) || a.chat_session_id) return [];
+      if(typeof a.size_bytes!=='number' || !Number.isSafeInteger(a.size_bytes) || a.size_bytes<0)throw new AuthError('protocol');
+      return [{id:pathId(a.id),name:requiredString(a.filename),mime:requiredString(a.content_type),size:a.size_bytes}];
+    });
     return {
       id, parentId: textField(row.parent_id), authorId: textField(row.author_id),
       authorType: textField(row.author_type), content: row.content,
+      ...(row.source_task_id!=null && {sourceTaskId:pathId(row.source_task_id)}),
+      ...(files.length>0 && {files}),
       createdAt: textField(row.created_at), deleted: !!row.deleted_at,
+      ...(Number.isSafeInteger(row.revision) && Number(row.revision) > 0 && { revision: Number(row.revision) }),
+      ...(!!row.resolved_at && { resolved: true }),
+      ...((!!row.supplement_task_id || (Array.isArray(row.supplements) && row.supplements.length > 0)) && { supplement: true }),
+      ...(Array.isArray(row.reactions) && { reactions: rows(row.reactions).map(value => {
+        if (value.comment_id !== id) throw new AuthError('protocol');
+        return { actor: pathId(value.actor_id), type: requiredString(value.actor_type), emoji: requiredString(value.emoji) };
+      }) }),
     };
   });
 }
@@ -44,6 +58,7 @@ export type DiscussionPage = CommentPage & { lookupPath?: CommentCursor[]; looku
 
 export async function readReplyParent(
   connection: WorkspaceConnection, workspace: Workspace, issueId: string, anchor: DiscussionComment, checkCompose: () => void,
+  fullContent = false,
 ) {
   const second = Math.floor(cursorTime(anchor.createdAt) / 1000) * 1000;
   // Comment timestamps on the wire omit fractions. Start just above the
@@ -59,7 +74,7 @@ export async function readReplyParent(
     let next: CommentCursor | undefined;
     let response: unknown;
     try {
-      response = await connection.request(path + cursorQuery(cursor) + '&summary=true', 'GET', workspace.slug,
+      response = await connection.request(path + cursorQuery(cursor) + (fullContent ? '' : '&summary=true'), 'GET', workspace.slug,
         undefined, (headers) => { next = nextCursor(headers, cursor); });
     } catch (error) {
       if (!(error instanceof AuthError) || error.kind !== 'missing') throw error;

@@ -1,6 +1,7 @@
 import { ReadingBody } from './ReadingBody';
 import { MessageMetadata } from './MessageMetadata';
 import Reply from 'lucide-react-native/icons/reply';
+import { CommentAttachments } from './CommentAttachmentImages';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
@@ -9,16 +10,21 @@ import { listComments, locateDiscussionComment, readReplyParent, type CommentCur
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
 import { FocusIssueContentContext } from './IssueDetailScroll';
+import { CommentCollaboration } from './CommentCollaboration';
+import type { IssueDraftStorage } from './IssueEditor';
+import { CommentIssueLinks } from './CommentIssueLinks';
 import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion, discussionAnchor, notificationFocus, delivery }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor, fileSource, notificationFocus, delivery, actionStorage, onOpenIssue }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
-  scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
+  scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string; fileSource?: boolean;
   notificationFocus: { pending: boolean };
   delivery?: CommentDelivery;
+  actionStorage?: IssueDraftStorage;
+  onOpenIssue?:(id:string,projectId:string|null)=>void;
 }) {
   const { styles } = useContext(ThemeContext);
   const focusContent = useContext(FocusIssueContentContext);
@@ -191,7 +197,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         }} />
     )}
     {!hideDiscussion && <View style={styles.detailSection}>
-      <ReadStatus {...snapshot} heading={thread ? '通知关联的讨论' : '讨论'} label="讨论" onRefresh={() => void snapshot.refresh()} />
+      <ReadStatus {...snapshot} heading={thread ? (fileSource ? '交付文件的来源讨论' : '通知关联的讨论') : '讨论'} label="讨论" onRefresh={() => void snapshot.refresh()} />
       {receiptEnabled && notice?.view === previewView && <Text accessibilityLiveRegion="polite" style={styles.notice}>
         {notice.text}
       </Text>}
@@ -214,7 +220,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         当前无法读取评论发送记录或核对权限。
       </Text>}
       {thread && (isAccessError(snapshot.error) || (target && target.deleted)) && <Text accessibilityRole="alert" style={styles.notice}>
-        通知指向的评论已删除，或当前账号无权查看。
+        {fileSource ? '来源评论已删除，或当前账号无权查看。' : '通知指向的评论已删除，或当前账号无权查看。'}
       </Text>}
       {thread && snapshot.data?.lookupLimit && <Text accessibilityRole="alert" style={styles.notice}>
         讨论较长，自动查找已到上限。可继续查看更早的讨论。
@@ -237,7 +243,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         let relation = comment.parentId ? '回复' : undefined;
         if (parent) relation = parent.deleted ? '回复已删除的评论' : '回复给 ' + authorName(parent);
         return <View key={comment.id} style={[styles.discussionEntry, !!comment.parentId && styles.replyEntry]}>
-          {comment.id === thread && <Text style={styles.rowCaption}>通知指向的评论</Text>}
+          {comment.id === thread && <Text style={styles.rowCaption}>{fileSource ? '交付文件的来源评论' : '通知指向的评论'}</Text>}
           {comment.deleted ? <Text style={styles.rowCaption}>已删除的评论</Text> :
             <MessageMetadata author={authorName(comment)} relation={relation} createdAt={comment.createdAt} />}
           {!comment.deleted && <ReadingBody source={comment.content} item={`comment:${issueId}:${comment.id}`}
@@ -248,6 +254,14 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
               ref={anchor?.id === comment.id ? previewOpener : undefined}
               accessibilityLabel={`${replyLabel} · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
               onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} /> : undefined} />}
+          {!scopeUnavailable && !hideDiscussion && !snapshot.error && !!comment.files?.length && <CommentAttachments comment={comment} issueId={issueId}
+            workspace={workspace} connection={connection} verifyProject={verifyProject}/>}
+          {!comment.deleted && onOpenIssue && canPreview && previewScope && <CommentIssueLinks scope={previewScope}
+            content={comment.content} open={onOpenIssue} />}
+          {!comment.deleted && actionStorage && canPreview && previewScope && !usesLocalContract(delivery) &&
+            <CommentCollaboration comment={comment} scope={{connection,workspace,userId:previewScope.userId,issueId,
+              projectId:previewScope.issue.projectId ?? null}} storage={actionStorage} invalidation={invalidation}
+              changed={() => { void refreshDiscussion(); previewScope.onRetry(); }} />}
         </View>;
       })}
       {!!comments && comments.length > visible && <Button title="显示本页更多评论" secondary

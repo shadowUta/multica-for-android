@@ -3,10 +3,14 @@
   "android": {
     "modules": [
       "io.github.shadowuta.multica.preview.focus.SidebarFocusModule",
+      "io.github.shadowuta.multica.preview.focus.BrowserLoginModule",
+      "io.github.shadowuta.multica.preview.focus.DictationModule",
+      "io.github.shadowuta.multica.preview.focus.KeyboardNavigationModule",
       "io.github.shadowuta.multica.preview.focus.WorkspaceFontScaleModule",
       "io.github.shadowuta.multica.preview.focus.AttachmentViewerModule",
       "io.github.shadowuta.multica.preview.focus.AttachmentDocumentsModule",
-      "io.github.shadowuta.multica.preview.focus.WorkspaceNoticeModule"
+      "io.github.shadowuta.multica.preview.focus.WorkspaceNoticeModule",
+      "io.github.shadowuta.multica.preview.focus.SensitiveClipboardModule"
     ]
   }
 }

@@ -2,20 +2,22 @@
 
 在 Android 手机上使用 Multica 工作区。可以从主页查看收件，进入项目看板处理议题，把任务派给在线电脑上的智能体，也可以和工作区成员私聊或建群。使用前需要一个可从手机访问的 Multica HTTPS 服务地址，以及该工作区的账号。
 
-**当前预览版 0.4.51**　[下载 Android APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.51/multica-android-preview-0.4.51.apk) · [版本说明与验收记录](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.51)
+**公开下载版 0.4.51**　[下载 Android APK](https://github.com/shadowUta/multica-for-android/releases/download/android-preview-0.4.51/multica-android-preview-0.4.51.apk) · [版本说明与验收记录](https://github.com/shadowUta/multica-for-android/releases/tag/android-preview-0.4.51)
+
+**源码预览版 0.4.53** 新增 AI 辅助创建智能体、工作区用量看板、MCP 配置和个人 API Token 管理。文档历史、议题交付文件、工作区插件和运行设备管理也可以在手机上操作。[功能入口与服务要求](docs/desktop-parity.md)
 
 ## 安装与登录
 
 1. 在手机上下载并打开 APK。已安装 0.4.50 预览版的用户可直接覆盖安装，保留登录状态。
 2. 打开「Multica Android 预览」，输入管理员提供的 HTTPS API 地址，例如 `https://multica.example.com`。
-3. 输入工作区账号的邮箱并填写收到的 6 位验证码。登录后从主页进入收件箱或项目。要添加或切换工作区，打开侧栏中的「工作区管理」。
+3. 输入工作区账号的邮箱并填写收到的 6 位验证码。0.4.53 也可以打开服务的登录网页，按网页提示完成登录。登录后从主页进入收件箱或项目。要添加或切换工作区，打开侧栏中的「工作区管理」。
 
 安装包最低要求 Android 7.0（API 24），目标为 Android 16（API 36），支持 `arm64-v8a` 和 `x86_64`。本版在 Android 16 模拟器上验证了覆盖安装、项目授权、归档恢复和深色大字号界面。旧版 Android 兼容性与跨网络真机派发仍待实测。
 
 <details>
 <summary>校验安装包</summary>
 
-包名为 `io.github.shadowuta.multica.preview`，版本码为 `68`。可在 Windows PowerShell 中核对文件的 SHA-256，预期值为 `ee087c07dba24d9cf9a5347a491038b8ffaadf4c5fddeebc9e9f50aba1724e16`。
+公开下载的 0.4.51 包名为 `io.github.shadowuta.multica.preview`，版本码为 `68`。可在 Windows PowerShell 中核对文件的 SHA-256，预期值为 `ee087c07dba24d9cf9a5347a491038b8ffaadf4c5fddeebc9e9f50aba1724e16`。
 
 ```powershell
 Get-FileHash .\multica-android-preview-0.4.51.apk -Algorithm SHA256

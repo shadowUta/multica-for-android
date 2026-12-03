@@ -29,6 +29,7 @@ function fixture() {
     routes.push(method + ' ' + path);
     if (real.offline) throw new AuthError('network');
     if (path.endsWith('/members')) return [{ workspace_id: ws.id, user_id: real.user, role: real.role }];
+    if (path==='/api/workspaces/workspace/qoder/agents') return {items:[{id:'cloud-qa',name:'QA Cloud'}]};
     if (path === '/api/runtimes/r/models') return {
       runtime_id: 'r', id: 'job', status: 'completed', supported: true,
       models: [{ id: 'a-model', label: 'Model A', thinking: { supported_levels: [{ value: 'high', label: 'High' }] } }],
@@ -141,6 +142,14 @@ test('a rejected duplicate name releases the creation attempt, and Qoder require
   await assert.rejects(createConfiguredAgent(f.scope(), fields, f.attempt, yes), { kind: 'request' });
   assert.equal(await readAgentCreation(f.attempt), false);
   assert.equal(f.routes.filter(route => route === 'POST /api/agents').length, 1);
+});
+
+test('creates a Qoder Cloud agent with the selected catalog identity and checks its binding on ambiguous responses',async()=>{
+  const f=fixture();f.real.provider='qoder_cloud';f.real.present=false;f.real.loseNextWrite=true;
+  await assert.rejects(createConfiguredAgent(f.scope(),fields,f.attempt,yes,undefined,'unexpected'),{kind:'request'});
+  const saved=await createConfiguredAgent(f.scope(),fields,f.attempt,yes,undefined,'cloud-qa');
+  assert.equal(saved.qoderId,'cloud-qa');assert.deepEqual(f.writes[0].runtime_config,{qoder_agent_id:'cloud-qa'});
+  assert.equal(f.writes.length,1);assert.equal(await readAgentCreation(f.attempt),false);
 });
 
 test('an administrator can bind only private devices that also allow the agent owner', async () => {

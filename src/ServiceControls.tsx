@@ -6,6 +6,9 @@ import type { AuthError } from './auth';
 import { Button, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
 
 const messages: Record<AuthError['kind'], string> = {
+  browserExpired: '网页登录已过期。请重新打开系统浏览器登录。',
+  browserUnavailable: '无法打开系统浏览器。可改用邮箱验证码登录。',
+  browserSite: '服务和网页登录站点的地址配置不一致。请使用邮箱验证码，或请管理员核对两端的公开地址。',
   address: '请输入 HTTPS 服务源地址，例如 https://multica.example.com，地址无需路径。',
   network: '无法连接服务。请检查网络、服务地址和证书，再试一次。',
   redirect: '服务返回了重定向。请填写直接提供 Multica API 的 HTTPS 地址。',

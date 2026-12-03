@@ -4,8 +4,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.ParcelFileDescriptor
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.ErrnoException
 import android.system.OsConstants
@@ -13,7 +11,6 @@ import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -178,36 +175,8 @@ class AttachmentViewerModule : Module() {
         val resolver = requireNotNull(appContext.reactContext).contentResolver
         val size = export.file.length()
         export.file.inputStream().use { input ->
-          // ACTION_CREATE_DOCUMENT normally creates a distinct, empty document. Check before
-          // opening a provider for writing; a provider can also return an existing document.
-          val knownSize = resolver.query(export.destination, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { row ->
-            if (!row.moveToFirst() || row.isNull(0)) null else row.getLong(0)
-          }
-          if (knownSize != null && knownSize > 0) error("Choose a new document")
-          check(exports[id] === export)
-          val descriptor = try {
-            requireNotNull(resolver.openFileDescriptor(export.destination, "rw"))
-          } catch (error: FileNotFoundException) {
-            // Some cloud providers expose a write-only pipe for a newly created document.
-            if (knownSize != 0L) throw error
-            requireNotNull(resolver.openFileDescriptor(export.destination, "w"))
-          }
-          descriptor.use {
-            val statSize = it.statSize
-            check(statSize == 0L || (statSize < 0 && knownSize == 0L)) { "Choose an empty document" }
-            val output = ParcelFileDescriptor.AutoCloseOutputStream(it)
-            try {
-              check(boundedCopy(input, output, size) { exports[id] === export } == size)
-              output.flush()
-              check(exports[id] === export)
-            } catch (error: Exception) {
-              // Restore the verified empty destination when the provider is seekable.
-              runCatching { output.channel.truncate(0) }
-              runCatching { descriptor.closeWithError("Attachment copy interrupted") }
-              throw error
-            } finally {
-              output.close()
-            }
+          writeNewDocument(resolver, export.destination, { exports[id] === export }) { output ->
+            check(boundedCopy(input, output, size) { exports[id] === export } == size)
           }
         }
       } finally {

@@ -1,6 +1,8 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Keyboard, Pressable, View } from 'react-native';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
+import Archive from 'lucide-react-native/icons/archive';
+import { ChatSessionActions } from './ChatSessionActions';
 import { ChatMessageBody } from './ChatMessageBody';
 import { displayTime, MessageMetadata } from './MessageMetadata';
 import { AuthError } from './auth';
@@ -9,6 +11,7 @@ import { ChatComposer } from './ChatComposer';
 import { NewChat } from './NewChat';
 import { dispatchKey } from './dispatch';
 import { InboxBulkRead } from './InboxBulkRead';
+import { InboxArchiveActions, InboxItemTools, InboxOrganizer } from './InboxOrganizer';
 import { AttachmentActions } from './AttachmentActions';
 import { allowsChatDelivery, displayChatBody, makeChatDelivery } from './chatDelivery';
 import type { SessionStorage } from './session';
@@ -48,6 +51,7 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
   const { styles } = useContext(ThemeContext);
   const workspaceScope = usePersonalWorkspace(workspace);
   const marks = useRef(new Map<string, ReadMark>());
+  const [folder, setFolder] = useState<'archive' | 'snoozed' | 'preferences'>();
   const [readMarks, setReadMarks] = useState(marks.current);
   const read = useCallback(async () => {
     const checking = marks.current;
@@ -138,9 +142,13 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
     returnOffset={listOffset.current} style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
     <ReadStatus {...snapshot} label="收件箱" onRefresh={() => void refresh()}
       summary={data && `服务端未读 ${data.unread} 条`} />
+    <InboxOrganizer key={workspace.id + userId} connection={connection} workspace={workspaceScope} userId={userId}
+      refresh={refresh} folder={folder} select={setFolder} />
+    {!folder && <>
     {data && !snapshot.error && <InboxBulkRead connection={connection} workspace={workspaceScope}
       unread={data.unread} refresh={refresh} disabled={snapshot.loading} />}
     {notificationSetting}
+    {data && !snapshot.error && all?.length ? <InboxArchiveActions connection={connection} workspace={workspaceScope} userId={userId} refresh={refresh} /> : null}
     {all?.length === 0 && <EmptyState>收件箱暂无通知。</EmptyState>}
     {!!items?.length && <View style={styles.rowGroup}>{items.map((item) => {
       const active = expanded === item.id;
@@ -172,6 +180,8 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
             <Text style={styles.rowCaption}>{displayTime(item.createdAt)}</Text>
           </View>
         </ActionPressable>
+        <InboxItemTools connection={connection} workspace={workspaceScope} userId={userId} item={item}
+          refresh={refresh} disabled={snapshot.loading || !!snapshot.error} />
         {item.issueId && !item.read && items.find(row => row.issueId === item.issueId && !row.read)?.id === item.id &&
           <InboxBulkRead connection={connection} workspace={workspaceScope} issueId={item.issueId} unread={1}
             refresh={refresh} disabled={snapshot.loading || !!snapshot.error} />}
@@ -197,6 +207,7 @@ export function InboxScreen({ connection, workspace, userId, invalidation, fontS
         scroll.current?.scrollToTop();
       }} />
     {all?.length === inboxLimit && <Text style={styles.rowCaption}>已显示服务端提供的活动通知。</Text>}
+    </>}
   </IssueDetailScroll>;
 }
 
@@ -213,10 +224,12 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   const places = useMemo(() => new Map<string, ChatPlace>(), [connection, workspaceScope, userId]);
   const creationKey = origin && 'chatCreate.' + dispatchKey(origin, userId, workspace.id, '');
   const creationStorage = useMemo(() => creationKey && storageFor?.(creationKey), [creationKey, storageFor]);
+  const quickChatStorage=useMemo(()=>creationKey?storageFor?.(creationKey+'.quick-agent'):undefined,[creationKey,storageFor]);
   const permissions = useSyncExternalStore(access.subscribe, access.snapshot);
+  const [archived, setArchived] = useState(false);
   const read = useCallback(async () => {
     const observed = access.snapshot();
-    const sessions = await listChatSessions(connection, workspaceScope, userId);
+    const sessions = await listChatSessions(connection, workspaceScope, userId, archived);
     for (const session of sessions) {
       const permission = observed.get(session.id);
       if (!permission?.denial || access.snapshot().get(session.id) !== permission) continue;
@@ -228,7 +241,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
       }
     }
     return { sessions, observed };
-  }, [access, connection, workspaceScope, userId]);
+  }, [access, connection, workspaceScope, userId, archived]);
   const snapshot = useRead(read, 20_000, invalidation);
   const { refresh } = snapshot;
   useLayoutEffect(() => {
@@ -250,6 +263,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
     const permission = permissions.get(item.id);
     return !permission?.denial && permission?.version === snapshot.data?.observed.get(item.id)?.version;
   });
+  const lastAgentSession=all?.filter(item=>item.agentId).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0];
   const index = Math.min(page, Math.max(0, Math.ceil((all?.length ?? 0) / listPageSize) - 1));
   useLayoutEffect(() => {
     if (all && page !== index) {
@@ -266,16 +280,23 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   return <IssueDetailScroll ref={scroll} issueId="chat" runId="" fontScale={fontScale} returnOffset={listOffset.current}
     style={styles.workspaceFrame} contentContainerStyle={styles.paneContent}>
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
-    {creationStorage && <NewChat key={creationKey} connection={connection} workspace={workspaceScope} userId={userId}
-      storage={creationStorage} onCreated={onOpen} refresh={refresh} disabled={!snapshot.data || !!snapshot.error} />}
+    <Button icon={Archive} title={archived ? '返回活动会话' : '查看已归档会话'} secondary onPress={() => {setPage(0); setArchived(!archived);}} />
+    {!archived && creationStorage && <NewChat key={creationKey} connection={connection} workspace={workspaceScope} userId={userId}
+      storage={creationStorage} preferenceStorage={quickChatStorage}
+      lastAgentId={lastAgentSession?.agentId}
+      onCreated={onOpen} refresh={refresh} disabled={!snapshot.data || !!snapshot.error} />}
     {!snapshot.error && all?.length === 0 && <Text style={styles.body}>当前账号暂无可见会话。</Text>}
     {all?.slice(index * listPageSize, (index + 1) * listPageSize).map((item) => (
-      <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ disabled: !!snapshot.error }}
+      <View key={item.id} style={styles.inboxEntry}>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!snapshot.error }}
         disabled={!!snapshot.error} style={({ pressed }) => [styles.listRow, pressed && styles.pressed]}
         onPress={() => { listOffset.current = scroll.current?.getOffset() ?? 0; onOpen(item.id); }}>
         <Text style={styles.rowTitle}>{item.title}</Text>
-        <Text style={styles.rowCaption}>{displayTime(item.updatedAt)}{item.unread > 0 ? ` · 未读 ${item.unread} 条` : ''}</Text>
+        <Text style={styles.rowCaption}>{item.pinned ? '已置顶 · ' : ''}{displayTime(item.updatedAt)}{item.unread > 0 ? ` · 未读 ${item.unread} 条` : ''}</Text>
       </Pressable>
+      <ChatSessionActions connection={connection} workspace={workspaceScope} userId={userId} session={item} refresh={refresh}
+        disabled={snapshot.loading || !!snapshot.error} />
+      </View>
     ))}
     <PageButtons page={index} next={!!all && (index + 1) * listPageSize < all.length}
       loading={snapshot.loading || !!snapshot.error} onPage={(value) => {
@@ -419,6 +440,7 @@ function ChatHistory({ connection, workspace, userId, invalidation, sessionId, a
       <Button icon={ArrowDown} title="回到最新" secondary onPress={toLatest} />
     </View> : null}
     {newest && (delivery && origin && storageFor ? <ChatComposer key={dispatchKey(origin,userId,workspace.id,sessionId)}
+      turnScope={{connection,workspace,userId,sessionId}}
       scope={{origin,userId,workspace,sessionId,storageFor}} delivery={delivery} active={newest.session.active} archived={newest.session.archived} privateFiles={newest.session.privateFiles}
       shortKeyboard={shortKeyboard} canSend={!error} afterSent={toLatest} afterReconcile={() => void latest.refresh()} /> :
       <Text style={[styles.rowCaption, { paddingHorizontal: 16, paddingVertical: 8 }]}>聊天发送暂不可用。</Text>)}

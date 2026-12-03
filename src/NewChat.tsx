@@ -5,10 +5,12 @@ import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { createChatSession, listChatAgents } from './personal';
 import type { SessionStorage } from './session';
 import { useRead } from './useRead';
+import {QuickChatChoice} from './QuickChatChoice';
 import type { Agent, WorkspaceConnection, WorkspaceScope } from './workspaces';
 
 type Props = {
   connection: WorkspaceConnection; workspace: WorkspaceScope; userId: string; storage: SessionStorage;
+  preferenceStorage?:SessionStorage;lastAgentId?:string;
   onCreated: (id: string) => void; refresh: () => Promise<{ data?: unknown; error?: unknown } | undefined>; disabled: boolean;
 };
 
@@ -26,7 +28,7 @@ function ChatAgents({ connection, workspace, userId, choose, disabled }: Pick<Pr
   </View>;
 }
 
-export function NewChat({ connection, workspace, userId, storage, onCreated, refresh, disabled }: Props) {
+export function NewChat({ connection, workspace, userId, storage, preferenceStorage, lastAgentId, onCreated, refresh, disabled }: Props) {
   const { styles } = useContext(ThemeContext);
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -102,6 +104,8 @@ export function NewChat({ connection, workspace, userId, storage, onCreated, ref
         onPress={() => { setChoosing(!choosing); setNotice(''); }} />
       {choosing && <ChatAgents connection={connection} workspace={workspace} userId={userId}
         disabled={busy || disabled} choose={agent => void create(agent)} />}
+      {!choosing&&preferenceStorage&&<QuickChatChoice storage={preferenceStorage} workspace={workspace} connection={connection} userId={userId}
+        last={lastAgentId} disabled={!ready||busy||disabled} start={agent=>void create(agent)}/>}
     </>}
     {!!notice && <Text style={styles.notice} accessibilityRole="alert">{notice}</Text>}
     {!ready && !!notice && <Button secondary title="重新读取创建记录" onPress={() => { setNotice(''); setRetry(retry + 1); }} />}

@@ -1,6 +1,6 @@
 import { StyleSheet } from 'react-native';
 
-type Palette = {
+export type Palette = {
   background: string;
   text: string;
   muted: string;
@@ -56,7 +56,7 @@ const dark: Palette = {
   positive: '#75d2a1',
 };
 
-function makeTheme(colors: Palette) {
+export function makeTheme(colors: Palette) {
   const noticeFrame = { backgroundColor: colors.errorSurface, borderColor: colors.errorBorder, borderWidth: 1, borderRadius: 10, padding: 12 };
   const noticeText = { color: colors.errorText, fontSize: 14, lineHeight: 21 };
   return {

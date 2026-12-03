@@ -13,6 +13,8 @@ export type Issue = {
   priority?: string;
   statusName: string;
   revision?: number;
+  creatorType?: string;
+  creatorId?: string;
   assigneeId: string;
   assigneeType: string;
   assignmentKnown: boolean;
@@ -58,6 +60,8 @@ export function readIssue(row: Record<string, unknown>, workspace: Workspace): I
     status: requiredString(row.status),
     ...(typeof row.priority === 'string' && { priority: row.priority }),
     statusName: textField(row.status_name),
+    ...(typeof row.creator_type === 'string' && { creatorType: row.creator_type }),
+    ...(typeof row.creator_id === 'string' && { creatorId: row.creator_id }),
     revision: typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1
       ? row.revision : undefined,
     assigneeId: textField(row.assignee_id),

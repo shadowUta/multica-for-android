@@ -156,7 +156,7 @@ test('selecting a chat file leaves it local until send, binds the uploaded ID on
     await act(async () => { fireEvent.press(send); fireEvent.press(send); });
     expect(upload).not.toHaveBeenCalled();
     await press('确认发送这些文件');
-    await app.findByText('消息已发送。');
+    await app.findByText('消息已发送，正在等待智能体处理。');
     expect(upload).toHaveBeenCalledTimes(1);
     expect(discard).toHaveBeenCalledTimes(1);
     const posts = request.mock.calls.filter(([, method]) => method === 'POST');
