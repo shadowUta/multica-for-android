@@ -1,18 +1,18 @@
 # Windows 新电脑开发指南
 
-应用基线为 Android 0.4.41（versionCode 58，目标 API 36）。私有仓库的默认分支为 `main`。日常改动从当前 `main` 建独立分支，提交到同一个私库并以 `main` 为 PR 目标。历史试装包的源码基线见 [0.4.41 合入提交](https://github.com/shadowUta/multica-for-android/commit/98d36872a4f85f8e1b3b1a10e9e61deb6bbbc6c5)。
+从公开仓库的默认分支 `main` 克隆源码即可开始开发。本指南中的验收基线为 0.4.41（versionCode 58，目标 API 36），当前 APK 版本及安装说明见[仓库首页](../README.md)。
 
 ## 安装工具
 
 | 用途 | 工具与版本 |
 | --- | --- |
-| 克隆与开发 | Git for Windows、PowerShell、已有私库权限的 GitHub 账号。HTTPS 可用 Git Credential Manager 或 GitHub CLI 登录。 |
+| 克隆与开发 | Git for Windows 和 PowerShell。公开源码可通过 HTTPS 匿名克隆。 |
 | TypeScript、测试、生成原生工程 | Node **24.19.0**、npm **11.17.0**（见 `.node-version` 和 `package.json`）。锁文件固定 Expo **57.0.26**、React Native **0.86.3**、React **19.2.3**。 |
 | 原生构建 | **JDK 21**（0.4.41 验收用 Temurin 21.0.12）、SDK Platform **36**、Build Tools **35.0.0** 和 **36.0.0**、NDK **27.1.12297006**、CMake **3.22.1**。Expo prebuild 生成 Gradle **9.3.1** wrapper，首次构建由 wrapper 下载。SDK 组件可用 Android Studio SDK Manager 安装。 |
 | 设备验收 | Platform Tools（ADB 参考版本 **37.0.3**）。模拟器另装 Android Emulator（参考版本 **37.3.10.0**）及 Android 16 / API 36 镜像。Windows x64 选 x86_64 镜像。真机直装只需 ADB 和启用 USB 调试的 Android 设备。 |
 | 本地 HTTPS 评论专项 | Python **3.11+**（只用标准库，含 SQLite）和 OpenSSL **1.1.1+**。仅手机专项需要可执行 `adb root` 的独立 AVD，例如 API 36 AOSP x86_64 镜像。 |
 
-新机用已有 GitHub 权限登录。如果采用 GitHub CLI，先运行 `gh auth login --hostname github.com --git-protocol https`、`gh auth setup-git`，再用 `git ls-remote https://github.com/shadowUta/multica-for-android.git refs/heads/main` 验证访问。凭据由系统凭据管理保存。
+要确认新电脑可以连接仓库，可运行 `git ls-remote https://github.com/shadowUta/multica-for-android.git refs/heads/main`。提交改动时，从 `main` 新建分支，向原仓库的 `main` 发起拉取请求。
 
 安装 Node 24.19.0 后，若随附的 npm 版本不同，运行 `npm.cmd install --global npm@11.17.0`，重新打开 PowerShell 再检查版本。
 
