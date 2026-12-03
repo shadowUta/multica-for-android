@@ -1,6 +1,7 @@
 import { AuthError, object } from './auth.ts';
 import type { BuilderDraft } from './agentBuilderProtocol.ts';
 import { effortModel, readAgentModelCatalog, supportsServiceTier } from './agentModelCatalog.ts';
+import { qoderCatalog } from './agentProviderConfig.ts';
 import type { SessionStorage } from './session.ts';
 import { readPreviewMember } from './workflowPreviews.ts';
 import { assertWorkspace, pathId, readRuntime, requiredString, rows, type WorkspaceScope, type WorkspaceConnection } from './workspaces.ts';
@@ -12,7 +13,7 @@ export type AgentSettingsFields = {
 export type AgentInvocationTarget = { type: 'workspace' | 'member' | 'team'; id: string };
 export type AgentSettings = AgentSettingsFields & {
   id: string; workspaceId: string; ownerId: string; updatedAt: string; canEdit: boolean; archived: boolean; serviceTier: string;
-  systemInstructions: string; visibility: string; permissionMode: 'private' | 'public_to'; invocationTargets: AgentInvocationTarget[];
+  systemInstructions: string; visibility: string; permissionMode: 'private' | 'public_to'; invocationTargets: AgentInvocationTarget[]; qoderId?:string;
 };
 export type AgentCreationAttempt = { key: string; storage: SessionStorage; digest?: (text: string) => Promise<string> };
 export class AgentWriteUncertain extends Error {}
@@ -68,6 +69,8 @@ function parseAgent(raw: unknown, s: AgentSettingsScope, viewer: string) {
     thinkingLevel: stringValue(row.thinking_level ?? ''), serviceTier: stringValue(row.service_tier ?? ''),
     systemInstructions: stringValue(row.system_instructions ?? ''), visibility: requiredString(row.visibility),
     permissionMode, invocationTargets, canEdit: !archived && activeMember(viewer) && (ownerId === s.userId || ['owner', 'admin'].includes(viewer)),
+    ...(row.runtime_config && typeof row.runtime_config==='object' && !Array.isArray(row.runtime_config) && typeof object(row.runtime_config).qoder_agent_id==='string' ?
+      {qoderId:String(object(row.runtime_config).qoder_agent_id)} : {}),
   };
   return result;
 }
@@ -118,7 +121,7 @@ function accessFailure(e: unknown) {
   return e instanceof AuthError && ['forbidden', 'missing', 'signedOut', 'sessionChange'].includes(e.kind);
 }
 
-export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettings, edits: Partial<AgentSettingsFields>, current: () => boolean) {
+export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettings, edits: Partial<AgentSettingsFields>, current: () => boolean, qoderId?:string) {
   if (base.workspaceId !== s.workspace.id) throw new AuthError('protocol');
   const keys = fieldNames.filter(key => Object.hasOwn(edits, key) && edits[key] !== base[key]);
   const next = checked({ ...base, ...edits }, keys);
@@ -129,18 +132,24 @@ export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettin
     const modelChanged = keys.includes('model') || keys.includes('runtimeId');
     const hasSelection = modelChanged || keys.includes('thinkingLevel');
     let clearTier = false;
+    let bindCloud = false;
     if (hasSelection) {
       const runtime = await checkRuntime(s, next.runtimeId, base.ownerId);
+      if (runtime.provider==='qoder_cloud' && keys.includes('runtimeId')) {
+        if (!qoderId || next.model || next.thinkingLevel || !(await qoderCatalog(s)).some(item=>item.id===qoderId)) throw new AuthError('request');
+        bindCloud = true;
+      }
       clearTier = await validateModelOptions(s, next, runtime.provider, current, modelChanged, modelChanged ? base.serviceTier : '');
     }
     const before = await readAgentSettings(s, base.id);
     if (!before.canEdit) throw new AuthError('forbidden');
     ensureCurrent(current);
-    if (keys.every(key => before[key] === next[key])) return before;
+    if (keys.every(key => before[key] === next[key]) && (!bindCloud || before.qoderId===qoderId)) return before;
     // This upstream exposes a timestamp but no conditional PUT. Compare a fresh
     // read, and send only changed fields so unrelated edits survive the write.
     if (before.updatedAt !== base.updatedAt || before.serviceTier !== base.serviceTier || fieldNames.some(key => before[key] !== base[key])) throw new AuthError('conflict');
     const body = Object.fromEntries(keys.map(key => [wire[key], next[key]]));
+    if (bindCloud) Object.assign(body,{runtime_config:{qoder_agent_id:qoderId},service_tier:''});
     if (clearTier) body.service_tier = '';
     try {
       const raw = object(await s.connection.request('/api/agents/' + base.id, 'PUT', s.workspace.slug, body));
@@ -151,14 +160,14 @@ export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettin
     try {
       const fresh = await readAgentSettings(s, base.id);
       ensureCurrent(current);
-      if (!keys.every(key => fresh[key] === next[key]) || (clearTier && fresh.serviceTier)) throw new AgentWriteUncertain();
+      if (!keys.every(key => fresh[key] === next[key]) || ((clearTier || bindCloud) && fresh.serviceTier) || (bindCloud && fresh.qoderId!==qoderId)) throw new AgentWriteUncertain();
       return fresh;
     } catch (e) { if (accessFailure(e)) throw e; throw new AgentWriteUncertain(); }
   } finally { busy.delete(lock); }
 }
 
 type Pending = { key: string; user: string; workspace: string; name: string; fingerprint: string;
-  extras?: string; explicitAvatar?: boolean; id?: string };
+  extras?: string; explicitAvatar?: boolean; id?: string; qoder?:string };
 async function pending(a: AgentCreationAttempt): Promise<Pending | null> {
   try {
     const raw = await a.storage.read();
@@ -168,8 +177,10 @@ async function pending(a: AgentCreationAttempt): Promise<Pending | null> {
     const row = object(decoded);
     if (row.key !== a.key || typeof row.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(row.fingerprint)) throw new Error();
     if (row.extras !== undefined && (typeof row.extras !== 'string' || !/^[a-f0-9]{64}$/.test(row.extras))) throw new Error();
+    if (row.qoder !== undefined && (typeof row.qoder!=='string'||!/^[a-f0-9]{64}$/.test(row.qoder))) throw new Error();
     return { key: a.key, user: pathId(row.user), workspace: pathId(row.workspace), name: requiredString(row.name),
       fingerprint: row.fingerprint, ...(row.extras && { extras: row.extras, explicitAvatar: row.explicitAvatar === true }),
+      ...(typeof row.qoder==='string' && {qoder:row.qoder}),
       ...(row.id != null && { id: pathId(row.id) }) };
   } catch { throw new AuthError('storage'); }
 }
@@ -214,6 +225,7 @@ async function resolveCreation(s: AgentSettingsScope, a: AgentCreationAttempt, p
   if (item.id !== id) throw new AuthError('protocol');
   ensureCurrent(current);
   if (item.ownerId !== s.userId || item.archived || item.name !== p.name) return null;
+  if (p.qoder && (!item.qoderId || await hash(item.qoderId,a)!==p.qoder)) return null;
   if (p.extras) {
     const targets = item.invocationTargets.map(t => t.type === 'workspace' ? 'workspace' : t.type + '/' + t.id);
     // A blank avatar asks the server to assign one. Only compare an avatar the user selected.
@@ -262,19 +274,21 @@ export async function dismissAgentCreation(s: AgentSettingsScope, a: AgentCreati
   });
 }
 export async function createConfiguredAgent(s: AgentSettingsScope, fields: Omit<AgentSettingsFields, 'thinkingLevel'> & {thinkingLevel?: string},
-  a: AgentCreationAttempt, current: () => boolean, builder?: BuilderDraft) {
+  a: AgentCreationAttempt, current: () => boolean, builder?: BuilderDraft, qoderId?:string) {
   return withAttempt(a, async () => {
     if (await pending(a)) throw new AgentWriteUncertain();
     const next = checked({ ...fields, thinkingLevel: fields.thinkingLevel ?? '' });
     const runtime = await checkRuntime(s, next.runtimeId);
-    // A Qoder Cloud creation also requires a provider-specific agent binding.
-    if (runtime.provider === 'qoder_cloud') throw new AuthError('request');
+    const binding = runtime.provider==='qoder_cloud' ? qoderId || builder?.qoder_agent_id : undefined;
+    if (runtime.provider === 'qoder_cloud' && (!binding || next.model || next.thinkingLevel || builder?.service_tier || builder?.skill_ids.length ||
+      !(await qoderCatalog(s)).some(item=>item.id===binding))) throw new AuthError('request');
     if (next.model || next.thinkingLevel || builder?.service_tier) {
       const invalidTier = await validateModelOptions(s, next, runtime.provider, current, true, builder?.service_tier);
       if (invalidTier || (builder?.service_tier && !next.model)) throw new AuthError('request');
     }
     if (await byName(s, next.name)) throw new AuthError('conflict');
     const record: Pending = { key: a.key, user: s.userId, workspace: s.workspace.id, name: next.name, fingerprint: await fingerprint(next, a) };
+    if(binding) record.qoder=await hash(binding,a);
     const extras = builder && builderSettings(builder);
     if (extras) {
       record.explicitAvatar = !!extras.avatar_url;
@@ -286,6 +300,7 @@ export async function createConfiguredAgent(s: AgentSettingsScope, fields: Omit<
     try {
       const raw = object(await s.connection.request('/api/agents', 'POST', s.workspace.slug, {
         ...Object.fromEntries(fieldNames.map(key => [wire[key], next[key]])), permission_mode: 'private', ...extras,
+        ...(binding && {runtime_config:{qoder_agent_id:binding}}),
       }));
       assertWorkspace(raw, s.workspace);
       record.id = pathId(raw.id);

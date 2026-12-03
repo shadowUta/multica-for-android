@@ -121,7 +121,7 @@ test('creating validates runtime, concurrency and Unicode description, then open
   const { props } = setup();
   const app = render(<AgentSettingsScreen {...props} />);
   await app.findByRole('radio', { name: '安卓运行设备' });
-  expect(app.getByRole('radio', { name: '云智能体设备' })).toBeDisabled();
+  expect(app.getByRole('radio', { name: '云智能体设备' })).toBeEnabled();
   expect(app.getByRole('button', { name: '创建智能体' })).toBeDisabled();
   fireEvent.changeText(app.getByLabelText('智能体名称'), '新助手');
   fireEvent.press(app.getByRole('radio', { name: '安卓运行设备' }));

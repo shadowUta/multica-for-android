@@ -10,6 +10,7 @@ import {
 } from './agentSettings';
 import { AgentSettingsEditor, agentFormFields, type CatalogRefresh } from './AgentSettingsEditor';
 import { AgentBuilderScreen } from './AgentBuilderScreen';
+import { AgentManagementEntry } from './AgentManagementPanel';
 import type { BuilderDraft } from './agentBuilderProtocol';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { dispatchKey } from './dispatch';
@@ -91,6 +92,8 @@ export function AgentSettingsScreen({
             {data.agent.archived ? ' · 已归档' : ''}
           </Text>
           <InvocationScope agent={data.agent} />
+          <AgentManagementEntry key={scopeKey+data.agent.id} scope={scope} id={data.agent.id} invalidation={invalidation}
+            onChanged={async () => { await Promise.all([access.refresh(),refreshCatalog()]); }} />
         </View>
       )}
       {data &&

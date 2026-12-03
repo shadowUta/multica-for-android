@@ -8,6 +8,7 @@ import { AuthError } from './auth';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext } from './controls';
 import { DirectoryCard } from './DirectoryCard';
 import { AgentCreateEntry, AgentSettingsScreen } from './AgentSettingsScreen';
+import { ArchivedAgentsEntry } from './AgentManagementPanel';
 import type { SessionStorage } from './session';
 import { RunDetails, runStatusName, useRunAccess } from './RunDetails';
 import type { RunCommandJournal } from './runControls';
@@ -102,6 +103,7 @@ export function TeamScreen({ catalog, page, open, changePage, origin, storageFor
           {!page && canRead && origin && storageFor && <AgentCreateEntry scope={settingsScope} invalidation={reads.invalidation}
             onPress={() => open({kind:'agent-create'})} />}
         </View>
+        {!page && canRead && origin && storageFor && <ArchivedAgentsEntry scope={settingsScope} invalidation={reads.invalidation} onChanged={catalog.refresh}/>}
         {agents.length === 0 && <EmptyState>{page ? '暂无可见的绑定智能体。' : '此工作区暂无可见的智能体。'}</EmptyState>}
         {!!agents.length && <View style={styles.directoryCards}>
           {agents.map((item) => {

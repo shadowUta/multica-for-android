@@ -98,18 +98,17 @@ export async function changePrivateMcp(scope: AdminScope, id: string, change: Pr
       !equalValue(document(result.mcp_config), next)) throw new AuthError('protocol');
 }
 
-type RuntimeMcp = { name: string; transport: string; source: string; enabled: boolean };
-export async function readRuntimeMcp(scope: AdminScope, id: string, live: () => boolean,
+export async function readRuntimeInventory(scope: AdminScope, id: string, live: () => boolean,
   pause = () => new Promise<void>(done => setTimeout(done, 500))) {
   const { row } = await readMcpAgentRecord(scope, id);
-  if (!row.runtime_bound || !row.runtime_id) return { state: 'unbound' as const, servers: [] };
+  if (!row.runtime_bound || !row.runtime_id) return { state: 'unbound' as const };
   const runtimeId = pathId(row.runtime_id);
   const raw = rows(await adminRequest(scope, '/api/runtimes')).find(rt => rt.id === runtimeId);
-  if (!raw) return { state: 'inaccessible' as const, servers: [] };
+  if (!raw) return { state: 'inaccessible' as const };
   const runtime = readRuntime(raw, scope.workspace, scope.userId);
-  if (!runtime.selectable) return { state: 'inaccessible' as const, servers: [] };
-  if (raw.runtime_mode !== 'local') return { state: 'remote' as const, servers: [] };
-  if (runtime.status !== 'online') return { state: 'offline' as const, servers: [] };
+  if (!runtime.selectable) return { state: 'inaccessible' as const };
+  if (raw.runtime_mode !== 'local') return { state: 'remote' as const };
+  if (runtime.status !== 'online') return { state: 'offline' as const };
   const path = '/api/runtimes/' + runtimeId + '/local-skills';
   requireCurrent(live);
   let job = object(await adminRequest(scope, path, 'POST'));
@@ -126,6 +125,13 @@ export async function readRuntimeMcp(scope: AdminScope, id: string, live: () => 
   const confirmed = await readMcpAgentRecord(scope, id);
   requireCurrent(live);
   if (!confirmed.row.runtime_bound || confirmed.row.runtime_id !== runtimeId) throw new AuthError('conflict');
+  return {state:'ready' as const,job,agent:confirmed.row,runtimeId,provider:textField(raw.provider)};
+}
+type RuntimeMcp = { name: string; transport: string; source: string; enabled: boolean };
+export async function readRuntimeMcp(scope:AdminScope,id:string,live:()=>boolean,pause?:()=>Promise<void>) {
+  const inventory=await readRuntimeInventory(scope,id,live,pause);
+  if(inventory.state!=='ready') return {state:inventory.state,servers:[]};
+  const job=inventory.job;
   if (job.mcp_supported !== true) return { state: 'unsupported' as const, servers: [] };
   const servers: RuntimeMcp[] = rows(job.mcp_servers ?? []).map(item => {
     if (typeof item.enabled !== 'boolean') throw new AuthError('protocol');
