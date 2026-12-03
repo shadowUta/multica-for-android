@@ -4,6 +4,7 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import Send from 'lucide-react-native/icons/send';
 import { Keyboard, ScrollView, TextInput, View } from 'react-native';
 import { ChatComposerBar } from './ChatComposerBar';
+import { appendDictation } from './dictatedText';
 import { AuthError, type PickedAttachment } from './auth';
 import { pickAttachments, discardAttachment } from './attachmentSelection';
 import {
@@ -257,7 +258,12 @@ export function ChatComposer({ scope, delivery, active, archived, privateFiles =
             <Button icon={ChevronLeft} title="返回检查文件" secondary onPress={() => setReviewFiles(false)} />
           </View>
         </View>}
-        <ChatComposerBar canAttach={delivery.canAttach && attachments.length < 16} disabled={busy || !canSend}
+        <ChatComposerBar key={scope.sessionId} canAttach={delivery.canAttach && attachments.length < 16} disabled={busy || !canSend}
+          onDictation={form.ready && active ? spoken=>{
+            const value=appendDictation(draft,spoken,chatMessageLimit);
+            if(value===undefined)return false;
+            form.change({text:value});return true;
+          }:undefined}
           attachmentLabel="选择聊天附件" choose={chooseFile} sendLabel={busy ? '正在处理…' : '发送消息'}
           sendDisabled={sendDisabled} busy={busy} onSend={() => void act()}
           onToolsLayout={() => composerScroll.current?.scrollToEnd({ animated: false })}>

@@ -7,6 +7,7 @@ import { AuthError, type PickedAttachment } from './auth';
 import { discardAttachment, pickAttachments } from './attachmentSelection';
 import { Button, Text, ThemeContext } from './controls';
 import { ChatComposerBar } from './ChatComposerBar';
+import { appendDictation } from './dictatedText';
 import {
   memberChatFileLimit,
   memberChatMaxFiles,
@@ -297,8 +298,13 @@ export function MemberChatComposer({
               每条消息最多 16,000 个字符。
             </Text>
           )}
-          <ChatComposerBar canAttach={!!scope.connection.uploadMemberRoomFile}
-            disabled={blocked || (!!choices && choices.length >= memberChatMaxFiles && !missingFile)}
+          <ChatComposerBar key={roomId} canAttach={!!scope.connection.uploadMemberRoomFile && (!choices || choices.length < memberChatMaxFiles || !!missingFile)}
+            disabled={blocked}
+            onDictation={blocked?undefined:spoken=>{
+              const value=appendDictation(form.value.text,spoken,memberChatTextLimit);
+              if(value===undefined)return false;
+              form.change({text:value});return true;
+            }}
             attachmentLabel="选择成员聊天附件" choose={pick} sendLabel="发送成员消息" busy={busy}
             sendDisabled={blocked || !!missingFile || tooLong || (!form.value.text.trim() && !choices?.length)}
             onSend={() => void send()} onToolsLayout={() => composerScroll.current?.scrollToEnd({ animated: false })}>

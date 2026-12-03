@@ -3,6 +3,7 @@
   "android": {
     "modules": [
       "io.github.shadowuta.multica.preview.focus.SidebarFocusModule",
+      "io.github.shadowuta.multica.preview.focus.DictationModule",
       "io.github.shadowuta.multica.preview.focus.WorkspaceFontScaleModule",
       "io.github.shadowuta.multica.preview.focus.AttachmentViewerModule",
       "io.github.shadowuta.multica.preview.focus.AttachmentDocumentsModule",
