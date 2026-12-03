@@ -25,21 +25,25 @@ function ProjectGrants({ scope, ids, set }: { scope: PanelProps; ids: string[]; 
   </View>;
 }
 
-export function MemberAdministration(props: PanelProps & DirectoryLinks & { list: List; reload: () => Promise<unknown> }) {
+export function MemberAdministration(props: PanelProps & DirectoryLinks & { list: List; reload: () => Promise<unknown>; initialId?:string; onReturnSearch?:()=>void }) {
   const { styles } = useContext(ThemeContext);
   const { workspace, connection, userId, list, role, invalidation } = props;
   const route = workspaceRoute(props);
   const canAdmin = isAdmin(role);
   const pending = useRead(useCallback(() => invitations({ workspace, connection, userId }), [workspace, connection, userId]), 60_000, invalidation, undefined, canAdmin);
   const [editor, setEditor] = useState<string>();
-  const [profile, setProfile] = useState<string>();
+  const [profile, setProfile] = useState<string|undefined>(props.initialId);
+  function closeProfile() {
+    if (profile && profile===props.initialId && props.onReturnSearch) props.onReturnSearch();
+    else setProfile(undefined);
+  }
   const [original, setOriginal] = useState<List[number]>();
   const [email, setEmail] = useState('');
   const [next, setRole] = useState<Role>('member');
   const [grants, setGrants] = useState<string[]>([]);
   const action = useAdminAction(props, 'members');
   useImperativeHandle(props.panelRef, () => ({ back() {
-    if (profile) { setProfile(undefined); return true; }
+    if (profile) { closeProfile(); return true; }
     if (!editor) return false;
     if (!action.busy) setEditor(undefined);
     return true;
@@ -80,7 +84,7 @@ export function MemberAdministration(props: PanelProps & DirectoryLinks & { list
       return op === 'invite' ? '邀请已发送。' : op === 'revoke' ? '邀请已撤回。' : op === 'remove' ? '成员已移除。' : '成员权限已更新。';
     }, reload);
   }
-  if (profile) return <MemberProfile key={profile} {...props} id={profile} onClose={()=>setProfile(undefined)}/>;
+  if (profile) return <MemberProfile key={profile} {...props} id={profile} backLabel={profile===props.initialId?'返回搜索结果':undefined} onClose={closeProfile}/>;
   return <View style={styles.form}>
     {list.map(m => <View key={m.id} style={styles.field}><Text style={styles.rowTitle}>{m.name}</Text>
       <Text style={styles.rowCaption}>{roleNames[m.role]}{m.user === userId ? ' · 你' : ''}</Text>

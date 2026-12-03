@@ -27,12 +27,12 @@ function ActorIssues({workspace,connection,userId,type,id,relation,invalidation,
   </View>;
 }
 
-export function MemberProfile(props: Props & {id:string;onClose:()=>void}) {
+export function MemberProfile(props: Props & {id:string;onClose:()=>void;backLabel?:string}) {
   const {styles} = useContext(ThemeContext);
   const {workspace,connection,userId,id,invalidation} = props;
   const [relation,setRelation] = useState<WorkRelation>('assigned');
   const read = useForegroundRead(useCallback(()=>memberProfile({workspace,connection,userId},id),[workspace,connection,userId,id]),30_000,invalidation);
-  return <View style={styles.form}><Button secondary title="返回成员列表" onPress={props.onClose}/>
+  return <View style={styles.form}><Button secondary title={props.backLabel ?? '返回成员列表'} onPress={props.onClose}/>
     <ReadStatus {...read} heading={read.data?.actor.name ?? '成员资料'} onRefresh={()=>void read.refresh()}/>
     {read.data && <>
       <Text style={styles.rowCaption}>{roleNames[read.data.actor.role]}{id===userId?' · 你':''}</Text>

@@ -47,6 +47,7 @@ import { isAccessError, useRead } from './useRead';
 import { AuthError } from './auth';
 import { WorkspaceSearch, type SearchPosition } from './WorkspaceSearch';
 import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
+import { searchPages, type SearchTarget, type SearchPage } from './workspaceObjectSearch';
 import { listWorkspaces, loadDevices, type Workspace, type WorkspaceConnection } from './workspaces';
 
 type StorageFactory = (key: string) => SessionStorage;
@@ -69,6 +70,7 @@ export type WorkspaceNavigation = {
     runId: string;
     search?: SearchPosition;
     fromSearch?: boolean;
+    searchTarget?: SearchTarget;
     issueScope?: IssueScope;
     relatedBack?: RelatedBack[];
     resourcesOpen?: boolean;
@@ -164,6 +166,7 @@ function WorkspaceHub({
   const [runId, setRunId] = useState(restored?.runId ?? '');
   const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
   const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
+  const [searchTarget,setSearchTarget] = useState<SearchTarget|undefined>(restored?.searchTarget);
   const [issueScope, setIssueScope] = useState(restored?.issueScope);
   const [relatedBack, setRelatedBack] = useState(restored?.relatedBack ?? []);
   const [resourcesOpen, setResourcesOpen] = useState(restored?.resourcesOpen ?? false);
@@ -241,12 +244,12 @@ function WorkspaceHub({
     if (navigation) {
       navigation.detail = {
         workspaceId: workspace.id, workspaceSlug: workspace.slug, tab, query, status, projectId, projectOffsets, projectFilter,
-        page, issueId, runId, search, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team,
+        page, issueId, runId, search, searchTarget, fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team,
         listY: listOffset.current, searchY: searchOffset.current, teamCatalogY: teamCatalogY.current, inboxComment, chatSession, memberConversation,
       };
     }
   }, [navigation, workspace, tab, query, status, projectId, projectOffsets, projectFilter, page, issueId, runId, search,
-    fromSearch, issueScope, board, boardPosition, relatedBack, resourcesOpen, team, inboxComment, chatSession, memberConversation]);
+    fromSearch, searchTarget, issueScope, board, boardPosition, relatedBack, resourcesOpen, team, inboxComment, chatSession, memberConversation]);
 
   useEffect(() => {
     if (!showingWorkspace || !listVisible || listOffset.current === 0) return;
@@ -262,9 +265,18 @@ function WorkspaceHub({
   }, [searchVisible, showingWorkspace]);
 
   const back = useCallback(() => {
+  const returnSearch = useCallback(()=>{
+    Keyboard.dismiss();
+    setSearchTarget(undefined);
+    setDirectoryDestination(undefined);
+    setTab('search');
+    setIssueScope(undefined); setIssueId(''); setRelatedBack([]); setResourcesOpen(false);
+    setChatSession(''); openMemberConversation(''); setTeam([]); setManagedRuntime('');
+    setFromSearch(false);
+  },[openMemberConversation]);
     if (dispatching || createBusy || projectBusy) return true;
     if (projectPanel === 'operations' && projectOperations.current?.back()) return true;
-    if (projectPanel) { Keyboard.dismiss(); setProjectPanel(undefined); return true; }
+    if (projectPanel) { Keyboard.dismiss(); setProjectPanel(undefined); if (searchTarget?.kind==='command' && searchTarget.id==='new-project') returnSearch(); return true; }
     if (tab === 'home' && homeNavigation.current?.back()) return true;
     if (tab === 'docs' && documentNavigation.current?.back()) return true;
     if (tab === 'automations' && automationNavigation.current?.back()) return true;
@@ -275,21 +287,22 @@ function WorkspaceHub({
     }
     if (tab === 'memberChat') {
       if (memberNavigation.current?.back()) return true;
-      if (memberConversation) { openMemberConversation(''); return true; }
+      if (memberConversation) { if(searchTarget?.kind==='room')returnSearch();else openMemberConversation(''); return true; }
     }
     if (creating) {
       Keyboard.dismiss();
       setCreating(false);
     }
+      if(searchTarget?.kind==='command' && searchTarget.id==='new-issue') returnSearch();
     else if (tab === 'devices' && team.length) {
       setTeam(team.slice(0, -1));
       if (directoryDestination === 'agent' && team.length === 1) {
         setDirectoryDestination(undefined);
         setTab('administration');
-      }
+      } else if (searchTarget?.kind==='agent' && team.length===1) returnSearch();
     }
     else if (tab === 'chat' && chatSession) {
-      setChatSession('');
+      if(searchTarget?.kind==='chat')returnSearch();else setChatSession('');
     }
     else if (runId) {
       setReturnOffset(issueBeforeRun.current?.y ?? 0);
@@ -323,10 +336,11 @@ function WorkspaceHub({
       setTab(fromSearch ? 'search' : 'projects');
       setFromSearch(false);
       listOffset.current = 0;
-    } else if (tab !== 'home') setTab('home');
+    } else if (searchTarget) returnSearch();
+    else if (tab !== 'home') setTab('home');
     else return false;
     return true;
-  }, [dispatching, createBusy, projectBusy, projectPanel, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, managedRuntime, chatSession, memberConversation, openMemberConversation, directoryDestination]);
+  }, [dispatching, createBusy, projectBusy, projectPanel, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, managedRuntime, chatSession, memberConversation, openMemberConversation, directoryDestination,searchTarget,returnSearch]);
 
   function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
@@ -352,6 +366,7 @@ function WorkspaceHub({
     if (dispatching || createBusy || projectBusy) return;
     setDirectoryDestination(undefined);
     setManagedRuntime('');
+    setSearchTarget(undefined);
     setProjectPanel(undefined); setProjectNotice('');
     if (creating) setCreating(false);
     if ((next === 'inbox' || next === 'chat') && !personalVisited[next]) {
@@ -383,6 +398,30 @@ function WorkspaceHub({
   }
 
   function openIssue(id: string, expectedProjectId?: string | null) {
+  function openSearchTarget(target:SearchTarget) {
+    if (dispatching || createBusy || projectBusy) return;
+    const {kind,id}=target;
+    let screen:WorkspaceTab;
+    if (kind==='page') {
+      if (!Object.hasOwn(searchPages,id)) return;
+      screen=id as SearchPage;
+    } else if (kind==='command') {
+      const commands={ 'new-issue':'issues','new-project':'projects','new-automation':'automations' } as const;
+      if (!Object.hasOwn(commands,id)) return;
+      screen=commands[id as keyof typeof commands];
+    } else {
+      const tabs={doc:'docs',folder:'docs',chat:'chat',room:'memberChat',agent:'devices',automation:'automations',
+        view:'issues',member:'administration',squad:'administration',skill:'administration'} as const;
+      screen=tabs[kind];
+    }
+    navigate(screen);
+    setSearchTarget(target);
+    if(kind==='agent')setTeam([{page:{kind:'agent',scope:{agentId:id},cursors:['']},y:0}]);
+    if(kind==='chat')setChatSession(id);
+    if(kind==='room')openMemberConversation(id);
+    if(kind==='command' && id==='new-issue') setCreating(true);
+    if(kind==='command' && id==='new-project') setProjectPanel('create');
+  }
     if (dispatching || project.error || id === issueId) return;
     Keyboard.dismiss();
     issueBeforeRun.current = undefined;
@@ -479,12 +518,16 @@ function WorkspaceHub({
     runId ? '运行详情' : '议题详情';
   const returningToDirectory = (directoryDestination === 'issue' && !!issueId && !runId && !relatedBack.length) ||
     (directoryDestination === 'agent' && team.length === 1 && teamPage?.kind === 'agent');
-  const backLabel = returningToDirectory ? '返回团队目录' : projectPanel ? '返回项目' : !issueId && projectId && !fromSearch ? '返回项目目录' : tab === 'devices' && teamPage
+  const directSearchDetail = (searchTarget?.kind==='agent' && team.length===1 && teamPage?.kind==='agent') ||
+    (searchTarget?.kind==='chat' && !!chatSession) || (searchTarget?.kind==='room' && !!memberConversation);
+  const searchRootPage=!!searchTarget && (searchTarget.kind==='page'||searchTarget.kind==='view') && !projectId && !issueId && !team.length &&
+    !chatSession && !memberConversation && !managedRuntime && !projectPanel;
+  const backLabel = returningToDirectory ? '返回团队目录' : directSearchDetail || searchRootPage ? '返回搜索结果' : projectPanel ? '返回项目' : !issueId && projectId && !fromSearch ? '返回项目目录' : tab === 'devices' && teamPage
     ? teamPage.kind === 'run' || teamPage.kind === 'agent-settings' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
     : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
     tab === 'inbox' ? '返回收件箱' : tab === 'chat' || tab === 'memberChat' ? '返回会话列表' :
     tab === 'search' || (!issueId && fromSearch) ? '返回搜索结果' : '返回议题列表';
-  const showBack = !creating && (!!projectPanel || (!!projectId && !issueId) || (!!issueId && (!split || !!runId || !!relatedBack.length)) ||
+  const showBack = !creating && (searchRootPage || !!projectPanel || (!!projectId && !issueId) || (!!issueId && (!split || !!runId || !!relatedBack.length)) ||
     (!issueId && fromSearch) || (tab === 'devices' && !!teamPage) || (tab === 'chat' && !!chatSession) ||
     (tab === 'memberChat' && !!memberConversation));
   const projectName = project.data?.title;
@@ -517,7 +560,7 @@ function WorkspaceHub({
         projectId={projectId} invalidation={invalidation} onBusy={setProjectBusy} />}
       {showingWorkspace && (projectPanel === 'create' || projectPanel === 'settings') && <ProjectManager key={projectPanel + projectId}
         workspace={workspace} connection={connection} origin={origin} userId={userId} storageFor={storageFor} invalidation={invalidation}
-        projectId={projectPanel === 'settings' ? projectId : undefined} onBusy={setProjectBusy} onBack={() => setProjectPanel(undefined)}
+        projectId={projectPanel === 'settings' ? projectId : undefined} onBusy={setProjectBusy} onBack={() => {setProjectPanel(undefined); if(searchTarget?.kind==='command' && searchTarget.id==='new-project')returnSearch();}}
         onSaved={(id, action) => {
           setProjectPanel(undefined);
           setProjectNotice({created: '项目已创建。', saved: '项目设置已保存。', archived: '项目已归档。', restored: '项目已恢复。'}[action]);
@@ -544,20 +587,25 @@ function WorkspaceHub({
           }} />}
         {tab === 'docs' && <WorkspaceDocuments ref={documentNavigation} workspace={workspace} connection={connection} userId={userId}
             origin={origin} invalidation={invalidation} storageFor={storageFor} />}
+          initialEntry={searchTarget && (searchTarget.kind==='doc'||searchTarget.kind==='folder')?{kind:searchTarget.kind,id:searchTarget.id}:undefined}
+          onReturnSearch={returnSearch}
         {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
           origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
+          initialId={searchTarget?.kind==='automation'?searchTarget.id:undefined} initialCreate={searchTarget?.kind==='command' && searchTarget.id==='new-automation'} onReturnSearch={returnSearch}
         {tab === 'usage' && showingWorkspace && <WorkspaceUsageDashboard workspace={workspace} connection={connection} invalidation={invalidation} />}
         {(tab === 'administration' || directoryDestination) && <View style={tab === 'administration' ? styles.workspaceFrame : styles.hiddenPane}
           importantForAccessibility={tab === 'administration' ? 'auto' : 'no-hide-descendants'}>
           <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
           userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} onChanged={onInvalidate}
+          initialDirectory={searchTarget && (searchTarget.kind==='member'||searchTarget.kind==='skill'||searchTarget.kind==='squad') ?
+            {panel:searchTarget.kind==='member'?'members':searchTarget.kind==='skill'?'skills':'squads',id:searchTarget.id}:undefined} onReturnSearch={returnSearch}
           onOpenDirectoryIssue={id=>{ setDirectoryDestination('issue'); setTab('issues'); openIssue(id); }}
           onOpenDirectoryAgent={id=>{ setDirectoryDestination('agent'); setTab('devices'); setTeam([{page:{kind:'agent',scope:{agentId:id},cursors:['']},y:0}]); }}
           onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} /></View>}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection} userId={userId}
           notice={projectNotice} filter={projectFilter} onFilter={next => { setProjectFilter(next); setProjectNotice(''); }} onCreate={mayWriteProject ? () => setProjectPanel('create') : undefined}
           invalidation={invalidation} onSelect={id => { setProjectNotice(''); browseIssues(id); }} offsets={projectOffsets} onPage={setProjectOffsets} />}
-        {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
+        {(tab === 'search' || fromSearch || searchTarget) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
           style={[styles.workspaceFrame, !searchVisible && styles.hiddenPane]}
           contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           scrollEventThrottle={16} onScroll={({ nativeEvent }) => {
@@ -566,7 +614,7 @@ function WorkspaceHub({
               if (navigation?.detail) navigation.detail.searchY = searchOffset.current;
             }
           }}>
-          <WorkspaceSearch workspace={workspace} connection={connection} position={search}
+          <WorkspaceSearch workspace={workspace} connection={connection} position={search} userId={userId} onObject={openSearchTarget}
             onSearch={(position) => {
               searchOffset.current = 0;
               searchScroll.current?.scrollTo({ y: 0, animated: false });
@@ -612,6 +660,7 @@ function WorkspaceHub({
               disabled={dispatching || !!project.error} onIssue={openIssue} onResetScroll={resetListScroll} />}
             {projectAvailable && !board && <IssueList workspace={workspace} connection={connection} projectId={projectId}
               userId={userId} onInvalidate={onInvalidate}
+              initialViewId={searchTarget?.kind==='view'?searchTarget.id:undefined}
               onOpen={openIssue} invalidation={invalidation} selectedId={issueId}
               navigationLocked={dispatching || !!project.error}
               query={query} page={page} status={status} onPage={changePage}

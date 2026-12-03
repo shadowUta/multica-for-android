@@ -28,6 +28,7 @@ import { useWorkspaceWrite, WriteNotice } from './WorkspaceWrite';
 
 type Mode = 'my' | 'filters' | 'saved';
 type Props = {
+  initialViewId?: string;
   scope: IssueWriteScope;
   projectId: string;
   status: string;
@@ -75,7 +76,7 @@ export function IssueViewBrowser(props: Props) {
   );
   const action = useWorkspaceWrite(scope.workspace.id);
   const disabled = props.disabled || action.busy;
-  const liveView = directory.data?.views.find((v) => v.id === selected?.id);
+  const liveView = directory.data?.views.find((v) => v.id === (selected?.id ?? props.initialViewId));
   const canManage = liveView && directory.data && viewWritable(liveView, directory.data.role, scope.userId);
   const currentView = mode === 'saved' ? liveView : undefined;
   const available = !directory.error && !!directory.data;
@@ -106,6 +107,8 @@ export function IssueViewBrowser(props: Props) {
       {mode === 'saved' && (
         <>
           <ReadStatus {...directory} label="保存的视图" onRefresh={() => void directory.refresh()} />
+          {available && props.initialViewId && !selected && !liveView &&
+            <Text style={styles.rowCaption}>此视图已移除或访问权限已变更。</Text>}
           {available && !directory.data!.views.length && (
             <Text style={styles.body}>还没有保存的视图，可从筛选结果创建。</Text>
           )}
@@ -113,7 +116,7 @@ export function IssueViewBrowser(props: Props) {
             directory.data!.views.map((v) => (
               <Button
                 key={v.id}
-                secondary={v.id !== selected?.id}
+                secondary={v.id !== liveView?.id}
                 disabled={disabled}
                 title={v.name + ' · ' + (v.visibility === 'private' ? '仅自己' : '工作区共享')}
                 onPress={() => {

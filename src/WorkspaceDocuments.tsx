@@ -21,18 +21,18 @@ import { writeErrorMessage } from './WorkspaceWrite';
 
 export type DocumentNavigation = { back: () => boolean };
 type Props = DocScope & { origin: string; userId: string; invalidation: number; ref?: Ref<DocumentNavigation>;
-  storageFor?: (key: string) => SessionStorage };
+  storageFor?: (key: string) => SessionStorage; initialEntry?: {kind:'doc'|'folder';id:string}; onReturnSearch?:()=>void };
 const fresh = (base: DocumentBody): Draft => ({ base, title: base.title, content: base.content });
 const dirty = (draft: Draft) => draft.title !== draft.base.title || draft.content !== draft.base.content;
 
 export function WorkspaceDocuments(props: Props) {
   return <DocumentBrowser key={JSON.stringify([props.origin, props.userId, props.workspace.id, props.workspace.slug])} {...props} />;
 }
-function DocumentBrowser({ connection, workspace, userId, origin, invalidation, ref, storageFor }: Props) {
+function DocumentBrowser({ connection, workspace, userId, origin, invalidation, ref, storageFor, initialEntry, onReturnSearch }: Props) {
   const scope = useMemo(() => ({ workspace, connection }), [workspace, connection]);
   const { styles } = useContext(ThemeContext);
-  const [folder, setFolder] = useState<string | null>(null);
-  const [doc, setDoc] = useState('');
+  const [folder, setFolder] = useState<string | null>(initialEntry?.kind==='folder'?initialEntry.id:null);
+  const [doc, setDoc] = useState(initialEntry?.kind==='doc'?initialEntry.id:'');
   const journal = useMemo(() => doc && storageFor ? documentDrafts(storageFor, origin, userId, workspace.id, doc) : undefined,
     [storageFor, origin, userId, workspace.id, doc]);
   const [create, setCreate] = useState<'doc' | 'folder'>();
@@ -71,15 +71,21 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
   function changeFolder(next: string | null) {
     setFolder(next); setCreate(undefined); setSelected(undefined); setNotice('');
   }
+  const searchRoot = !!initialEntry && (doc ? initialEntry.kind==='doc' && doc===initialEntry.id :
+    initialEntry.kind==='folder' && folder===initialEntry.id);
+  function closeDocument() {
+    if (searchRoot && onReturnSearch) onReturnSearch(); else setDoc('');
+  }
   const back = () => {
     if (busy) return true;
     if (doc) {
       if (edited.current) { setDiscard(true); return true; }
-      setDoc(''); return true;
+      closeDocument(); return true;
     }
     if (actions.current?.back()) return true;
     if (selected) { setSelected(undefined); return true; }
     if (create) { setCreate(undefined); return true; }
+    if (searchRoot && onReturnSearch) {onReturnSearch();return true;}
     if (folder) { changeFolder(group?.parent ?? null); return true; }
     return false;
   };
@@ -98,13 +104,13 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
   return <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}
     keyboardShouldPersistTaps="handled">
     {doc ? <>
-      <Button title="返回文档目录" secondary onPress={back} />
+      <Button title={searchRoot?'返回搜索结果':'返回文档目录'} secondary onPress={back} />
       {!!notice && <Text style={styles.notice}>{notice}</Text>}
       {discard && <View style={styles.field}><Text style={styles.notice}>当前编辑有未保存的内容。</Text>
         <Button secondary title="继续编辑文档" onPress={() => setDiscard(false)} />
         <Button danger title="放弃修改并返回" onPress={() => {
           void (journal?.write(null) ?? Promise.resolve()).then(() => {
-            if (live.current) { edited.current = false; setDiscard(false); setDoc(''); }
+            if (live.current) { edited.current = false; setDiscard(false); closeDocument(); }
           }, () => { if (live.current) setNotice('无法清除本机草稿，请重试。'); });
         }} /></View>}
       {!isAccessError(tree.error) && <DocumentDetail key={doc} scope={scope} origin={origin} userId={userId} id={doc}
@@ -114,7 +120,7 @@ function DocumentBrowser({ connection, workspace, userId, origin, invalidation, 
       <ReadStatus {...tree} heading={group?.title ?? '工作区文档'} label="文档目录" onRefresh={refreshDirectory} />
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text>}
       {tree.data && folder && !selected && !create && <DirectoryPath tree={tree.data} folder={folder} open={changeFolder} />}
-      {folder && !selected && !create && <Button secondary title="返回上级目录" onPress={back} />}
+      {folder && !selected && !create && <Button secondary title={searchRoot?'返回搜索结果':'返回上级目录'} onPress={back} />}
       {folder && tree.data && !group && <Text style={styles.rowCaption}>该文件夹已移除。</Text>}
       {showActions && selected && member.data && tree.data && <DocumentFileActions ref={actions}
         scope={scope} userId={userId} role={member.data.role} entry={selected} tree={tree.data}

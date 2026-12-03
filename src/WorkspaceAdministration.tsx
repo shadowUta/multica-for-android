@@ -32,7 +32,8 @@ import type { DirectoryLinks } from './teamDirectory';
 
 export type AdministrationHandle = { back: () => boolean };
 type WorkspaceActions = { onSwitchWorkspace?: () => void; onAddWorkspace?: () => void };
-export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & DirectoryLinks & { ref?: Ref<AdministrationHandle>; onChanged?:()=>void };
+export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & DirectoryLinks & {
+  ref?: Ref<AdministrationHandle>; onChanged?:()=>void; initialDirectory?:{panel:'members'|'squads'|'skills';id:string}; onReturnSearch?:()=>void };
 const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流', quickActions:'议题快捷动作', integrations:'应用与集成', runtimes:'运行设备与执行配置', billing:'订阅与积分' } as const;
 const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow, quickActions:Zap, integrations:Blocks, runtimes:Monitor, billing:Wallet };
 type Panel = keyof typeof panels;
@@ -48,7 +49,7 @@ export function WorkspaceManagementTiles({ onSwitchWorkspace, onAddWorkspace, on
 
 export function WorkspaceAdministration({ ref, onSwitchWorkspace, onAddWorkspace, ...props }: AdministrationProps) {
   const { styles } = useContext(ThemeContext);
-  const [panel, setPanel] = useState<Panel>();
+  const [panel, setPanel] = useState<Panel|undefined>(props.initialDirectory?.panel);
   const inner = useRef<PanelHandle>(null);
   const { connection, workspace, userId, invalidation } = props;
   const read = useRead(useCallback(async () => {
@@ -88,8 +89,10 @@ export function WorkspaceAdministration({ ref, onSwitchWorkspace, onAddWorkspace
     {!panel && <WorkspaceManagementTiles onPanel={role && role !== 'guest' ? setPanel : undefined}
       onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
     {role && role !== 'guest' && <View style={styles.form}>
-      {panel === 'members' && <MemberAdministration {...props} panelRef={inner} role={role} list={read.data!.list} reload={read.refresh} />}
-      {(panel === 'squads' || panel === 'skills') && <CatalogAdministration key={panel} {...props} panelRef={inner} role={role} kind={panel} list={read.data!.list} />}
+      {panel === 'members' && <MemberAdministration {...props} initialId={props.initialDirectory?.panel===panel?props.initialDirectory.id:undefined}
+        panelRef={inner} role={role} list={read.data!.list} reload={read.refresh} />}
+      {(panel === 'squads' || panel === 'skills') && <CatalogAdministration key={panel} {...props} initialId={props.initialDirectory?.panel===panel?props.initialDirectory.id:undefined}
+        panelRef={inner} role={role} kind={panel} list={read.data!.list} />}
       {panel === 'code' && <CodeIntegrations {...props} role={role} />}
       {panel === 'quickActions' && <QuickActionSettings {...props} panelRef={inner} role={role} />}
       {panel === 'billing' && <BillingSettings {...props} role={role}/>}

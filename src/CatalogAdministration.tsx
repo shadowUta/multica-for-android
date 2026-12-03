@@ -15,11 +15,11 @@ import { adminRequest, agentChoices, catalog, catalogItem, detail, isAdmin, mana
 import { WriteNotice } from './WorkspaceWrite';
 import { useWorkspaceForm } from './useWorkspaceForm';
 
-type Props = PanelProps & DirectoryLinks & { kind: CatalogKind; list: Awaited<ReturnType<typeof members>> };
+type Props = PanelProps & DirectoryLinks & { kind: CatalogKind; list: Awaited<ReturnType<typeof members>>; initialId?:string; onReturnSearch?:()=>void };
 export function CatalogAdministration(props: Props) {
   const { workspace, connection, userId, kind, invalidation } = props;
   const { styles } = useContext(ThemeContext);
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState<string|undefined>(props.initialId);
   const [updated, update] = useState(0);
   const [editing, edit] = useState(false);
   const inside = useRef<PanelHandle>(null);
@@ -29,7 +29,10 @@ export function CatalogAdministration(props: Props) {
     [workspace, connection, userId, kind, selected]), 60_000, invalidation + updated, undefined, !!selected);
   const agents = useRead(useCallback(() => agentChoices({ workspace, connection, userId }), [workspace, connection, userId]),
     60_000, invalidation, undefined, kind === 'squads' && (!!selected || editing));
-  function close() { edit(false); select(undefined); update(n => n + 1); }
+  function close() {
+    if (selected && selected===props.initialId && props.onReturnSearch) { props.onReturnSearch(); return; }
+    edit(false); select(undefined); update(n => n + 1);
+  }
   useImperativeHandle(props.panelRef, () => ({ back() {
     if (inside.current?.back()) return true;
     if (editing && selected) { edit(false); return true; }
@@ -46,7 +49,7 @@ export function CatalogAdministration(props: Props) {
   </View>;
   const current = selected ? record.data : undefined;
   return <View style={styles.form}>
-    <Button title={kind === 'squads' ? '返回小队列表' : '返回 Skill 列表'} secondary onPress={close} />
+    <Button title={selected && selected===props.initialId?'返回搜索结果':kind === 'squads' ? '返回小队列表' : '返回 Skill 列表'} secondary onPress={close} />
     {selected && (kind === 'skills' || editing || !current || record.error) &&
       <ReadStatus {...record} label={label} onRefresh={() => void record.refresh()} />}
     {kind === 'squads' && (!agents.data || agents.error) &&

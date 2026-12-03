@@ -50,6 +50,7 @@ function workflowLabel(key: string, label?: string) {
 }
 
 type IssueListProps = {
+  initialViewId?:string;
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onOpen: (id: string) => void;
   projectId?: string;
   userId?:string; onInvalidate?:()=>void;
@@ -61,7 +62,7 @@ type IssueListProps = {
 export function IssueList(props: IssueListProps) {
   const { workspace, connection, invalidation, query, page, status, projectId } = props;
   const { styles } = useContext(ThemeContext);
-  const [mode,setMode] = useState<keyof typeof issueModes>();
+  const [mode,setMode] = useState<keyof typeof issueModes|undefined>(props.initialViewId?'saved':undefined);
   const scope=useMemo(()=>({workspace,connection,userId:props.userId??''}),[workspace,connection,props.userId]);
   const read = useCallback(() => listIssueStatuses(connection, workspace), [connection, workspace]);
   const catalog = useRead(read, 60_000, invalidation);
@@ -72,7 +73,7 @@ export function IssueList(props: IssueListProps) {
         <Button key={k} title={issueModes[k]} secondary={mode!==k} disabled={props.navigationLocked}
           onPress={()=>setMode(mode===k?undefined:k)}/>)}
     </View>}
-    {mode && props.userId ? <IssueViewBrowser key={JSON.stringify([mode,projectId,props.userId])} scope={scope}
+    {mode && props.userId ? <IssueViewBrowser key={JSON.stringify([mode,projectId,props.userId])} scope={scope} initialViewId={props.initialViewId}
       projectId={projectId||''} mode={mode} status={status} statuses={catalog.data??[]} disabled={props.navigationLocked}
       invalidation={invalidation} open={props.onOpen} changed={props.onInvalidate??(()=>{})}/> :
       <IssueListPage key={JSON.stringify([projectId, query, page, status])} {...props}

@@ -25,7 +25,7 @@ import { useWorkspaceForm } from './useWorkspaceForm';
 import type { Agent } from './workspaces';
 
 type Props = AutomationScope & { origin: string; userId: string; invalidation: number; agents?: Agent[];
-  storageFor: (key: string) => SessionStorage; ref?: Ref<{ back: () => boolean }> };
+  storageFor: (key: string) => SessionStorage; ref?: Ref<{ back: () => boolean }>; initialId?: string; initialCreate?:boolean; onReturnSearch?:()=>void };
 type Detail = Awaited<ReturnType<typeof automationDetail>>;
 
 export function WorkspaceAutomations({ ref, ...props }: Props) {
@@ -34,22 +34,22 @@ export function WorkspaceAutomations({ ref, ...props }: Props) {
 function AutomationBrowser({ ref, ...props }: Props) {
   const { styles } = useContext(ThemeContext);
   const { workspace, connection } = props;
-  const [selected, setSelected] = useState('');
-  const [create, setCreate] = useState(false);
+  const [selected, setSelected] = useState(props.initialId ?? '');
+  const [create, setCreate] = useState(props.initialCreate ?? false);
   const [advanced,setAdvanced]=useState(false),[wakeups,setWakeups]=useState(false);
   const scope=useMemo(()=>({workspace:{...workspace,name:workspace.slug},connection,userId:props.userId}),[workspace,connection,props.userId]);
   const read = useRead(useCallback(() => loadAutomations({ workspace, connection }), [workspace, connection]), 30_000, props.invalidation);
   function back() {
     if(advanced){setAdvanced(false);return true;}
     if(wakeups){setWakeups(false);return true;}
-    if (create) { setCreate(false); return true; }
-    if (selected) { setSelected(''); return true; }
+    if (create) { if(props.initialCreate && props.onReturnSearch)props.onReturnSearch();else setCreate(false); return true; }
+    if (selected) { if (selected===props.initialId && props.onReturnSearch) props.onReturnSearch(); else setSelected(''); return true; }
     return false;
   }
   useImperativeHandle(ref, () => ({ back }));
   return <ScrollView key={selected || String(create)} style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}
     keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-    {selected || create || wakeups ? <Button title={advanced?'返回自动化详情':'返回自动化列表'} secondary onPress={back} /> : null}
+    {selected || create || wakeups ? <Button title={advanced?'返回自动化详情':selected && selected===props.initialId?'返回搜索结果':'返回自动化列表'} secondary onPress={back} /> : null}
     {wakeups?<SystemWakeupSettings scope={scope} invalidation={props.invalidation}/>:advanced && selected?
       <AdvancedAutomation scope={scope} id={selected} origin={props.origin} invalidation={props.invalidation}
         onDelete={()=>{setAdvanced(false);setSelected('');void read.refresh();}}/>:create ? <AutomationCreate {...props} onCreated={id => { setCreate(false); setSelected(id); void read.refresh(); }} /> :
