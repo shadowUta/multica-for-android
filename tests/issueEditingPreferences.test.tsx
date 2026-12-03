@@ -19,15 +19,17 @@ const scope={workspace,userId:'me',connection:conn};
 test('create-field visibility is scoped, persists across visits, and never hides a populated field',async()=>{
   const records=new Map<string,SessionStorage>();
   const factory=(key:string)=>{if(!records.has(key))records.set(key,memory());return records.get(key)!;};
-  const ui=(id:string,dueDate='')=><View><WorkspaceIssuePreferences key={id} scope={id} workspace={id} storageFor={factory}>
+  const ui=(id:string,dueDate='')=><View><WorkspaceIssuePreferences scope={id} workspace={id} storageFor={factory}>
     <IssueEditingPreferences/><CreateIssueFields scope={scope} mode="quick" labels={{}} fields={{dueDate}} change={()=>{}}/>
   </WorkspaceIssuePreferences></View>;
   const app=render(ui('space-a'));
+  const heading=app.getByText('议题编辑与评论');
   expect(app.queryByText('优先级 · 默认')).toBeNull();
   fireEvent.press(app.getByLabelText('快速创建优先级，已收起'));
   expect(app.getByText('优先级 · 默认')).toBeTruthy();
   await waitFor(async()=>expect(await factory('issue.fields.space-a').read()).toContain('priority'));
   app.rerender(ui('space-b'));
+  expect(app.getByText('议题编辑与评论')).toBe(heading);
   expect(app.queryByText('优先级 · 默认')).toBeNull();
   fireEvent.press(app.getByText('更多字段'));
   expect(app.getByLabelText('截止日期（YYYY-MM-DD）')).toBeTruthy();

@@ -1,24 +1,27 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import type {SessionStorage} from './session';
 
 export function useDevicePreference<T>(storage:SessionStorage,initial:T,valid:(value:unknown)=>value is T){
-  const [values,setValues]=useState(initial),[notice,setNotice]=useState('');
-  const revision=useRef(0),queue=useRef(Promise.resolve());
+  const scope=useMemo(()=>({revision:0}),[storage]);
+  const [entry,setEntry]=useState({scope,values:initial,notice:''});
+  const queue=useRef(Promise.resolve());
   useEffect(()=>{
     let mounted=true;
-    void storage.read().then(raw=>{
-      if(!mounted||revision.current||!raw)return;
+    // Returning to a workspace must read any edits still queued for its store.
+    void queue.current.then(()=>storage.read()).then(raw=>{
+      if(!mounted||scope.revision||!raw)return;
       const saved:unknown=JSON.parse(raw);
-      if(valid(saved))setValues(saved);
+      if(valid(saved))setEntry({scope,values:saved,notice:''});
     }).catch(()=>{});
     return ()=>{mounted=false;};
-  },[storage,valid]);
+  },[scope,storage,valid]);
   function save(next:T){
-    const rev=++revision.current;
-    setValues(next);setNotice('');
+    const revision=++scope.revision;
+    setEntry({scope,values:next,notice:''});
     queue.current=queue.current.then(()=>storage.write(JSON.stringify(next))).catch(()=>{
-      if(revision.current===rev)setNotice('已应用本次选择，暂时无法保存到设备。');
+      setEntry(previous=>previous.scope===scope && scope.revision===revision
+        ? {...previous,notice:'已应用本次选择，暂时无法保存到设备。'} : previous);
     });
   }
-  return {values,save,notice};
+  return {values:entry.scope===scope?entry.values:initial,save,notice:entry.scope===scope?entry.notice:''};
 }

@@ -996,7 +996,7 @@ export function WorkspaceScreen({ connection, userId, userEmail, origin, storage
             {(accountOpen || (showingWorkspace && visibleTab && visibleTab !== 'home' && !header?.creating && !header?.backLabel)) &&
               <IconButton label="返回" icon={ArrowLeft} disabled={header?.dispatching} onPress={back} />}
           </>}>
-          <WorkspaceIssuePreferences key={scope || 'none'} scope={scope || 'none'} workspace={activeWorkspace?.name || ''} storageFor={storageFor}>
+          <WorkspaceIssuePreferences scope={scope || 'none'} workspace={activeWorkspace?.name || ''} storageFor={storageFor}>
           {pageContent}
           {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope} initialTab={emptyTab}
             showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader} notificationSetting={<WorkspaceNotificationSetting state={notifications} />}
