@@ -14,6 +14,7 @@ import { WorkspaceHome } from './WorkspaceHome';
 import { WorkspaceCreateScreen } from './WorkspaceCreateScreen';
 import { WorkspaceDocuments, type DocumentNavigation } from './WorkspaceDocuments';
 import { WorkspaceAutomations } from './WorkspaceAutomations';
+import { WorkspaceUsageDashboard } from './WorkspaceUsageDashboard';
 import { WorkspaceAdministration, WorkspaceManagementTiles, type AdministrationHandle } from './WorkspaceAdministration';
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { workspaceCommentSubmit } from './commentDelivery';
@@ -445,7 +446,7 @@ function WorkspaceHub({
     : tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
   const pageTitle = projectPanel === 'create' ? '新建项目' : projectPanel === 'settings' ? '项目设置' :
     projectPanel === 'members' ? '项目成员' : creating ? '新建议题' : tab === 'home' ? '主页' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
-    tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
+    tab === 'usage' ? '用量看板' : tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
     tab === 'inbox' && !issueId ? '收件箱' :
     tab === 'memberChat' ? memberConversation ? chat?.title ?? '会话消息' : '成员聊天' :
@@ -513,6 +514,7 @@ function WorkspaceHub({
             origin={origin} invalidation={invalidation} storageFor={storageFor} />}
         {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
           origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
+        {tab === 'usage' && showingWorkspace && <WorkspaceUsageDashboard workspace={workspace} connection={connection} invalidation={invalidation} />}
         {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
           userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor}
           onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
