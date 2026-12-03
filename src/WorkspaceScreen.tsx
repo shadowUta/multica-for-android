@@ -50,6 +50,7 @@ import { WorkspaceSearch, type SearchPosition } from './WorkspaceSearch';
 import { searchPages, type SearchTarget, type SearchPage } from './workspaceObjectSearch';
 import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
 import { listWorkspaces, loadDevices, type Workspace, type WorkspaceConnection } from './workspaces';
+import { WorkspaceInvitationInbox } from './WorkspaceInvitationInbox';
 
 type StorageFactory = (key: string) => SessionStorage;
 type IssueScope = { projectId: string | null };
@@ -725,13 +726,13 @@ function WorkspaceHub({
 
 type AccountPane = {
   notice?: ReactNode;
-  content: (returnToWorkspace: () => void) => ReactNode;
+  content: (returnToWorkspace: () => void, openInvitations: () => void) => ReactNode;
   onBack: () => boolean;
   onLeave: () => void;
 };
 
-export function WorkspaceScreen({ connection, userId, origin, storageFor, navigation, onClose, account }: {
-  connection: WorkspaceConnection; userId: string; origin: string; storageFor: StorageFactory;
+export function WorkspaceScreen({ connection, userId, userEmail, origin, storageFor, navigation, onClose, account }: {
+  connection: WorkspaceConnection; userId: string; userEmail?: string; origin: string; storageFor: StorageFactory;
   navigation?: WorkspaceNavigation; onClose?: () => void; account?: AccountPane;
 }) {
   const { styles } = useContext(ThemeContext);
@@ -742,8 +743,9 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const usableWidth = width - insets.left - insets.right;
   const splitWidth = minimumSplitWidth + Math.max(0, fontScale - 1) * 120;
   const layout = useSidebarLayout(usableWidth, splitWidth);
-  const [overlay, setOverlay] = useState<'account' | 'picker' | 'create' | undefined>(
+  const [overlay, setOverlay] = useState<'account' | 'picker' | 'create' | 'invitations' | undefined>(
     account && navigation?.accountOpen ? 'account' : undefined);
+  const invitationReturn = useRef<'account' | 'picker' | undefined>(undefined);
   const [emptyTab, setEmptyTab] = useState<'home' | 'administration'>('home');
   const [workspaceCreateBusy, setWorkspaceCreateBusy] = useState(false);
   const accountOpen = overlay === 'account';
@@ -843,6 +845,10 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   const showingWorkspace = !overlay;
   function back(): boolean {
     if (workspaceCreateBusy) return true;
+    if (overlay === 'invitations') {
+      setOverlay(invitationReturn.current);
+      return true;
+    }
     if (accountOpen) {
       if (account?.onBack()) return true;
       openTab('home');
@@ -871,6 +877,10 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
   }, [notificationDestination, scope, header, onInvalidate, workspaceCreateBusy]);
   const openWorkspacePicker = () => setOverlay('picker');
   const openWorkspaceCreate = () => setOverlay('create');
+  const openInvitations = () => {
+    invitationReturn.current = accountOpen ? 'account' : pickerOpen ? 'picker' : undefined;
+    setOverlay('invitations');
+  };
   const shell = {
     layout, accountOpen, pickerOpen: !!overlay && !accountOpen, hasWorkspace: !!activeWorkspace,
     onAccount: () => {
@@ -879,7 +889,15 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
       setOverlay('account');
     },
   };
-  const pageContent = accountOpen ? account?.content(() => openTab('home')) : overlay === 'create' ? (
+  const pageContent = accountOpen ? account?.content(() => openTab('home'), openInvitations) : overlay === 'invitations' ? (
+    <WorkspaceInvitationInbox key={origin + '/' + userId} connection={connection} userId={userId} email={userEmail}
+      onBack={back} onBusy={setWorkspaceCreateBusy} openAccepted={async (id, current) => {
+        const result = await snapshot.refresh();
+        if (!current() || !result || !('data' in result) || !result.data.some(item => item.id === id)) return false;
+        choose(id);
+        return true;
+      }} />
+  ) : overlay === 'create' ? (
     <WorkspaceCreateScreen connection={connection} origin={origin} userId={userId} storageFor={storageFor}
       onBusy={setWorkspaceCreateBusy} onCancel={back} onCreated={created => {
         setWorkspaceCreateBusy(false);
@@ -890,6 +908,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
     <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}>
       <View style={styles.actions}>
         <Button title="返回工作区管理" secondary onPress={back} />
+        <Button title="收到的工作区邀请" secondary onPress={openInvitations} />
       </View>
       <ReadStatus {...snapshot} onRefresh={() => void snapshot.refresh()} />
       {selected && snapshot.data && !workspace && <Text accessibilityRole="alert" style={styles.notice}>
@@ -915,10 +934,11 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
       {snapshot.data?.length === 0 && <EmptyState>当前账号暂无可访问的工作区。</EmptyState>}
       {emptyTab === 'administration' ? <WorkspaceManagementTiles onSwitchWorkspace={openWorkspacePicker}
         onAddWorkspace={openWorkspaceCreate} /> : <Button title="打开工作区管理" secondary onPress={() => openTab('administration')} />}
+      <Button title="收到的工作区邀请" secondary onPress={openInvitations} />
     </ScrollView>
   );
   const visibleTab = activeWorkspace ? header?.tab : emptyTab;
-  const title = accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : overlay === 'create' ? '添加工作区' :
+  const title = accountOpen ? '你的账号' : pickerOpen ? '选择工作区' : overlay === 'invitations' ? '工作区邀请' : overlay === 'create' ? '添加工作区' :
     activeWorkspace ? header?.title ?? '主页' : emptyTab === 'administration' ? '工作区管理' : '主页';
 
   return (

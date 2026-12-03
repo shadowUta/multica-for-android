@@ -5,6 +5,7 @@ import LogOut from 'lucide-react-native/icons/log-out';
 import KeyRound from 'lucide-react-native/icons/key-round';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import UserRound from 'lucide-react-native/icons/user-round';
+import Mail from 'lucide-react-native/icons/mail';
 import type { User } from './auth';
 import { Button, Text, ThemeContext, UiIcon } from './controls';
 import { ServiceCard, ServiceForm, SessionNotice } from './ServiceControls';
@@ -56,7 +57,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
       if (!busy) cancelEdit();
       return true;
     },
-    content: (openWorkspace: () => void) => (
+    content: (openWorkspace: () => void, openInvitations: () => void) => (
       <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.page, width < 360 && styles.narrowPage]}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" scrollsChildToFocus>
         <View style={[styles.content, height < 520 && styles.shortContent]}>
@@ -92,6 +93,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
               <ServiceCard origin={origin} busy={busy} onEdit={() => setEditing(true)} />
               <View style={styles.form}>
                 <Button title="查看工作区" icon={ArrowRight} disabled={busy} onPress={openWorkspace} />
+                <Button title="收到的工作区邀请" secondary icon={Mail} disabled={busy} onPress={openInvitations} />
                 <Button title="个人资料与外观" secondary icon={UserRound} disabled={busy} onPress={()=>setProfile(true)} />
                 <Button title="个人 API Token" secondary icon={KeyRound} disabled={busy} onPress={() => setTokens(true)} />
                 {notice && notice !== 'address' && notice !== 'sessionChange' &&
@@ -110,7 +112,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
   };
 
   return (
-    <WorkspaceScreen connection={connection} userId={user.id} origin={origin} storageFor={storageFor}
+    <WorkspaceScreen connection={connection} userId={user.id} userEmail={user.email} origin={origin} storageFor={storageFor}
       navigation={navigation} account={account} />
   );
 }
