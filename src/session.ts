@@ -1,4 +1,4 @@
-import { AuthError, httpsOrigin, type Api, type Method, type PickedAttachment, type StagedAttachment, type User } from './auth.ts';
+import { AuthError, httpsOrigin, type Api, type Method, type PickedAttachment, type SkillConflictStrategy, type StagedAttachment, type User } from './auth.ts';
 import { allowsAttachmentUpload, type AttachmentTarget } from './attachmentPolicy.ts';
 import type { WorkspaceScope } from './workspaces.ts';
 
@@ -135,6 +135,8 @@ export class PreviewSession {
       }
     };
     return {
+      importSkillArchive: (workspace: WorkspaceScope, file: PickedAttachment, strategy: SkillConflictStrategy, signal: AbortSignal) =>
+        withSession(({origin,token}) => this.api.importSkillArchive(origin,token,workspace,file,strategy,signal)),
       uploadPluginBundle: (workspace:WorkspaceScope,file:PickedAttachment,signal:AbortSignal) =>
         withSession(({origin,token})=>this.api.uploadPluginBundle(origin,token,workspace,file,signal)),
       uploadMemberRoomFile: (slug: string, roomId: string, file: PickedAttachment, key: string, signal: AbortSignal) =>

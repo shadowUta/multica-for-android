@@ -7,6 +7,8 @@ import { listProjects } from './projects';
 import { useRead } from './useRead';
 import { adminRequest, invitations, isAdmin, members, roleNames, workspaceRoute, type Role } from './administrationApi';
 import { WriteNotice } from './WorkspaceWrite';
+import { MemberProfile } from './TeamDirectoryDetails';
+import type { DirectoryLinks } from './teamDirectory';
 
 type List = Awaited<ReturnType<typeof members>>;
 function ProjectGrants({ scope, ids, set }: { scope: PanelProps; ids: string[]; set: (ids: string[]) => void }) {
@@ -23,23 +25,25 @@ function ProjectGrants({ scope, ids, set }: { scope: PanelProps; ids: string[]; 
   </View>;
 }
 
-export function MemberAdministration(props: PanelProps & { list: List; reload: () => Promise<unknown> }) {
+export function MemberAdministration(props: PanelProps & DirectoryLinks & { list: List; reload: () => Promise<unknown> }) {
   const { styles } = useContext(ThemeContext);
   const { workspace, connection, userId, list, role, invalidation } = props;
   const route = workspaceRoute(props);
   const canAdmin = isAdmin(role);
   const pending = useRead(useCallback(() => invitations({ workspace, connection, userId }), [workspace, connection, userId]), 60_000, invalidation, undefined, canAdmin);
   const [editor, setEditor] = useState<string>();
+  const [profile, setProfile] = useState<string>();
   const [original, setOriginal] = useState<List[number]>();
   const [email, setEmail] = useState('');
   const [next, setRole] = useState<Role>('member');
   const [grants, setGrants] = useState<string[]>([]);
   const action = useAdminAction(props, 'members');
   useImperativeHandle(props.panelRef, () => ({ back() {
+    if (profile) { setProfile(undefined); return true; }
     if (!editor) return false;
     if (!action.busy) setEditor(undefined);
     return true;
-  } }), [editor, action.busy]);
+  } }), [editor, action.busy, profile]);
   const reload = () => Promise.all([pending.refresh(), props.reload()]);
   const target = list.find(m => m.id === editor);
   const lastOwner = target?.role === 'owner' && list.filter(m => m.role === 'owner').length <= 1;
@@ -76,9 +80,11 @@ export function MemberAdministration(props: PanelProps & { list: List; reload: (
       return op === 'invite' ? '邀请已发送。' : op === 'revoke' ? '邀请已撤回。' : op === 'remove' ? '成员已移除。' : '成员权限已更新。';
     }, reload);
   }
+  if (profile) return <MemberProfile key={profile} {...props} id={profile} onClose={()=>setProfile(undefined)}/>;
   return <View style={styles.form}>
     {list.map(m => <View key={m.id} style={styles.field}><Text style={styles.rowTitle}>{m.name}</Text>
       <Text style={styles.rowCaption}>{roleNames[m.role]}{m.user === userId ? ' · 你' : ''}</Text>
+      <Button title={'查看 '+m.name+' 的资料'} secondary disabled={action.busy} onPress={()=>setProfile(m.user)}/>
       {canAdmin && (m.role !== 'owner' || role === 'owner') && <Button title={'管理 ' + m.name} secondary disabled={action.busy} onPress={() => open(m.id)} />}
     </View>)}
     {canAdmin && <><Button title="邀请成员" secondary disabled={action.busy} onPress={() => open('invite')} />

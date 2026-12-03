@@ -26,7 +26,8 @@ export type StagedAttachment = {
 export type DocumentFormat = 'pdf' | 'docx' | 'xlsx' | 'pptx';
 export type DocumentPage = { total: number; title: string; text: string; image?: string; ratio?: number };
 export type PickedAttachment = { id: string; name: string; mime: string; size: number };
-export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string } | { memberRoomId: string } | {pluginWorkspaceId:string};
+export type SkillConflictStrategy = 'fail' | 'overwrite' | 'rename' | 'skip';
+export type AttachmentUploadTarget = { issueId: string } | { chatSessionId: string } | { memberRoomId: string } | {pluginWorkspaceId:string} | {skillConflict:SkillConflictStrategy};
 export type AttachmentUploadTransport = (url: string, options: {
   headers: Record<string, string>; signal: AbortSignal; file: PickedAttachment; target: AttachmentUploadTarget;
 }) => Promise<{ status: number; body: unknown }>;
@@ -346,6 +347,20 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
   }
 
   return {
+    async importSkillArchive(origin: string, token: string, workspace: {id: string; slug: string}, file: PickedAttachment,
+      strategy: SkillConflictStrategy, signal: AbortSignal) {
+      if (!uploadTransport || !token || !operationId.test(workspace.id) || !/^[A-Za-z0-9_-]+$/.test(workspace.slug) ||
+          !/\.(skill|zip)$/i.test(file.name) || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 16 * 1024 * 1024 ||
+          !['fail','rename','overwrite','skip'].includes(strategy)) throw new AuthError('request');
+      if (signal.aborted) throw new AuthError('sessionChange');
+      const { status, body } = await uploadTransport(httpsOrigin(origin) + '/api/skills/import', {
+        headers: { ...clientHeaders(), Authorization: 'Bearer ' + token, 'X-Workspace-Slug': workspace.slug },
+        file, target: { skillConflict: strategy }, signal,
+      });
+      if (status >= 300 && status < 400) throw new AuthError('redirect');
+      if (status !== 201 && status !== 200) throw new AuthError(httpFailure(status), {status, body});
+      return body;
+    },
     async uploadPluginBundle(origin:string,token:string,workspace:{id:string;slug:string},file:PickedAttachment,signal:AbortSignal) {
       if (!uploadTransport || !token || !operationId.test(workspace.id) || !/^[A-Za-z0-9_-]+$/.test(workspace.slug) ||
           !file.name.trim() || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 2 * 1024 * 1024) throw new AuthError('request');

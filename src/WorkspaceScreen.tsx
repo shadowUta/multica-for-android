@@ -125,6 +125,7 @@ function WorkspaceHub({
   const documentNavigation = useRef<DocumentNavigation>(null);
   const automationNavigation = useRef<{ back: () => boolean }>(null);
   const adminNavigation = useRef<AdministrationHandle>(null);
+  const [directoryDestination, setDirectoryDestination] = useState<'issue' | 'agent'>();
   const memberNavigation = useRef<{ back: () => boolean }>(null);
   const [personalVisited, setPersonalVisited] = useState(() => ({ inbox: tab === 'inbox', chat: tab === 'chat' }));
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
@@ -135,7 +136,7 @@ function WorkspaceHub({
   const [readingChoices] = useState(() => new Set<string>());
   const teamScroll = useRef<IssueDetailScroll>(null);
   const teamCatalogY = useRef(restored?.teamCatalogY ?? 0);
-  const split = tab === 'issues' && contentWidth >= splitWidth;
+  const split = tab === 'issues' && directoryDestination !== 'issue' && contentWidth >= splitWidth;
   const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
   const [query, setQuery] = useState(restored?.query ?? '');
   const [status, setStatus] = useState(restored?.status ?? '');
@@ -282,6 +283,10 @@ function WorkspaceHub({
     }
     else if (tab === 'devices' && team.length) {
       setTeam(team.slice(0, -1));
+      if (directoryDestination === 'agent' && team.length === 1) {
+        setDirectoryDestination(undefined);
+        setTab('administration');
+      }
     }
     else if (tab === 'chat' && chatSession) {
       setChatSession('');
@@ -303,6 +308,10 @@ function WorkspaceHub({
       setInboxComment('');
       setResourcesOpen(false);
       setReturnOffset(0);
+      if (directoryDestination === 'issue') {
+        setDirectoryDestination(undefined);
+        setTab('administration');
+      }
     }
     else if (projectId) {
       setProjectId('');
@@ -317,7 +326,7 @@ function WorkspaceHub({
     } else if (tab !== 'home') setTab('home');
     else return false;
     return true;
-  }, [dispatching, createBusy, projectBusy, projectPanel, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, managedRuntime, chatSession, memberConversation, openMemberConversation]);
+  }, [dispatching, createBusy, projectBusy, projectPanel, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, managedRuntime, chatSession, memberConversation, openMemberConversation, directoryDestination]);
 
   function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
@@ -341,6 +350,7 @@ function WorkspaceHub({
 
   function navigate(next: WorkspaceTab) {
     if (dispatching || createBusy || projectBusy) return;
+    setDirectoryDestination(undefined);
     setManagedRuntime('');
     setProjectPanel(undefined); setProjectNotice('');
     if (creating) setCreating(false);
@@ -467,7 +477,9 @@ function WorkspaceHub({
       teamPage?.kind === 'run' ? '运行详情' : teamPage?.kind === 'agent' ? '智能体详情' :
       teamPage ? '设备详情' : '团队' : split || !issueId ? projectId ? board ? '项目看板' : '项目议题' : '议题' :
     runId ? '运行详情' : '议题详情';
-  const backLabel = projectPanel ? '返回项目' : !issueId && projectId && !fromSearch ? '返回项目目录' : tab === 'devices' && teamPage
+  const returningToDirectory = (directoryDestination === 'issue' && !!issueId && !runId && !relatedBack.length) ||
+    (directoryDestination === 'agent' && team.length === 1 && teamPage?.kind === 'agent');
+  const backLabel = returningToDirectory ? '返回团队目录' : projectPanel ? '返回项目' : !issueId && projectId && !fromSearch ? '返回项目目录' : tab === 'devices' && teamPage
     ? teamPage.kind === 'run' || teamPage.kind === 'agent-settings' ? '返回智能体' : team.length > 1 ? '返回运行设备' : '返回团队'
     : runId ? '返回议题' : relatedBack.length ? '返回原议题' :
     tab === 'inbox' ? '返回收件箱' : tab === 'chat' || tab === 'memberChat' ? '返回会话列表' :
@@ -535,9 +547,13 @@ function WorkspaceHub({
         {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
           origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
         {tab === 'usage' && showingWorkspace && <WorkspaceUsageDashboard workspace={workspace} connection={connection} invalidation={invalidation} />}
-        {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
+        {(tab === 'administration' || directoryDestination) && <View style={tab === 'administration' ? styles.workspaceFrame : styles.hiddenPane}
+          importantForAccessibility={tab === 'administration' ? 'auto' : 'no-hide-descendants'}>
+          <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
           userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} onChanged={onInvalidate}
-          onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
+          onOpenDirectoryIssue={id=>{ setDirectoryDestination('issue'); setTab('issues'); openIssue(id); }}
+          onOpenDirectoryAgent={id=>{ setDirectoryDestination('agent'); setTab('devices'); setTeam([{page:{kind:'agent',scope:{agentId:id},cursors:['']},y:0}]); }}
+          onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} /></View>}
         {tab === 'projects' && <ProjectList workspace={workspace} connection={connection} userId={userId}
           notice={projectNotice} filter={projectFilter} onFilter={next => { setProjectFilter(next); setProjectNotice(''); }} onCreate={mayWriteProject ? () => setProjectPanel('create') : undefined}
           invalidation={invalidation} onSelect={id => { setProjectNotice(''); browseIssues(id); }} offsets={projectOffsets} onPage={setProjectOffsets} />}

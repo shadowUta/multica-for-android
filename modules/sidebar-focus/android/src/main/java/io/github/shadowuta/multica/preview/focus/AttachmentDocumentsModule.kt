@@ -86,6 +86,7 @@ class AttachmentDocumentsModule : Module() {
   private val picks = ConcurrentHashMap<String, Pick>()
   private val selections = ConcurrentHashMap<String, CancellationSignal>()
   private val calls = ConcurrentHashMap<String, Call>()
+  private val skillDestinations = ConcurrentHashMap<String, Uri>()
   private val chooserBusy = AtomicBoolean(false)
   private val lifecycle = Any()
   @Volatile private var closed = false
@@ -193,6 +194,31 @@ class AttachmentDocumentsModule : Module() {
 
     Function("discard") { id: String -> picks.remove(id)?.file?.delete(); Unit }
 
+    AsyncFunction("chooseSkillDestination") Coroutine { name: String ->
+      check(chooserBusy.compareAndSet(false, true))
+      try {
+        val uri = choose(DocumentRequest(documentName(name), "application/zip")).singleOrNull()
+        uri?.let { UUID.randomUUID().toString().also { key -> skillDestinations[key] = it } }
+      } finally {
+        chooserBusy.set(false)
+      }
+    }
+    Function("cancelSkillExport") { id: String -> skillDestinations.remove(id); Unit }
+    AsyncFunction("saveSkillZip") Coroutine { id: String, files: Map<String, String> ->
+      val uri = requireNotNull(skillDestinations[id])
+      val resolver = requireNotNull(appContext.reactContext).contentResolver
+      try {
+        withContext(Dispatchers.IO) {
+          check(!closed && skillDestinations.containsKey(id))
+          requireNotNull(resolver.openOutputStream(uri, "wt")).use { output ->
+            writeSkillZip(output, files) { !closed && skillDestinations.containsKey(id) }
+          }
+        }
+      } finally {
+        skillDestinations.remove(id)
+      }
+    }
+
     Function("beginUpload") { url: String, headers: Map<String, String>, id: String, target: Map<String, String> ->
       val picked = requireNotNull(picks[id])
       val endpoint = url.toHttpUrl()
@@ -204,6 +230,12 @@ class AttachmentDocumentsModule : Module() {
         val field = target.entries.single()
         require(field.key in setOf("issue_id", "chat_session_id") && field.value.matches(Regex("[A-Za-z0-9_-]+")))
         parts.addFormDataPart(field.key, field.value)
+      } else if (endpoint.encodedPath == "/api/skills/import") {
+        val strategy = target["on_conflict"]
+        require(target.size == 1 && strategy in setOf("fail", "overwrite", "rename", "skip") &&
+          headers["Authorization"]?.startsWith("Bearer ") == true && !headers["X-Workspace-Slug"].isNullOrBlank() &&
+          picked.file.length() in 1L..(16L * 1024 * 1024))
+        parts.addFormDataPart("on_conflict", requireNotNull(strategy))
       } else if (target.containsKey("plugin_workspace_id")) {
         val workspace = requireNotNull(target["plugin_workspace_id"])
         require(target.size == 1 && workspace.matches(Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) &&
@@ -242,6 +274,9 @@ class AttachmentDocumentsModule : Module() {
       try {
         call.execute().use { reply ->
           val source = reply.body?.source()
+          if (call.request().url.encodedPath == "/api/skills/import" && reply.code in listOf(200, 201, 409) && source != null) {
+            return@use mapOf("status" to reply.code, "text" to skillImportReceipt(source))
+          }
           if (source != null && source.request(MAX_RESPONSE_BYTES + 1)) throw IOException("Response exceeds limit")
           mapOf("status" to reply.code, "text" to (source?.readUtf8() ?: ""))
         }
@@ -257,6 +292,7 @@ class AttachmentDocumentsModule : Module() {
         selections.clear()
         calls.values.forEach { it.cancel() }
         calls.clear()
+        skillDestinations.clear()
         picks.clear()
         if (folder.isInitialized()) folder.value.deleteRecursively()
       }

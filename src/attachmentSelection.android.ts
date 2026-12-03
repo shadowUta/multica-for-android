@@ -61,6 +61,7 @@ export const attachmentUploadTransport: AttachmentUploadTransport = async (url, 
   const native = documents();
   const fields: Record<string, string> = 'issueId' in target ? { issue_id: target.issueId } :
     'chatSessionId' in target ? { chat_session_id: target.chatSessionId } :
+    'skillConflict' in target ? { on_conflict: target.skillConflict } :
     'pluginWorkspaceId' in target ? {plugin_workspace_id:target.pluginWorkspaceId} : {};
   const id = native.beginUpload(url, headers, file.id, fields);
   const cancel = () => native.cancelUpload(id);
