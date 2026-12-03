@@ -6,18 +6,22 @@ import { previewTheme } from './theme';
 
 export const ThemeContext = createContext(previewTheme.light);
 export const WorkspaceFontSizeContext = createContext<((sp: number) => number | null) | undefined>(undefined);
+export const TypographyContext = createContext<{scale:number;family?:string}>({scale:1});
 
 export function useWorkspaceTextStyle(style: TextProps['style'], allowFontScaling?: boolean) {
   const resolveFontSize = useContext(WorkspaceFontSizeContext);
-  if (allowFontScaling === false || !resolveFontSize) return { style, allowFontScaling };
+  const typography=useContext(TypographyContext);
+  if (allowFontScaling === false || (!resolveFontSize && typography.scale===1 && !typography.family)) return { style, allowFontScaling };
 
   // Update Fabric's text props using Android's SP conversion. This invalidates
   // stale measurements on a font-only configuration change without remounting.
   const base = StyleSheet.flatten(style);
-  const fontSize = resolveFontSize(base?.fontSize ?? 14);
-  if (fontSize === null) return { style, allowFontScaling };
-  const lineHeight = base?.lineHeight == null ? undefined : resolveFontSize(base.lineHeight) ?? undefined;
-  return { style: [style, { fontSize, lineHeight }], allowFontScaling: false };
+  const sp=(base?.fontSize ?? 14)*typography.scale;
+  const nativeSize=resolveFontSize?.(sp);
+  const height=base?.lineHeight==null?undefined:base.lineHeight*typography.scale;
+  const lineHeight=height==null?undefined:(nativeSize!=null?resolveFontSize?.(height)??height:height);
+  return {style:[style,{fontSize:nativeSize??sp,lineHeight,...(!base?.fontFamily && typography.family?{fontFamily:typography.family}:{})}],
+    allowFontScaling:nativeSize==null?allowFontScaling:false};
 }
 
 export function Text({ style, allowFontScaling, ref, ...props }: TextProps & { ref?: Ref<NativeText> }) {

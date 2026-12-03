@@ -5,6 +5,8 @@ import { AppState, Platform, StatusBar } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AccountSettings } from './AccountSettings';
 import { AppearanceProvider } from './AppearanceSettings';
+import { ReadingPreferencesProvider } from './ReadingPreferences';
+import { KeyboardPreferencesProvider } from './KeyboardPreferences';
 import { makeApi } from './auth';
 import { attachmentFileTransport } from './attachmentFileTransport';
 import { attachmentUploadTransport } from './attachmentSelection';
@@ -21,6 +23,8 @@ const storageFor = (key: string): SessionStorage => ({
   write: (value) => setItemAsync(key, value),
 });
 const session = new PreviewSession(makeApi(expoFetch, config.expo.version, attachmentFileTransport, attachmentUploadTransport), storageFor(storageKey));
+const typographyStorage=storageFor('multica.appearance.typography');
+const shortcutStorage=storageFor('multica.input.shortcuts');
 // The Android Activity may recreate its React surface during the same authenticated session.
 let androidWorkspace: { origin: string; userId: string; navigation: WorkspaceNavigation } | undefined;
 session.subscribe(() => {
@@ -77,7 +81,9 @@ function Authenticated({ user, state }: {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AppearanceProvider><Preview /></AppearanceProvider>
+      <AppearanceProvider><ReadingPreferencesProvider storage={typographyStorage}>
+        <KeyboardPreferencesProvider storage={shortcutStorage}><Preview /></KeyboardPreferencesProvider>
+      </ReadingPreferencesProvider></AppearanceProvider>
     </SafeAreaProvider>
   );
 }

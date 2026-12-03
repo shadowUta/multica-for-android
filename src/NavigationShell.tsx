@@ -26,6 +26,7 @@ import Users from 'lucide-react-native/icons/users';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, IconButton, Text, ThemeContext, UiIcon } from './controls';
 import { handOffSidebarFocus, restoreScreenReaderFocus, setDrawerGestureArea } from './sidebarFocus';
+import {useNavigationShortcuts} from './KeyboardPreferences';
 
 export type WorkspaceTab = 'home' | 'devices' | 'issues' | 'projects' | 'search' | 'inbox' | 'chat' | 'memberChat' | 'docs' | 'automations' | 'usage' | 'administration';
 export const sidebarWidth = 240;
@@ -96,6 +97,7 @@ export function NavigationShell({
   const shellView = useRef<View>(null);
   const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
   const canSwipe = !locked && !docked && !drawerOpen && !leading;
+  useNavigationShortcuts(hasWorkspace && !locked && !leading && !drawerOpen && !pickerOpen,tab=>onNavigate?.(tab));
 
   useLayoutEffect(() => {
     if (shellView.current) setDrawerGestureArea(shellView.current, canSwipe);
