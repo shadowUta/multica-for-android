@@ -28,6 +28,8 @@ import { MemberChatScreen } from './MemberChatScreen';
 import { createChatAccess, type WorkspaceChatAccess } from './chatAccess';
 import { ProjectBoard, type BoardPosition } from './ProjectBoard';
 import { ProjectList, type ProjectFilter } from './ProjectList';
+import { ProjectOperations, type ProjectOperationsRef } from './ProjectOperations';
+import Activity from 'lucide-react-native/icons/activity';
 import { ProjectManager } from './ProjectManager';
 import { ProjectPeople } from './ProjectPeople';
 import { readPreviewMember } from './workflowPreviews';
@@ -136,7 +138,8 @@ function WorkspaceHub({
   const [status, setStatus] = useState(restored?.status ?? '');
   const [projectId, setProjectId] = useState(restored?.projectId ?? '');
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(restored?.projectFilter ?? {query: '', archived: false});
-  const [projectPanel, setProjectPanel] = useState<'create' | 'settings' | 'members'>();
+  const [projectPanel, setProjectPanel] = useState<'create' | 'settings' | 'members' | 'operations'>();
+  const projectOperations = useRef<ProjectOperationsRef>(null);
   const [projectNotice, setProjectNotice] = useState('');
   const [projectBusy, setProjectBusy] = useState(false);
   const readViewer = useCallback(() => readPreviewMember(connection, workspace, userId), [connection, workspace, userId]);
@@ -256,6 +259,7 @@ function WorkspaceHub({
 
   const back = useCallback(() => {
     if (dispatching || createBusy || projectBusy) return true;
+    if (projectPanel === 'operations' && projectOperations.current?.back()) return true;
     if (projectPanel) { Keyboard.dismiss(); setProjectPanel(undefined); return true; }
     if (tab === 'home' && homeNavigation.current?.back()) return true;
     if (tab === 'docs' && documentNavigation.current?.back()) return true;
@@ -444,7 +448,7 @@ function WorkspaceHub({
     teamPage?.kind === 'run' ? 'team-issue:' + teamPage.target.issueId : 'team';
   const chat = tab === 'memberChat' && memberConversation && memberHeader?.id === memberConversation ? memberHeader
     : tab === 'chat' && chatSession && chatHeader?.id === chatSession ? chatHeader : undefined;
-  const pageTitle = projectPanel === 'create' ? '新建项目' : projectPanel === 'settings' ? '项目设置' :
+  const pageTitle = projectPanel === 'operations' ? '项目管理' : projectPanel === 'create' ? '新建项目' : projectPanel === 'settings' ? '项目设置' :
     projectPanel === 'members' ? '项目成员' : creating ? '新建议题' : tab === 'home' ? '主页' : tab === 'docs' ? '文档' : tab === 'automations' ? '自动化' :
     tab === 'usage' ? '用量看板' : tab === 'administration' ? '工作区管理' : tab === 'projects' ? '项目' :
     tab === 'search' && !issueId ? '工作区搜索' :
@@ -481,6 +485,14 @@ function WorkspaceHub({
 
   return (
     <ReadingChoices.Provider value={readingChoices}>
+      {showingWorkspace && projectPanel === 'operations' && <ProjectOperations ref={projectOperations} workspace={workspace}
+        connection={connection} userId={userId} projectId={projectId} invalidation={invalidation} origin={origin} onBusy={setProjectBusy}
+        onBack={() => setProjectPanel(undefined)} onChanged={onInvalidate}
+        onIssue={id => {setProjectPanel(undefined); openIssue(id, projectId);}}
+        onDeleted={() => {
+          setProjectPanel(undefined); setProjectId(''); setBoard(false); setProjectOffsets([0]); setFromSearch(false);
+          setProjectNotice('项目已永久删除。'); setTab('projects'); onInvalidate();
+        }} />}
       {showingWorkspace && projectPanel === 'members' && <ProjectPeople workspace={workspace} connection={connection} userId={userId}
         projectId={projectId} invalidation={invalidation} onBusy={setProjectBusy} />}
       {showingWorkspace && (projectPanel === 'create' || projectPanel === 'settings') && <ProjectManager key={projectPanel + projectId}
@@ -518,7 +530,7 @@ function WorkspaceHub({
         {tab === 'administration' && <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
           userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor}
           onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} />}
-        {tab === 'projects' && <ProjectList workspace={workspace} connection={connection}
+        {tab === 'projects' && <ProjectList workspace={workspace} connection={connection} userId={userId}
           notice={projectNotice} filter={projectFilter} onFilter={next => { setProjectFilter(next); setProjectNotice(''); }} onCreate={mayWriteProject ? () => setProjectPanel('create') : undefined}
           invalidation={invalidation} onSelect={id => { setProjectNotice(''); browseIssues(id); }} offsets={projectOffsets} onPage={setProjectOffsets} />}
         {(tab === 'search' || fromSearch) && <ScrollView ref={searchScroll} testID="workspace-search-pane"
@@ -555,6 +567,8 @@ function WorkspaceHub({
               {!!project.data?.description && <Text style={styles.body} numberOfLines={3}>{project.data.description}</Text>}
               {project.data?.issueCount !== undefined && <Text style={styles.rowCaption}>{project.data.issueCount} 项议题{project.data.issueCount > 0 && project.data.progressPercent !== undefined ? ' · 完成 ' + project.data.progressPercent + '%' : ''}</Text>}
               <View style={styles.actions}>
+                {project.data && !project.error && <Button title="项目管理" secondary icon={Activity}
+                  disabled={dispatching} onPress={() => setProjectPanel('operations')} />}
                 {project.data && mayWriteProject && <Button title="项目设置" icon={Settings} secondary
                   disabled={dispatching || !!project.error} onPress={() => setProjectPanel('settings')} />}
                   {project.data && projectViewer.data && !projectViewer.error && <Button title="项目成员" icon={Users} secondary

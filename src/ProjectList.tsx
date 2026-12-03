@@ -10,6 +10,7 @@ import Search from 'lucide-react-native/icons/search';
 import X from 'lucide-react-native/icons/x';
 import { ActionPressable, Button, EmptyState, IconButton, ReadStatus, Text, ThemeContext, UiIcon, useWorkspaceTextStyle } from './controls';
 import { DirectoryCard } from './DirectoryCard';
+import { ProjectOwnerRecovery } from './ProjectOwnerRecovery';
 import { projectStatuses } from './projectManagement';
 import { listProjects } from './projects';
 import { useRead } from './useRead';
@@ -17,10 +18,10 @@ import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export type ProjectFilter = { query: string; archived: boolean };
 
-export function ProjectList({ workspace, connection, invalidation, onSelect, offsets, onPage, filter, onFilter, onCreate, notice }: {
+export function ProjectList({ workspace, connection, userId, invalidation, onSelect, offsets, onPage, filter, onFilter, onCreate, notice }: {
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onSelect: (id: string) => void;
   offsets: number[]; onPage: (offsets: number[]) => void; filter: ProjectFilter; onFilter: (filter: ProjectFilter) => void;
-  onCreate?: () => void; notice?: string;
+  userId?: string; onCreate?: () => void; notice?: string;
 }) {
   const { styles, colors } = useContext(ThemeContext);
   const input = useWorkspaceTextStyle([styles.searchInput, {fontSize: 16, color: colors.text, minHeight: 48}]);
@@ -48,6 +49,8 @@ export function ProjectList({ workspace, connection, invalidation, onSelect, off
       <View style={[styles.actions, {justifyContent: 'space-between'}]}>
         <Text accessibilityRole="header" style={styles.detailTitle}>项目目录</Text>
         {onCreate && <Button title="新建项目" icon={FolderPlus} onPress={onCreate} />}
+        {userId && <ProjectOwnerRecovery key={JSON.stringify([workspace.id,workspace.slug,userId])} workspace={workspace} connection={connection}
+          userId={userId} invalidation={invalidation} onSelect={onSelect} onChanged={() => void snapshot.refresh()}/>}
       </View>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text>}
       <View style={[styles.syncRow, {borderColor: colors.inputBorder, borderWidth: 1, borderRadius: 10}]}>
