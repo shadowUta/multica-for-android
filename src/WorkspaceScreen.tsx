@@ -46,8 +46,8 @@ import { TeamScreen, type TeamPage, type TeamVisit } from './TeamScreen';
 import { isAccessError, useRead } from './useRead';
 import { AuthError } from './auth';
 import { WorkspaceSearch, type SearchPosition } from './WorkspaceSearch';
-import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
 import { searchPages, type SearchTarget, type SearchPage } from './workspaceObjectSearch';
+import { createWorkspaceFontSizeResolver, useWorkspaceFontScale } from './useWorkspaceFontScale';
 import { listWorkspaces, loadDevices, type Workspace, type WorkspaceConnection } from './workspaces';
 
 type StorageFactory = (key: string) => SessionStorage;
@@ -69,8 +69,8 @@ export type WorkspaceNavigation = {
     issueId: string;
     runId: string;
     search?: SearchPosition;
-    fromSearch?: boolean;
     searchTarget?: SearchTarget;
+    fromSearch?: boolean;
     issueScope?: IssueScope;
     relatedBack?: RelatedBack[];
     resourcesOpen?: boolean;
@@ -165,8 +165,8 @@ function WorkspaceHub({
   }, []);
   const [runId, setRunId] = useState(restored?.runId ?? '');
   const [search, setSearch] = useState<SearchPosition>(restored?.search ?? { query: '', offset: 0 });
-  const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
   const [searchTarget,setSearchTarget] = useState<SearchTarget|undefined>(restored?.searchTarget);
+  const [fromSearch, setFromSearch] = useState(restored?.fromSearch ?? false);
   const [issueScope, setIssueScope] = useState(restored?.issueScope);
   const [relatedBack, setRelatedBack] = useState(restored?.relatedBack ?? []);
   const [resourcesOpen, setResourcesOpen] = useState(restored?.resourcesOpen ?? false);
@@ -264,7 +264,6 @@ function WorkspaceHub({
     return () => cancelAnimationFrame(frame);
   }, [searchVisible, showingWorkspace]);
 
-  const back = useCallback(() => {
   const returnSearch = useCallback(()=>{
     Keyboard.dismiss();
     setSearchTarget(undefined);
@@ -274,6 +273,7 @@ function WorkspaceHub({
     setChatSession(''); openMemberConversation(''); setTeam([]); setManagedRuntime('');
     setFromSearch(false);
   },[openMemberConversation]);
+  const back = useCallback(() => {
     if (dispatching || createBusy || projectBusy) return true;
     if (projectPanel === 'operations' && projectOperations.current?.back()) return true;
     if (projectPanel) { Keyboard.dismiss(); setProjectPanel(undefined); if (searchTarget?.kind==='command' && searchTarget.id==='new-project') returnSearch(); return true; }
@@ -292,8 +292,8 @@ function WorkspaceHub({
     if (creating) {
       Keyboard.dismiss();
       setCreating(false);
-    }
       if(searchTarget?.kind==='command' && searchTarget.id==='new-issue') returnSearch();
+    }
     else if (tab === 'devices' && team.length) {
       setTeam(team.slice(0, -1));
       if (directoryDestination === 'agent' && team.length === 1) {
@@ -365,8 +365,8 @@ function WorkspaceHub({
   function navigate(next: WorkspaceTab) {
     if (dispatching || createBusy || projectBusy) return;
     setDirectoryDestination(undefined);
-    setManagedRuntime('');
     setSearchTarget(undefined);
+    setManagedRuntime('');
     setProjectPanel(undefined); setProjectNotice('');
     if (creating) setCreating(false);
     if ((next === 'inbox' || next === 'chat') && !personalVisited[next]) {
@@ -397,7 +397,6 @@ function WorkspaceHub({
     if (next === 'devices') setTeam([]);
   }
 
-  function openIssue(id: string, expectedProjectId?: string | null) {
   function openSearchTarget(target:SearchTarget) {
     if (dispatching || createBusy || projectBusy) return;
     const {kind,id}=target;
@@ -422,6 +421,7 @@ function WorkspaceHub({
     if(kind==='command' && id==='new-issue') setCreating(true);
     if(kind==='command' && id==='new-project') setProjectPanel('create');
   }
+  function openIssue(id: string, expectedProjectId?: string | null) {
     if (dispatching || project.error || id === issueId) return;
     Keyboard.dismiss();
     issueBeforeRun.current = undefined;
@@ -586,19 +586,19 @@ function WorkspaceHub({
             }
           }} />}
         {tab === 'docs' && <WorkspaceDocuments ref={documentNavigation} workspace={workspace} connection={connection} userId={userId}
-            origin={origin} invalidation={invalidation} storageFor={storageFor} />}
           initialEntry={searchTarget && (searchTarget.kind==='doc'||searchTarget.kind==='folder')?{kind:searchTarget.kind,id:searchTarget.id}:undefined}
           onReturnSearch={returnSearch}
+            origin={origin} invalidation={invalidation} storageFor={storageFor} />}
         {tab === 'automations' && <WorkspaceAutomations ref={automationNavigation} workspace={workspace} connection={connection} userId={userId}
-          origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
           initialId={searchTarget?.kind==='automation'?searchTarget.id:undefined} initialCreate={searchTarget?.kind==='command' && searchTarget.id==='new-automation'} onReturnSearch={returnSearch}
+          origin={origin} invalidation={invalidation} storageFor={storageFor} agents={devices.error ? undefined : devices.data?.agents} />}
         {tab === 'usage' && showingWorkspace && <WorkspaceUsageDashboard workspace={workspace} connection={connection} invalidation={invalidation} />}
         {(tab === 'administration' || directoryDestination) && <View style={tab === 'administration' ? styles.workspaceFrame : styles.hiddenPane}
           importantForAccessibility={tab === 'administration' ? 'auto' : 'no-hide-descendants'}>
           <WorkspaceAdministration ref={adminNavigation} workspace={workspace} connection={connection}
-          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} onChanged={onInvalidate}
           initialDirectory={searchTarget && (searchTarget.kind==='member'||searchTarget.kind==='skill'||searchTarget.kind==='squad') ?
             {panel:searchTarget.kind==='member'?'members':searchTarget.kind==='skill'?'skills':'squads',id:searchTarget.id}:undefined} onReturnSearch={returnSearch}
+          userId={userId} origin={origin} invalidation={invalidation} storageFor={storageFor} onChanged={onInvalidate}
           onOpenDirectoryIssue={id=>{ setDirectoryDestination('issue'); setTab('issues'); openIssue(id); }}
           onOpenDirectoryAgent={id=>{ setDirectoryDestination('agent'); setTab('devices'); setTeam([{page:{kind:'agent',scope:{agentId:id},cursors:['']},y:0}]); }}
           onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace} /></View>}
@@ -659,8 +659,8 @@ function WorkspaceHub({
               verifyProject={verifyBoardProject}
               disabled={dispatching || !!project.error} onIssue={openIssue} onResetScroll={resetListScroll} />}
             {projectAvailable && !board && <IssueList workspace={workspace} connection={connection} projectId={projectId}
-              userId={userId} onInvalidate={onInvalidate}
               initialViewId={searchTarget?.kind==='view'?searchTarget.id:undefined}
+              userId={userId} onInvalidate={onInvalidate}
               onOpen={openIssue} invalidation={invalidation} selectedId={issueId}
               navigationLocked={dispatching || !!project.error}
               query={query} page={page} status={status} onPage={changePage}
