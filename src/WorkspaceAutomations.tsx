@@ -1,4 +1,4 @@
-import { useCallback, useContext, useImperativeHandle, useState, type Ref } from 'react';
+import { useCallback, useContext, useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 import CalendarPlus from 'lucide-react-native/icons/calendar-plus';
 import Check from 'lucide-react-native/icons/check';
@@ -10,6 +10,8 @@ import Send from 'lucide-react-native/icons/send';
 import X from 'lucide-react-native/icons/x';
 import { randomUUID } from 'expo-crypto';
 import { AuthError, object } from './auth';
+import { AdvancedAutomation, AutomationRecordDetail, SystemWakeupSettings } from './AdvancedAutomation';
+import { catalog } from './administrationApi';
 import { automationDetail, automationHistory, createAutomation, editAutomation, historyPageSize, loadAutomations,
   triggerAutomation, type AutomationScope, type HistoryKind } from './autopilots';
 import { ActionPressable, Button, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -34,8 +36,12 @@ function AutomationBrowser({ ref, ...props }: Props) {
   const { workspace, connection } = props;
   const [selected, setSelected] = useState('');
   const [create, setCreate] = useState(false);
+  const [advanced,setAdvanced]=useState(false),[wakeups,setWakeups]=useState(false);
+  const scope=useMemo(()=>({workspace:{...workspace,name:workspace.slug},connection,userId:props.userId}),[workspace,connection,props.userId]);
   const read = useRead(useCallback(() => loadAutomations({ workspace, connection }), [workspace, connection]), 30_000, props.invalidation);
   function back() {
+    if(advanced){setAdvanced(false);return true;}
+    if(wakeups){setWakeups(false);return true;}
     if (create) { setCreate(false); return true; }
     if (selected) { setSelected(''); return true; }
     return false;
@@ -43,12 +49,15 @@ function AutomationBrowser({ ref, ...props }: Props) {
   useImperativeHandle(ref, () => ({ back }));
   return <ScrollView key={selected || String(create)} style={styles.workspaceFrame} contentContainerStyle={[styles.paneContent, styles.widePane]}
     keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-    {selected || create ? <Button title="返回自动化列表" secondary onPress={back} /> : null}
-    {create ? <AutomationCreate {...props} onCreated={id => { setCreate(false); setSelected(id); void read.refresh(); }} /> :
-      selected ? <AutomationPanel key={selected} {...props} id={selected} refreshList={read.refresh} /> : <>
+    {selected || create || wakeups ? <Button title={advanced?'返回自动化详情':'返回自动化列表'} secondary onPress={back} /> : null}
+    {wakeups?<SystemWakeupSettings scope={scope} invalidation={props.invalidation}/>:advanced && selected?
+      <AdvancedAutomation scope={scope} id={selected} origin={props.origin} invalidation={props.invalidation}
+        onDelete={()=>{setAdvanced(false);setSelected('');void read.refresh();}}/>:create ? <AutomationCreate {...props} onCreated={id => { setCreate(false); setSelected(id); void read.refresh(); }} /> :
+      selected ? <AutomationPanel key={selected} {...props} id={selected} refreshList={read.refresh} openAdvanced={()=>setAdvanced(true)} /> : <>
         <ReadStatus {...read} label="自动化规则" onRefresh={() => void read.refresh()} />
         {!read.error && read.data && <>
           <Button title="新建自动化" secondary onPress={() => setCreate(true)} />
+          <Button title="系统唤醒" secondary onPress={()=>setWakeups(true)}/>
           {!read.data.length && <Text style={styles.body}>工作区暂无可见的自动化规则。</Text>}
           {read.data.map(rule => <ActionPressable style={styles.listRow} key={rule.id} accessibilityRole="button"
             accessibilityLabel={rule.title + ' · ' + label(rule.status)} onPress={() => setSelected(rule.id)}>
@@ -63,8 +72,10 @@ function AutomationBrowser({ ref, ...props }: Props) {
 function AutomationCreate(props: Props & { onCreated: (id: string) => void }) {
   const { styles } = useContext(ThemeContext);
   const input = useWorkspaceTextStyle(styles.input);
-  const draft = useWorkspaceForm(props, 'automation.create', { title: '', description: '', agent: '', mode: 'run_only' });
-  const { title, description, agent, mode } = draft.value;
+  const draft = useWorkspaceForm(props, 'automation.create', { title: '', description: '', agent: '', mode: 'run_only', targetType:'agent' });
+  const { title, description, agent, mode, targetType } = draft.value;
+  const {workspace,connection,userId}=props;
+  const squads=useRead(useCallback(()=>catalog({workspace:{...workspace,name:workspace.slug},connection,userId},'squads'),[workspace,connection,userId]),45_000,props.invalidation);
   const action = useWorkspaceWrite(props.workspace.id);
   const agents = props.agents?.filter(item => item.callable) ?? [];
   return <View style={styles.form}>
@@ -76,14 +87,18 @@ function AutomationCreate(props: Props & { onCreated: (id: string) => void }) {
     <View style={styles.actions}>{[['run_only', '运行任务'], ['create_issue', '创建议题']].map(([key, text]) =>
       <Button key={key} title={text} secondary={mode !== key} disabled={!draft.ready || action.busy} onPress={() => draft.change({ mode: key })} />)}</View>
     <Text style={styles.body}>执行智能体</Text>
-    <View style={styles.actions}>{agents.map(a => <Button key={a.id} title={a.name} secondary={agent !== a.id} disabled={!draft.ready || action.busy} onPress={() => draft.change({ agent: a.id })} />)}</View>
+    <View style={styles.actions}>{agents.map(a => <Button key={a.id} title={a.name} secondary={targetType!=='agent' || agent !== a.id} disabled={!draft.ready || action.busy} onPress={() => draft.change({ agent:a.id,targetType:'agent' })} />)}</View>
+    {!!squads.data?.length && <View style={styles.field}><Text style={styles.body}>执行小队</Text><View style={styles.actions}>
+      {squads.data.filter(t=>!t.archived).map(t=><Button key={t.id} title={t.name} secondary={targetType!=='squad'||agent!==t.id}
+        disabled={!draft.ready||action.busy} onPress={()=>draft.change({agent:t.id,targetType:'squad'})}/>)}</View></View>}
     {!agents.length && <Text style={styles.body}>当前没有可调用的智能体。</Text>}
     {!!draft.error && <Button title={draft.error + ' 重试'} secondary onPress={draft.retry} />}
-    <Button title="创建规则" disabled={!draft.ready || !!draft.error || !title.trim() || !agents.some(a => a.id === agent) || action.busy}
+    <Button title="创建规则" disabled={!draft.ready || !!draft.error || !title.trim() || !(targetType==='squad'?
+      squads.data?.some(t=>!t.archived && t.id===agent):agents.some(a=>a.id===agent)) || action.busy}
       onPress={() => void action.run(async live => {
         const sent = await draft.flush();
         if (!live()) return '';
-        const created = await createAutomation(props, title, description, agent, mode);
+        const created = await createAutomation(props, title, description, agent, mode,targetType);
         await draft.clear(sent);
         if (live()) props.onCreated(created.id);
         return '规则已创建。';
@@ -93,8 +108,10 @@ function AutomationCreate(props: Props & { onCreated: (id: string) => void }) {
 }
 
 type Command = 'run' | 'toggle' | 'edit' | 'schedule';
-function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; refreshList: () => Promise<unknown> }) {
+function AutomationPanel({ id, refreshList, openAdvanced, ...props }: Props & { id: string; refreshList: () => Promise<unknown>;openAdvanced:()=>void }) {
   const { workspace, connection } = props;
+  const scope=useMemo(()=>({workspace:{...workspace,name:workspace.slug},connection,userId:props.userId}),[workspace,connection,props.userId]);
+  const [record,setRecord]=useState('');
   const { styles } = useContext(ThemeContext);
   const read = useRead(useCallback(() => automationDetail({ workspace, connection }, id), [workspace, connection, id]), 30_000, props.invalidation);
   const [kind, setKind] = useState<HistoryKind>('runs');
@@ -151,6 +168,7 @@ function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; re
       <Text style={styles.rowCaption}>{label(detail.status)} · {detail.mode === 'create_issue' ? '创建议题' : '运行任务'}</Text>
       {!!detail.description && <ReadingBody source={detail.description} item={'automation-'+id} label="自动化说明" />}
       {!!detail.reason && <Text style={styles.body}>{detail.reason}</Text>}
+      <Button title="自动化高级设置" secondary onPress={openAdvanced}/>
       {detail.triggers.map(t => <View style={styles.field} key={t.id}>
         <Text style={styles.rowTitle}>{t.label || label(t.kind)} · {t.enabled ? '启用' : '停用'}</Text>
         {!!t.cron && <Text selectable style={styles.body}>{t.cron} · {t.zone}</Text>}
@@ -191,6 +209,9 @@ function AutomationPanel({ id, refreshList, ...props }: Props & { id: string; re
           <Text style={styles.rowTitle}>{label(item.status)} · {label(item.source)}</Text>
           <Text style={styles.rowCaption}>{readableDate(item.time)}</Text>
           {!!item.reason && <Text style={styles.body}>{item.reason}</Text>}
+          <Button title={record===kind+item.id?'收起记录详情':'查看记录详情'} secondary expanded={record===kind+item.id}
+            onPress={()=>setRecord(record===kind+item.id?'':kind+item.id)}/>
+          {record===kind+item.id && <AutomationRecordDetail scope={scope} id={id} kind={kind} item={item.id}/>}
           {detail.writable && detail.status === 'active' && item.replayable && (command?.delivery === item.id ? <View style={styles.field}>
             <Text style={styles.body}>再次处理这条投递？这可能触发新的运行。</Text>
             <View style={styles.actions}><Button title="确认重放" disabled={action.busy} onPress={() => void action.run(submit, history.refresh)} />

@@ -89,8 +89,9 @@ async function transmitAutomation(scope: AutomationScope, id: string, delivery: 
   return status;
 }
 
-export async function createAutomation(scope: AutomationScope, title: string, description: string, agent: string, mode: string) {
+export async function createAutomation(scope: AutomationScope, title: string, description: string, agent: string, mode: string, targetType='agent') {
+  if(targetType!=='agent' && targetType!=='squad')throw new AuthError('request');
   const data = await scope.connection.request(root, 'POST', scope.workspace.slug, { title: title.trim(), description: description.trim(),
-    execution_mode: mode, assignee_type: 'agent', assignee_id: pathId(agent) });
+    execution_mode: mode, assignee_type: targetType, assignee_id: pathId(agent) });
   return rule(object(data), scope.workspace);
 }
