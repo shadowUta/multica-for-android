@@ -4,6 +4,7 @@ import Blocks from 'lucide-react-native/icons/blocks';
 import ClipboardCheck from 'lucide-react-native/icons/clipboard-check';
 import Settings2 from 'lucide-react-native/icons/settings-2';
 import MessagesSquare from 'lucide-react-native/icons/messages-square';
+import Puzzle from 'lucide-react-native/icons/puzzle';
 import {ActionTile,TileGrid} from './ActionTiles';
 import type {AdminScope} from './administrationApi';
 import {isAdmin} from './administrationApi';
@@ -12,10 +13,11 @@ import {ConnectedAppRequests} from './ConnectedAppRequests';
 import {integrationRole} from './connectedApps';
 import {channelNames,type Channel} from './messagingChannels';
 import {ChannelDetail} from './MessagingChannelPanel';
+import {WorkspacePluginPanel} from './WorkspacePluginPanel';
 import {Button,ReadStatus,ThemeContext} from './controls';
 import {useForegroundRead} from './useForegroundRead';
 
-type Page={kind:'store'|'settings'|'requests'|'channels'}|{kind:'app';slug:string;name:string}|{kind:'channel';channel:Channel};
+type Page={kind:'store'|'settings'|'requests'|'channels'|'plugins'}|{kind:'app';slug:string;name:string}|{kind:'channel';channel:Channel};
 type Props=AdminScope&{origin?:string;invalidation:number;onBack:()=>void;onBusy?:(busy:boolean)=>void;ref?:Ref<{back:()=>boolean}>};
 export function WorkspaceIntegrations(props:Props) {
   return <Integrations key={JSON.stringify([props.origin,props.workspace.id,props.workspace.slug,props.userId])} {...props}/>;
@@ -44,6 +46,7 @@ function Integrations({workspace,connection,userId,invalidation,onBack,onBusy,re
         {!top&&<TileGrid><ActionTile icon={Blocks} title="应用商店" caption="团队账号、我的账号与智能体授权" onPress={()=>open({kind:'store'})}/>
           <ActionTile icon={ClipboardCheck} title="应用审批" caption="审批请求与处理记录" onPress={()=>open({kind:'requests'})}/>
           <ActionTile icon={MessagesSquare} title="聊天渠道" caption="机器人、扫码授权与身份绑定" onPress={()=>open({kind:'channels'})}/>
+          <ActionTile icon={Puzzle} title="工作区插件" caption="发布版本、安装权限与配置" onPress={()=>open({kind:'plugins'})}/>
           {isAdmin(role.data)&&<ActionTile icon={Settings2} title="应用目录设置" caption="工作区可用的应用" onPress={()=>open({kind:'settings'})}/>}
         </TileGrid>}
         {(top?.kind==='store'||top?.kind==='settings'&&isAdmin(role.data))&&<ConnectedAppStore {...panel} settings={top.kind==='settings'}
@@ -55,5 +58,7 @@ function Integrations({workspace,connection,userId,invalidation,onBack,onBusy,re
       </>}
       {top?.kind==='channel'&&role.retained&&!role.error&&<View style={!role.data?{display:'none'}:undefined}>
         <ChannelDetail key={top.channel} {...panel} channel={top.channel}/></View>}
+      {top?.kind==='plugins'&&role.retained&&!role.error&&<View style={!role.data?{display:'none'}:undefined}>
+        <WorkspacePluginPanel {...panel}/></View>}
     </View></ScrollView>;
 }

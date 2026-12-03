@@ -135,6 +135,8 @@ export class PreviewSession {
       }
     };
     return {
+      uploadPluginBundle: (workspace:WorkspaceScope,file:PickedAttachment,signal:AbortSignal) =>
+        withSession(({origin,token})=>this.api.uploadPluginBundle(origin,token,workspace,file,signal)),
       uploadMemberRoomFile: (slug: string, roomId: string, file: PickedAttachment, key: string, signal: AbortSignal) =>
         withSession(({origin,token}) => this.api.uploadMemberRoomFile(origin,token,slug,roomId,file,key,signal)),
       canUploadAttachment: (workspace: WorkspaceScope, target: AttachmentTarget) => {

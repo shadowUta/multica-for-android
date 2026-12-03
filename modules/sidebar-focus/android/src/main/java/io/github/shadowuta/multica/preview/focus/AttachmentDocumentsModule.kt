@@ -199,10 +199,18 @@ class AttachmentDocumentsModule : Module() {
       require(endpoint.isHttps && endpoint.username.isEmpty() && endpoint.password.isEmpty() &&
         endpoint.query == null && endpoint.fragment == null)
       val parts = MultipartBody.Builder().setType(MultipartBody.FORM)
+      var fileField = "file"
       if (endpoint.encodedPath == "/api/upload-file") {
         val field = target.entries.single()
         require(field.key in setOf("issue_id", "chat_session_id") && field.value.matches(Regex("[A-Za-z0-9_-]+")))
         parts.addFormDataPart(field.key, field.value)
+      } else if (target.containsKey("plugin_workspace_id")) {
+        val workspace = requireNotNull(target["plugin_workspace_id"])
+        require(target.size == 1 && workspace.matches(Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) &&
+          endpoint.encodedPath == "/api/workspaces/$workspace/plugins/packages" &&
+          headers["Authorization"]?.startsWith("Bearer ") == true && !headers["X-Workspace-Slug"].isNullOrBlank() &&
+          picked.file.length() in 1L..(2L * 1024 * 1024))
+        fileField = "bundle"
       } else {
         val uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
         require(endpoint.encodedPath.matches(Regex("/api/member-chat/rooms/$uuid/files")) && target.isEmpty() &&
@@ -210,7 +218,7 @@ class AttachmentDocumentsModule : Module() {
           headers["Authorization"]?.startsWith("Bearer ") == true && !headers["X-Workspace-Slug"].isNullOrBlank() &&
           picked.file.length() <= MAX_ATTACHMENT_BYTES)
       }
-      val multipart = parts.addFormDataPart("file", picked.name, picked.file.asRequestBody(picked.mime.toMediaType())).build()
+      val multipart = parts.addFormDataPart(fileField, picked.name, picked.file.asRequestBody(picked.mime.toMediaType())).build()
       val once = object : RequestBody() {
         override fun contentType() = multipart.contentType()
         override fun contentLength() = multipart.contentLength()

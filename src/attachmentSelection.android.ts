@@ -60,7 +60,8 @@ export const attachmentUploadTransport: AttachmentUploadTransport = async (url, 
   if (signal.aborted) throw new AuthError('sessionChange');
   const native = documents();
   const fields: Record<string, string> = 'issueId' in target ? { issue_id: target.issueId } :
-    'chatSessionId' in target ? { chat_session_id: target.chatSessionId } : {};
+    'chatSessionId' in target ? { chat_session_id: target.chatSessionId } :
+    'pluginWorkspaceId' in target ? {plugin_workspace_id:target.pluginWorkspaceId} : {};
   const id = native.beginUpload(url, headers, file.id, fields);
   const cancel = () => native.cancelUpload(id);
   signal.addEventListener('abort', cancel, { once: true });
