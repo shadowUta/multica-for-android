@@ -141,6 +141,7 @@ export class PreviewSession {
         withSession(({origin,token})=>this.api.uploadPluginBundle(origin,token,workspace,file,signal)),
       uploadMemberRoomFile: (slug: string, roomId: string, file: PickedAttachment, key: string, signal: AbortSignal) =>
         withSession(({origin,token}) => this.api.uploadMemberRoomFile(origin,token,slug,roomId,file,key,signal)),
+      downloadThemePackage:(id:string,size:number)=>withSession(({origin,token})=>this.api.downloadThemePackage(origin,token,id,size)),
       canUploadAttachment: (workspace: WorkspaceScope, target: AttachmentTarget) => {
         const session = this.saved;
         return !!session && generation === this.generation && this.current.phase === 'account' &&

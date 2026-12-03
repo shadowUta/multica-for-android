@@ -12,7 +12,8 @@ import { attachmentFileTransport } from './attachmentFileTransport';
 import { attachmentUploadTransport } from './attachmentSelection';
 import { LoginScreen } from './LoginScreen';
 import { PreviewSession, type SessionStorage } from './session';
-import { previewTheme } from './theme';
+import {ThemeLibraryProvider} from './ThemeLibrary';
+import {isDarkBackground} from './installedThemes';
 import { ThemeContext } from './controls';
 import type { WorkspaceNavigation } from './WorkspaceScreen';
 import config from '../app.json';
@@ -24,6 +25,7 @@ const storageFor = (key: string): SessionStorage => ({
 });
 const session = new PreviewSession(makeApi(expoFetch, config.expo.version, attachmentFileTransport, attachmentUploadTransport), storageFor(storageKey));
 const typographyStorage=storageFor('multica.appearance.typography');
+const paletteStorage=storageFor('multica.appearance.palette-library');
 const shortcutStorage=storageFor('multica.input.shortcuts');
 // The Android Activity may recreate its React surface during the same authenticated session.
 let androidWorkspace: { origin: string; userId: string; navigation: WorkspaceNavigation } | undefined;
@@ -56,7 +58,7 @@ function Preview() {
 
   return (
     <SafeAreaView testID="preview-root" style={theme.styles.root}>
-      <StatusBar barStyle={theme === previewTheme.dark ? 'light-content' : 'dark-content'} />
+      <StatusBar barStyle={isDarkBackground(theme.colors.background) ? 'light-content' : 'dark-content'} />
       {state.phase === 'account' && state.user ?
         <Authenticated key={state.origin + ':' + state.user.id} user={state.user} state={state} /> :
         <LoginScreen session={session} state={state} />}
@@ -81,9 +83,9 @@ function Authenticated({ user, state }: {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AppearanceProvider><ReadingPreferencesProvider storage={typographyStorage}>
+      <AppearanceProvider><ThemeLibraryProvider storage={paletteStorage}><ReadingPreferencesProvider storage={typographyStorage}>
         <KeyboardPreferencesProvider storage={shortcutStorage}><Preview /></KeyboardPreferencesProvider>
-      </ReadingPreferencesProvider></AppearanceProvider>
+      </ReadingPreferencesProvider></ThemeLibraryProvider></AppearanceProvider>
     </SafeAreaProvider>
   );
 }

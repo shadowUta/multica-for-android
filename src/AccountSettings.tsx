@@ -15,6 +15,7 @@ import { AccountProfileSettings } from './AccountProfileSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ReadingPreferences } from './ReadingPreferences';
 import { KeyboardPreferences } from './KeyboardPreferences';
+import {ThemeLibrary} from './ThemeLibrary';
 
 export function AccountSettings({ user, state, session, storageFor, navigation }: {
   user: User; state: ReturnType<PreviewSession['snapshot']>; session: PreviewSession;
@@ -62,6 +63,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
             <Button icon={ArrowLeft} secondary title="返回账号设置" onPress={() => setProfile(false)} />
             <AccountProfileSettings connection={connection} userId={user.id} refreshAccount={()=>session.refresh(true)} />
             <AppearanceSettings />
+            <ThemeLibrary connection={connection}/>
             <ReadingPreferences />
             <KeyboardPreferences />
           </> : tokens ? <>

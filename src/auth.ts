@@ -441,6 +441,17 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         timeout: 300_000,
       }, memberRoomId);
     },
+    async downloadThemePackage(origin:string,token:string,id:string,size:number){
+      if(!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)||!Number.isSafeInteger(size)||size<=0||size>1024*1024)throw new AuthError('request');
+      const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),20000);
+      try{
+        const reply=await send(httpsOrigin(origin)+'/api/theme-store/themes/'+id+'/package',{
+          method:'GET',signal:controller.signal,headers:{...clientHeaders(),Authorization:'Bearer '+token}});
+        if(reply.status>=300&&reply.status<400)throw new AuthError('redirect');
+        if(reply.status!==200)throw new AuthError(httpFailure(reply.status));
+        return await readAttachmentBytes(reply,size);
+      }finally{clearTimeout(timeout);}
+    },
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));
       if (typeof result.message !== 'string' || !result.message) throw new AuthError('protocol');

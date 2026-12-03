@@ -193,6 +193,15 @@ class AttachmentDocumentsModule : Module() {
     }
 
     Function("discard") { id: String -> picks.remove(id)?.file?.delete(); Unit }
+    AsyncFunction("readPickedTheme") Coroutine { id: String ->
+      val selected = requireNotNull(picks[id])
+      require(selected.file.length() in 1..THEME_LIMIT.toLong())
+      withContext(Dispatchers.IO) { selected.file.inputStream().use { readThemeArchive(it) } }
+    }
+    AsyncFunction("unpackTheme") Coroutine { bytes: ByteArray ->
+      require(bytes.size in 1..THEME_LIMIT)
+      withContext(Dispatchers.IO) { bytes.inputStream().use { readThemeArchive(it) } }
+    }
 
     AsyncFunction("chooseSkillDestination") Coroutine { name: String ->
       check(chooserBusy.compareAndSet(false, true))
