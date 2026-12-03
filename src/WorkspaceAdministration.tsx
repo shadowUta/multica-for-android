@@ -8,6 +8,7 @@ import Cable from 'lucide-react-native/icons/cable';
 import Building2 from 'lucide-react-native/icons/building-2';
 import Workflow from 'lucide-react-native/icons/workflow';
 import Blocks from 'lucide-react-native/icons/blocks';
+import Wallet from 'lucide-react-native/icons/wallet';
 import Layers from 'lucide-react-native/icons/layers';
 import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import { ActionTile, TileGrid } from './ActionTiles';
@@ -21,13 +22,14 @@ import { WorkspaceMcpSettings } from './WorkspaceMcpSettings';
 import { WorkspaceDetailsPanel } from './WorkspaceDetailsPanel';
 import { WorkspaceWorkflowSettings } from './WorkspaceWorkflowSettings';
 import { WorkspaceIntegrations } from './WorkspaceIntegrations';
+import { BillingSettings } from './BillingSettings';
 import type { PanelHandle, PanelProps } from './AdminForm';
 
 export type AdministrationHandle = { back: () => boolean };
 type WorkspaceActions = { onSwitchWorkspace?: () => void; onAddWorkspace?: () => void };
 export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & { ref?: Ref<AdministrationHandle>; onChanged?:()=>void };
-const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流', integrations:'应用与集成' } as const;
-const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow, integrations:Blocks };
+const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流', integrations:'应用与集成', billing:'订阅与积分' } as const;
+const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow, integrations:Blocks, billing:Wallet };
 type Panel = keyof typeof panels;
 
 export function WorkspaceManagementTiles({ onSwitchWorkspace, onAddWorkspace, onPanel }: WorkspaceActions & { onPanel?: (panel: Panel) => void }) {
@@ -81,6 +83,7 @@ export function WorkspaceAdministration({ ref, onSwitchWorkspace, onAddWorkspace
       {panel === 'members' && <MemberAdministration {...props} panelRef={inner} role={role} list={read.data!.list} reload={read.refresh} />}
       {(panel === 'squads' || panel === 'skills') && <CatalogAdministration key={panel} {...props} panelRef={inner} role={role} kind={panel} list={read.data!.list} />}
       {panel === 'code' && <CodeIntegrations {...props} role={role} />}
+      {panel === 'billing' && <BillingSettings {...props} role={role}/>}
     </View>}
   </ScrollView>;
 }

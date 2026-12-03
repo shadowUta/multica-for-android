@@ -252,8 +252,10 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     const autopilot = method === 'POST' && path.match(/^\/api\/autopilots\/([^/]+)\/(?:trigger|deliveries\/([^/]+)\/replay)$/);
     const keyedAutopilot = !!autopilot && operationId.test(autopilot[1]) &&
       (autopilot[2] === undefined || operationId.test(autopilot[2]));
-    if (commentPost || commentReceipt || autopilot || options.idempotencyKey !== undefined) {
-      if (!(commentPost || commentReceipt || keyedAutopilot) || !options.token || !options.slug ||
+    const wecomScan = method === 'POST' && /^\/api\/workspaces\/[A-Za-z0-9_-]+\/wecom\/install\/begin\?agent_id=[A-Za-z0-9_-]+$/.test(path);
+    const subscriptionWrite = method === 'POST' && /^\/api\/cloud-subscriptions\/(checkout-sessions|portal-sessions|plan-changes|seats\/purchases|autopilot-addon\/checkout-sessions)$/.test(path);
+    if (commentPost || commentReceipt || autopilot || wecomScan || subscriptionWrite || options.idempotencyKey !== undefined) {
+      if (!(commentPost || commentReceipt || keyedAutopilot || wecomScan || subscriptionWrite) || !options.token || !options.slug ||
           !options.idempotencyKey || !operationId.test(options.idempotencyKey)) throw new AuthError('forbidden');
       headers['Idempotency-Key'] = options.idempotencyKey;
     }
