@@ -157,6 +157,7 @@ function WorkspaceHub({
   const [projectOffsets, setProjectOffsets] = useState(restored?.projectOffsets ?? [0]);
   const [page, setPage] = useState(restored?.page ?? 0);
   const [issueId, setIssueId] = useState(restored?.issueId ?? '');
+  const [issueDeletionNotice, setIssueDeletionNotice] = useState('');
   const [inboxComment, setInboxComment] = useState(restored?.inboxComment ?? '');
   const [chatHeader, setChatHeader] = useState<ChatHeader>();
   const [chatSession, setChatSession] = useState(restored?.chatSession ?? '');
@@ -176,7 +177,9 @@ function WorkspaceHub({
   const [returnOffset, setReturnOffset] = useState(0);
   const [board, setBoard] = useState(restored?.board ?? false);
   const [boardPosition, setBoardPosition] = useState(restored?.boardPosition);
-  const [dispatching, setDispatching] = useState(false);
+  const [dispatchInFlight, setDispatching] = useState(false);
+  const [deletingIssue, setDeletingIssue] = useState(false);
+  const dispatching = dispatchInFlight || deletingIssue;
   const [creating, setCreating] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
   const listScroll = useRef<ScrollView>(null);
@@ -278,6 +281,7 @@ function WorkspaceHub({
   },[openMemberConversation]);
   const back = useCallback(() => {
     if (dispatching || createBusy || projectBusy) return true;
+    setIssueDeletionNotice('');
     if (projectPanel === 'operations' && projectOperations.current?.back()) return true;
     if (projectPanel) { Keyboard.dismiss(); setProjectPanel(undefined); if (searchTarget?.kind==='command' && searchTarget.id==='new-project') returnSearch(); return true; }
     if (tab === 'home' && homeNavigation.current?.back()) return true;
@@ -347,6 +351,7 @@ function WorkspaceHub({
 
   function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
+    setIssueDeletionNotice('');
     Keyboard.dismiss();
     setTab('issues');
     setProjectId(nextProjectId);
@@ -367,6 +372,7 @@ function WorkspaceHub({
 
   function navigate(next: WorkspaceTab) {
     if (dispatching || createBusy || projectBusy) return;
+    setIssueDeletionNotice('');
     setDirectoryDestination(undefined);
     setSearchTarget(undefined);
     setManagedRuntime('');
@@ -426,6 +432,7 @@ function WorkspaceHub({
   }
   function openIssue(id: string, expectedProjectId?: string | null) {
     if (dispatching || project.error || id === issueId) return;
+    setIssueDeletionNotice('');
     Keyboard.dismiss();
     issueBeforeRun.current = undefined;
     setIssueScope(expectedProjectId === undefined ? undefined : { projectId: expectedProjectId });
@@ -435,6 +442,26 @@ function WorkspaceHub({
     setRunId('');
     setIssueId(id);
     detailScroll.current?.scrollToTop();
+  }
+
+  function finishIssueDeletion(id: string, outcome: 'deleted' | 'unavailable') {
+    if (id !== issueId) return;
+    setIssueId('');
+    setRunId('');
+    setRelatedBack([]);
+    setIssueScope(undefined);
+    setInboxComment('');
+    setResourcesOpen(false);
+    setReturnOffset(0);
+    issueBeforeRun.current = undefined;
+    if (page > 0) changePage(0);
+    if (board) setBoardPosition(undefined);
+    if (directoryDestination === 'issue') {
+      setDirectoryDestination(undefined);
+      setTab('administration');
+    }
+    setIssueDeletionNotice(outcome === 'deleted' ? '议题已永久删除。' : '此议题已无法访问，列表已刷新。');
+    onInvalidate();
   }
 
   function openRelated(id: string, expectedProjectId: string | null) {
@@ -576,6 +603,8 @@ function WorkspaceHub({
           }
         }} />}
       {creating && <CreateIssueScreen scope={creationScope} initialProject={project.data} onCreated={showCreated} onBusy={setCreateBusy} />}
+      {showingWorkspace && !creating && !projectPanel && !issueId && !!issueDeletionNotice &&
+        <Text accessibilityLiveRegion="polite" style={styles.body}>{issueDeletionNotice}</Text>}
       <View style={[styles.workspaceBody, creating || projectPanel || !showingWorkspace ? styles.hiddenPane : undefined]}
         accessibilityElementsHidden={!showingWorkspace || creating || !!projectPanel}
         importantForAccessibility={!showingWorkspace || creating || projectPanel ? 'no-hide-descendants' : 'auto'}>
@@ -678,6 +707,7 @@ function WorkspaceHub({
             <IssueScreen key={issueId} workspace={workspace} connection={connection} userId={userId} issueId={issueId} fontScale={fontScale}
               projectId={issueScope ? issueScope.projectId : projectId} projectError={project.error}
               onIssueMoved={(next) => { setIssueScope({ projectId: next }); if (projectId) setProjectId(next ?? ''); }}
+              onIssueDeleted={finishIssueDeletion} onDeleteBusy={setDeletingIssue}
               runId={runId} onRun={openRun} getRunPlace={(id) => detailScroll.current?.getPlace(id)}
               invalidation={invalidation} storageKey={storageKey}
               dispatchStorage={dispatchStorage} devices={devices.data} devicesFresh={!!devices.data && !devices.error}

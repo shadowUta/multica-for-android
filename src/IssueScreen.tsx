@@ -11,6 +11,7 @@ import { IssueResources } from './IssueResources';
 import { IssueTools } from './IssueTools';
 import { IssueCollaborationPanel } from './IssueCollaborationPanel';
 import { IssueDeliverablesPanel } from './IssueDeliverablesPanel';
+import { IssueDeletionAction } from './IssueDeletionAction';
 import { IssuePropertiesPanel } from './IssuePropertiesPanel';
 import { IssueViewBrowser, issueModes } from './IssueViewBrowser';
 import { IssueEditor, type IssueDraftStorage } from './IssueEditor';
@@ -228,7 +229,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
   devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor: notificationAnchor,
-    openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, runJournal, editDraftStorage,
+    openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, onIssueDeleted, onDeleteBusy, runJournal, editDraftStorage,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
   const read = useCallback(() => getIssue(connection, workspace, issueId, projectId),
@@ -346,6 +347,9 @@ export function IssueScreen({
           verifyProject={verifyProject} verifyIssue={verifyIssueProject} />
       )}
       {!discussionAnchor && discussion}
+      {!runId && onIssueDeleted && onDeleteBusy && <IssueDeletionAction connection={connection} workspace={workspace}
+        userId={userId} issueId={issueId} issue={scopeUnavailable ? undefined : issue} invalidation={invalidation}
+        disabled={!!resources?.disabled} onBusy={onDeleteBusy} onChanged={onInvalidate} onClosed={onIssueDeleted} />}
     </View>
   );
 }
@@ -353,6 +357,8 @@ export function IssueScreen({
 type IssueScreenProps = {
   editDraftStorage?: IssueDraftStorage;
   onIssueMoved?: (projectId: string | null) => void;
+  onIssueDeleted?: (id: string, outcome: 'deleted' | 'unavailable') => void;
+  onDeleteBusy?: (busy: boolean) => void;
   runJournal?: RunCommandJournal;
   workspace: Workspace; connection: WorkspaceConnection; userId: string; issueId: string;
   runId: string; onRun: (id: string, place?: ReadingPlace) => void; getRunPlace?: (id: string) => ReadingPlace | undefined;
