@@ -6,7 +6,7 @@ export const areas={issueLabels:'议题标签',skillLabels:'技能标签',status
 export type Area=keyof typeof areas;
 export const categories={unstarted:'未开始',started:'进行中',done:'已完成',closed:'已关闭'} as const;
 const legacyCategory:Record<string,string>={backlog:'unstarted',todo:'unstarted',in_progress:'started',in_review:'started',blocked:'started',cancelled:'closed'};
-export const propertyTypes={text:'文本',number:'数字',select:'单选',multi_select:'多选',date:'日期',checkbox:'复选框',url:'链接',actor:'人员或智能体',multi_actor:'多个人员或智能体',multi_text:'多项文本',multi_url:'多条链接'} as const;
+export const propertyTypes={text:'文本',number:'数字',select:'单选',multi_select:'多选',date:'日期',checkbox:'复选框',url:'链接',actor:'成员',multi_actor:'多个成员',multi_text:'多项文本',multi_url:'多条链接'} as const;
 export const statusIcons={'':'跟随类别',dotted:'虚线圆',circle:'圆形',half:'半圆',three_quarters:'四分之三圆',check:'勾选',slash:'斜线',cross:'叉号'} as const;
 export const handlerTypes={none:'保留负责人',member:'成员',agent:'智能体',squad:'小队',project_lead:'项目负责人',creator:'议题创建人'} as const;
 export type Step={status_key:string;handler:{type:string;id?:string};instructions:string;next_status_key?:string;back_status_key?:string};
@@ -57,7 +57,7 @@ export async function definitions(s:AdminScope,area:Area):Promise<Directory> {
       rows(await adminRequest(s,'/api/'+type+'s')).map(r=>{assertWorkspace(r,s.workspace);return {id:pathId(r.id),name:requiredString(r.name),type,archived:!!r.archived_at};})
         .filter(a=>!a.archived))):[]]);
   return {role:memberRole(people,s.userId),list:entries,statuses:area==='statuses'?entries:statuses,
-    actors:[...actors.flat(),...people.filter(p=>p.role!=='guest').map(p=>({id:p.user,name:p.name,type:'member'}))]};
+    actors:[...actors.flat(),...people.filter(p=>area==='properties'||p.role!=='guest').map(p=>({id:p.user,name:p.name,type:'member'}))]};
 }
 export function canWrite(area:Area,role:Role,user:string,entry?:Entry) {
   if(role==='guest')return false;

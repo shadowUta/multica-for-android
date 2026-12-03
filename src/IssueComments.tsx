@@ -16,10 +16,10 @@ import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion, discussionAnchor, notificationFocus, delivery, actionStorage, onOpenIssue }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor, fileSource, notificationFocus, delivery, actionStorage, onOpenIssue }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
-  scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
+  scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string; fileSource?: boolean;
   notificationFocus: { pending: boolean };
   delivery?: CommentDelivery;
   actionStorage?: IssueDraftStorage;
@@ -196,7 +196,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         }} />
     )}
     {!hideDiscussion && <View style={styles.detailSection}>
-      <ReadStatus {...snapshot} heading={thread ? '通知关联的讨论' : '讨论'} label="讨论" onRefresh={() => void snapshot.refresh()} />
+      <ReadStatus {...snapshot} heading={thread ? (fileSource ? '交付文件的来源讨论' : '通知关联的讨论') : '讨论'} label="讨论" onRefresh={() => void snapshot.refresh()} />
       {receiptEnabled && notice?.view === previewView && <Text accessibilityLiveRegion="polite" style={styles.notice}>
         {notice.text}
       </Text>}
@@ -219,7 +219,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         当前无法读取评论发送记录或核对权限。
       </Text>}
       {thread && (isAccessError(snapshot.error) || (target && target.deleted)) && <Text accessibilityRole="alert" style={styles.notice}>
-        通知指向的评论已删除，或当前账号无权查看。
+        {fileSource ? '来源评论已删除，或当前账号无权查看。' : '通知指向的评论已删除，或当前账号无权查看。'}
       </Text>}
       {thread && snapshot.data?.lookupLimit && <Text accessibilityRole="alert" style={styles.notice}>
         讨论较长，自动查找已到上限。可继续查看更早的讨论。
@@ -242,7 +242,7 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
         let relation = comment.parentId ? '回复' : undefined;
         if (parent) relation = parent.deleted ? '回复已删除的评论' : '回复给 ' + authorName(parent);
         return <View key={comment.id} style={[styles.discussionEntry, !!comment.parentId && styles.replyEntry]}>
-          {comment.id === thread && <Text style={styles.rowCaption}>通知指向的评论</Text>}
+          {comment.id === thread && <Text style={styles.rowCaption}>{fileSource ? '交付文件的来源评论' : '通知指向的评论'}</Text>}
           {comment.deleted ? <Text style={styles.rowCaption}>已删除的评论</Text> :
             <MessageMetadata author={authorName(comment)} relation={relation} createdAt={comment.createdAt} />}
           {!comment.deleted && <ReadingBody source={comment.content} item={`comment:${issueId}:${comment.id}`}

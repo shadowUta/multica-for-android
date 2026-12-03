@@ -10,6 +10,8 @@ import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
 import { IssueTools } from './IssueTools';
 import { IssueCollaborationPanel } from './IssueCollaborationPanel';
+import { IssueDeliverablesPanel } from './IssueDeliverablesPanel';
+import { IssuePropertiesPanel } from './IssuePropertiesPanel';
 import { IssueViewBrowser, issueModes } from './IssueViewBrowser';
 import { IssueEditor, type IssueDraftStorage } from './IssueEditor';
 import type { RunCommandJournal } from './runControls';
@@ -224,7 +226,7 @@ function DispatchChoice({ label, status, selected, disabled, onPress }: {
 
 export function IssueScreen({
   workspace, connection, userId, issueId, runId, onRun, invalidation, dispatchStorage, storageKey,
-  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor,
+  devices, devicesFresh, setDispatching, onInvalidate, projectId, projectError, resources, discussionAnchor: notificationAnchor,
     openCommentStorage, statusDelivery, getRunPlace, fontScale, onIssueMoved, runJournal, editDraftStorage,
 }: IssueScreenProps) {
   const { styles } = useContext(ThemeContext);
@@ -259,10 +261,14 @@ export function IssueScreen({
   } : undefined;
   const hasIssue = !!issue;
   const issueProjectId = issue?.projectId ?? null;
+  const sourceScope = useMemo(() => ({}), [connection, workspace.id, userId, issueId, issueProjectId, notificationAnchor]);
+  const [source, setSource] = useState<{ scope: object; id: string; visit: number }>();
+  const fileSource = source?.scope === sourceScope ? source : undefined;
+  const discussionAnchor = fileSource?.id ?? notificationAnchor;
   // Discussion remounts when returning from a run. Only a new notification
   // visit may automatically move focus to its reply.
   const notificationFocus = useMemo(() => ({ pending: !!discussionAnchor }),
-    [connection, workspace.id, issueId, issueProjectId, discussionAnchor]);
+    [connection, workspace.id, issueId, issueProjectId, discussionAnchor, fileSource?.visit]);
   useLayoutEffect(() => {
     if (runId) notificationFocus.pending = false;
   }, [runId, notificationFocus]);
@@ -274,14 +280,14 @@ export function IssueScreen({
     if (statusPreview && (statusPreview !== previewView || !canOpenPreview)) setStatusPreview(undefined);
   }, [statusPreview, previewView, canOpenPreview]);
   const discussion = issue && !runId && (!verifyProject || !snapshot.error || isRetryableReadError(snapshot.error)) && (
-    <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}:${discussionAnchor ?? ''}`}
+    <IssueComments key={`comments:${issue.id}:${issue.projectId ?? ''}:${discussionAnchor ?? ''}:${fileSource?.visit ?? ''}`}
       connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation}
       verifyProject={verifyProject} previewScope={previewScope} previewView={previewView}
       delivery={commentDelivery}
       actionStorage={editDraftStorage}
       onOpenIssue={resources?.onIssue}
       scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error}
-      discussionAnchor={discussionAnchor} notificationFocus={notificationFocus} />
+      discussionAnchor={discussionAnchor} fileSource={!!fileSource} notificationFocus={notificationFocus} />
   );
 
   return (
@@ -316,6 +322,13 @@ export function IssueScreen({
         invalidation={invalidation} invalidate={onInvalidate} openIssue={resources?.onIssue} />}
       {canOpenPreview && issue && <IssueTools key={issue.id + '/' + issue.projectId} workspace={workspace} connection={connection}
         issueId={issue.id} userId={userId} agents={devices?.agents} invalidation={invalidation} verify={verifyIssueProject} invalidate={onInvalidate} />}
+      {canOpenPreview && issue && editDraftStorage && <View key={JSON.stringify([workspace.id,userId,issue.id,issueProjectId])} style={styles.form}>
+        <IssuePropertiesPanel scope={{connection,workspace,userId,issueId,projectId:issueProjectId}}
+          storage={editDraftStorage} invalidation={invalidation} invalidate={onInvalidate}/>
+        <IssueDeliverablesPanel scope={{connection,workspace,userId,issueId,projectId:issueProjectId}}
+          identifier={issue.identifier} origin={editDraftStorage.origin} invalidation={invalidation} fontScale={fontScale}
+          locate={id=>setSource(previous=>({scope:sourceScope,id,visit:(previous?.visit??0)+1}))}/>
+      </View>}
       {canOpenPreview && previewScope && statusPreview === previewView && <IssuePreview action={{ kind: 'status' }}
         scope={previewScope} openerRef={statusOpener} onClose={() => setStatusPreview(undefined)}
         statusDelivery={statusDelivery} onStatusChanged={onInvalidate} />}
