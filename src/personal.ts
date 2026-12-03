@@ -75,6 +75,7 @@ export function readSession(row: Record<string, unknown>, workspace: WorkspaceSc
     id: resourceId(row.id), title: textField(row.title).trim() || '未命名会话',
     updatedAt: requiredString(row.updated_at), unread: count(row.unread_count),
     active: row.status === 'active', archived: row.status === 'archived', pinned: row.pinned === true,
+    ...(row.agent_id!=null && {agentId:resourceId(row.agent_id)}),
     projectId: row.project_id == null ? undefined : resourceId(row.project_id),
   };
 }

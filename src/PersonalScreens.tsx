@@ -224,6 +224,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
   const places = useMemo(() => new Map<string, ChatPlace>(), [connection, workspaceScope, userId]);
   const creationKey = origin && 'chatCreate.' + dispatchKey(origin, userId, workspace.id, '');
   const creationStorage = useMemo(() => creationKey && storageFor?.(creationKey), [creationKey, storageFor]);
+  const quickChatStorage=useMemo(()=>creationKey?storageFor?.(creationKey+'.quick-agent'):undefined,[creationKey,storageFor]);
   const permissions = useSyncExternalStore(access.subscribe, access.snapshot);
   const [archived, setArchived] = useState(false);
   const read = useCallback(async () => {
@@ -262,6 +263,7 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
     const permission = permissions.get(item.id);
     return !permission?.denial && permission?.version === snapshot.data?.observed.get(item.id)?.version;
   });
+  const lastAgentSession=all?.filter(item=>item.agentId).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0];
   const index = Math.min(page, Math.max(0, Math.ceil((all?.length ?? 0) / listPageSize) - 1));
   useLayoutEffect(() => {
     if (all && page !== index) {
@@ -280,7 +282,9 @@ export function ChatScreen({ connection, workspace, userId, invalidation, fontSc
     <ReadStatus {...snapshot} label="会话" onRefresh={() => void snapshot.refresh()} />
     <Button icon={Archive} title={archived ? '返回活动会话' : '查看已归档会话'} secondary onPress={() => {setPage(0); setArchived(!archived);}} />
     {!archived && creationStorage && <NewChat key={creationKey} connection={connection} workspace={workspaceScope} userId={userId}
-      storage={creationStorage} onCreated={onOpen} refresh={refresh} disabled={!snapshot.data || !!snapshot.error} />}
+      storage={creationStorage} preferenceStorage={quickChatStorage}
+      lastAgentId={lastAgentSession?.agentId}
+      onCreated={onOpen} refresh={refresh} disabled={!snapshot.data || !!snapshot.error} />}
     {!snapshot.error && all?.length === 0 && <Text style={styles.body}>当前账号暂无可见会话。</Text>}
     {all?.slice(index * listPageSize, (index + 1) * listPageSize).map((item) => (
       <View key={item.id} style={styles.inboxEntry}>

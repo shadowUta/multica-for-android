@@ -22,7 +22,7 @@ const messages: Partial<Record<ChatDeliveryResult, string>> = {
   invocationDenied: '当前无权调用此智能体，消息未送达。',
   sent: '消息已发送。',
   steered: '补充说明已送入正在生成的回复。',
-  queued: '跟进消息已加入队列。',
+  queued: '消息已发送，正在等待智能体处理。',
   sameText: '请撰写不同的新消息。原发送仍待核对。',
   retryMismatch: '正文与原消息不一致，请核对后重试。',
   attachmentsMissing: '消息已发送，服务未将所选附件关联到消息。',
