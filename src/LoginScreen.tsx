@@ -5,6 +5,7 @@ import Mail from 'lucide-react-native/icons/mail';
 import type { AuthError } from './auth';
 import { Button, Text, ThemeContext } from './controls';
 import { Field, ServiceCard, ServiceForm, SessionNotice } from './ServiceControls';
+import {BrowserSignIn} from './BrowserSignIn';
 import type { PreviewSession } from './session';
 
 function LoginForm({ session, busy, origin, notice, onEdit }: {
@@ -80,9 +81,11 @@ function LoginForm({ session, busy, origin, notice, onEdit }: {
 
   return (
     <>
-      <Text accessibilityRole="header" style={styles.title}>邮箱登录</Text>
+      <Text accessibilityRole="header" style={styles.title}>登录 Multica</Text>
       <ServiceCard origin={origin} busy={busy} onEdit={onEdit} />
       <SessionNotice notice={notice} />
+      <BrowserSignIn session={session} busy={busy}/>
+      <Text accessibilityRole="header" style={styles.label}>邮箱登录</Text>
       <View style={styles.form}>
         <Field
           label="邮箱"

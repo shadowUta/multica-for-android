@@ -1,4 +1,4 @@
-import { AuthError, httpsOrigin, type Api, type Method, type PickedAttachment, type SkillConflictStrategy, type StagedAttachment, type User } from './auth.ts';
+import { AuthError, httpsOrigin, readToken, type Api, type Method, type PickedAttachment, type SkillConflictStrategy, type StagedAttachment, type User } from './auth.ts';
 import { allowsAttachmentUpload, type AttachmentTarget } from './attachmentPolicy.ts';
 import type { WorkspaceScope } from './workspaces.ts';
 
@@ -229,6 +229,22 @@ export class PreviewSession {
     const { token, user: verifiedUser } = await this.api.verifyCode(origin, email, code);
     await this.save({ origin, token, userId: verifiedUser.id });
     await this.confirmSession();
+  });
+
+  browserLogin = (open:(site:string,signal:AbortSignal)=>Promise<string|undefined>,signal:AbortSignal) => this.run(async()=>{
+    const saved=this.saved;
+    if(this.current.phase!=='login' || !saved || saved.token || signal.aborted)return;
+    const site=await this.api.browserLoginSite(saved.origin);
+    if(signal.aborted)return;
+    const returned=await open(site,signal);
+    if(signal.aborted || returned===undefined)return;
+    const token=readToken(returned);
+    if(token.length>8192)throw new AuthError('protocol');
+    const user=await this.api.me(saved.origin,token);
+    if(signal.aborted || this.saved!==saved || this.current.phase!=='login')return;
+    await this.save({origin:saved.origin,token,userId:user.id});
+    this.nextRefresh=0;
+    this.update({phase:'account',user});
   });
 
   logout = () => this.run(() => this.forgetToken());

@@ -37,7 +37,7 @@ export type AttachmentFileTransport = (url: string, init: AttachmentRequest) => 
   save(name: string, size: number): Promise<StagedAttachment>;
   close(): void;
 }>;
-type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' |
+type Failure = 'address' | 'network' | 'redirect' | 'invalidCode' | 'signedOut' | 'browserSite' | 'browserExpired' | 'browserUnavailable' |
   'forbidden' | 'missing' | 'conflict' | 'rateLimit' | 'server' | 'protocol' | 'storage' | 'sessionChange' | 'request';
 
 export class AuthError extends Error {
@@ -97,7 +97,7 @@ function readUser(value: unknown): User {
   return { id, name, email };
 }
 
-function readToken(value: unknown): string {
+export function readToken(value: unknown): string {
   if (typeof value !== 'string' || !/^[\x21-\x7e]+$/.test(value)) {
     throw new AuthError('protocol');
   }
@@ -444,6 +444,27 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
     async sendCode(origin: string, email: string) {
       const result = object(await request(origin, '/auth/send-code', 'POST', { body: { email } }));
       if (typeof result.message !== 'string' || !result.message) throw new AuthError('protocol');
+    },
+    async browserLoginSite(service:string) {
+      const origin=httpsOrigin(service);
+      // The managed deployment publishes neither URL in /api/config.
+      if(origin==='https://api.multica.ai')return 'https://multica.ai';
+      let config:Record<string,unknown>;
+      try{config=object(await request(origin,'/api/config','GET'));}
+      catch(error){if(error instanceof AuthError && error.kind==='missing')return origin;throw error;}
+      if(!config.daemon_app_url)return origin;
+      const declared=(value:unknown)=>{
+        try{return typeof value==='string'?httpsOrigin(value):'';}catch{return '';}
+      };
+      const site=declared(config.daemon_app_url);
+      if(!site || site===origin)return origin;
+      // A custom API must not use the official sign-in site (or another deployment)
+      // as a token issuer. Both independently authenticated HTTPS origins must agree.
+      if(site==='https://multica.ai' || declared(config.daemon_server_url)!==origin)throw new AuthError('browserSite');
+      let mirror:Record<string,unknown>;
+      try{mirror=object(await request(site,'/api/config','GET'));}catch{throw new AuthError('browserSite');}
+      if(declared(mirror.daemon_app_url)!==site || declared(mirror.daemon_server_url)!==origin)throw new AuthError('browserSite');
+      return site;
     },
     async verifyCode(origin: string, email: string, code: string) {
       const result = object(await request(origin, '/auth/verify-code', 'POST', {

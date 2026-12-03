@@ -7,6 +7,11 @@
     "platforms": ["android"],
     "android": {
       "package": "io.github.shadowuta.multica.preview",
+      "intentFilters": [{
+        "action": "VIEW",
+        "data": [{ "scheme": "io.github.shadowuta.multica.preview", "host": "login-complete", "path": "/return" }],
+        "category": ["BROWSABLE", "DEFAULT"]
+      }],
       "versionCode": 70,
       "allowBackup": false,
       "predictiveBackGestureEnabled": true,
