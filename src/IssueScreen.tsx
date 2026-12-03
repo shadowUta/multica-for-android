@@ -10,6 +10,7 @@ import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
 import { IssueTools } from './IssueTools';
 import { IssueCollaborationPanel } from './IssueCollaborationPanel';
+import { IssueViewBrowser, issueModes } from './IssueViewBrowser';
 import { IssueEditor, type IssueDraftStorage } from './IssueEditor';
 import type { RunCommandJournal } from './runControls';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -49,6 +50,7 @@ function workflowLabel(key: string, label?: string) {
 type IssueListProps = {
   workspace: Workspace; connection: WorkspaceConnection; invalidation: number; onOpen: (id: string) => void;
   projectId?: string;
+  userId?:string; onInvalidate?:()=>void;
   selectedId: string; navigationLocked: boolean;
   query: string; page: number; status: string;
   onSearch: (query: string) => void; onPage: (page: number) => void; onStatus: (status: string) => void;
@@ -56,10 +58,24 @@ type IssueListProps = {
 
 export function IssueList(props: IssueListProps) {
   const { workspace, connection, invalidation, query, page, status, projectId } = props;
+  const { styles } = useContext(ThemeContext);
+  const [mode,setMode] = useState<keyof typeof issueModes>();
+  const scope=useMemo(()=>({workspace,connection,userId:props.userId??''}),[workspace,connection,props.userId]);
   const read = useCallback(() => listIssueStatuses(connection, workspace), [connection, workspace]);
   const catalog = useRead(read, 60_000, invalidation);
-  return <IssueListPage key={JSON.stringify([projectId, query, page, status])} {...props}
-    catalog={catalog.data} refreshCatalog={catalog.refresh} />;
+  return <View style={styles.field}>
+    {props.userId && <View style={styles.actions}>
+      {mode && <Button title="返回议题列表" secondary disabled={props.navigationLocked} onPress={()=>setMode(undefined)}/>}
+      {(Object.keys(issueModes) as (keyof typeof issueModes)[]).filter(k=>k!=='my'||!projectId).map(k=>
+        <Button key={k} title={issueModes[k]} secondary={mode!==k} disabled={props.navigationLocked}
+          onPress={()=>setMode(mode===k?undefined:k)}/>)}
+    </View>}
+    {mode && props.userId ? <IssueViewBrowser key={JSON.stringify([mode,projectId,props.userId])} scope={scope}
+      projectId={projectId||''} mode={mode} status={status} statuses={catalog.data??[]} disabled={props.navigationLocked}
+      invalidation={invalidation} open={props.onOpen} changed={props.onInvalidate??(()=>{})}/> :
+      <IssueListPage key={JSON.stringify([projectId, query, page, status])} {...props}
+        catalog={catalog.data} refreshCatalog={catalog.refresh} />}
+  </View>;
 }
 
 function IssueListPage({

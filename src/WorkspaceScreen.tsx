@@ -581,6 +581,7 @@ function WorkspaceHub({
               <ReadStatus {...project} label="项目" onRefresh={() => void project.refresh()} />
             </View>}
             {projectAvailable && board && projectId !== '' && <ProjectBoard key={projectId}
+              userId={userId} onInvalidate={onInvalidate}
               workspace={workspace} connection={connection} projectId={projectId} invalidation={invalidation}
               position={boardPosition} onPosition={setBoardPosition}
               verifyProject={verifyBoardProject}
