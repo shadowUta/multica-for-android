@@ -18,6 +18,7 @@ import { WorkspaceUsageDashboard } from './WorkspaceUsageDashboard';
 import { WorkspaceRuntimeManagement } from './WorkspaceRuntimeManagement';
 import { WorkspaceAdministration, WorkspaceManagementTiles, type AdministrationHandle } from './WorkspaceAdministration';
 import { CreateIssueScreen } from './CreateIssueScreen';
+import { useCommentPreferences, WorkspaceIssuePreferences } from './IssueEditingPreferences';
 import { workspaceCommentSubmit } from './commentDelivery';
 import { dispatchKey } from './dispatch';
 import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
@@ -138,7 +139,8 @@ function WorkspaceHub({
   const [readingChoices] = useState(() => new Set<string>());
   const teamScroll = useRef<IssueDetailScroll>(null);
   const teamCatalogY = useRef(restored?.teamCatalogY ?? 0);
-  const split = tab === 'issues' && directoryDestination !== 'issue' && contentWidth >= splitWidth;
+  const {issueOpen} = useCommentPreferences();
+  const split = issueOpen !== 'page' && tab === 'issues' && directoryDestination !== 'issue' && contentWidth >= splitWidth;
   const listWidth = Math.min(390, Math.round(contentWidth * 0.38));
   const [query, setQuery] = useState(restored?.query ?? '');
   const [status, setStatus] = useState(restored?.status ?? '');
@@ -201,8 +203,8 @@ function WorkspaceHub({
   }, [origin, userId, workspace, issueId, storageFor, connection]);
   const creationKey = 'create.' + dispatchKey(origin, userId, workspace.id, '');
   const creationScope = useMemo(() => ({
-    connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),
-  }), [connection, workspace, userId, creationKey, storageFor]);
+    connection, workspace, userId, key: creationKey, storage: storageFor(creationKey),quick:{connection,workspace,userId,origin,storageFor},
+  }), [connection, workspace, userId, creationKey, storageFor,origin]);
   const read = useCallback(() => loadDevices(connection, workspace, userId), [connection, workspace, userId]);
   const devices = useRead(read, 20_000, invalidation, undefined,
     tab === 'devices' || tab === 'automations' || !!issueId);
@@ -944,6 +946,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
             {(accountOpen || (showingWorkspace && visibleTab && visibleTab !== 'home' && !header?.creating && !header?.backLabel)) &&
               <IconButton label="返回" icon={ArrowLeft} disabled={header?.dispatching} onPress={back} />}
           </>}>
+          <WorkspaceIssuePreferences key={scope || 'none'} scope={scope || 'none'} workspace={activeWorkspace?.name || ''} storageFor={storageFor}>
           {pageContent}
           {activeWorkspace && scope && <WorkspaceHub key={scope} ref={workspaceActions} scope={scope} initialTab={emptyTab}
             showingWorkspace={showingWorkspace} onHeader={setWorkspaceHeader} notificationSetting={<WorkspaceNotificationSetting state={notifications} />}
@@ -952,6 +955,7 @@ export function WorkspaceScreen({ connection, userId, origin, storageFor, naviga
             onSwitchWorkspace={openWorkspacePicker} onAddWorkspace={openWorkspaceCreate}
             contentWidth={usableWidth - (layout.docked ? sidebarWidth : 0)} splitWidth={splitWidth}
             invalidation={invalidation} onInvalidate={onInvalidate} />}
+          </WorkspaceIssuePreferences>
         </NavigationShell>
       </View>
     </WorkspaceFontSizeContext.Provider>

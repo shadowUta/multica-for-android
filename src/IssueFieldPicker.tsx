@@ -11,9 +11,9 @@ const fieldLabels: Record<Field, string> = { projectId: '项目', status: '状�
 const types = { member: '成员', agent: '智能体', squad: '团队' };
 export type FieldLabels = Partial<Record<Field, string>>;
 
-export function IssueFieldPicker({ scope, fields, labels, onChange, includeStatus = true }: {
+export function IssueFieldPicker({ scope, fields, labels, onChange, includeStatus = true, visible }: {
   scope: IssueWriteScope; fields: IssueFields; labels: FieldLabels; includeStatus?: boolean;
-  onChange: (change: IssueFields, labels: FieldLabels) => void;
+  onChange: (change: IssueFields, labels: FieldLabels) => void; visible?:readonly string[];
 }) {
   const { styles } = useContext(ThemeContext);
   const [field, setField] = useState<Field>();
@@ -41,14 +41,14 @@ export function IssueFieldPicker({ scope, fields, labels, onChange, includeStatu
   }
   return <View style={styles.field}>
     <View style={styles.actions}>
-      {(Object.keys(fieldLabels) as Field[]).filter((key) => key !== 'status' || includeStatus).map((key) =>
+      {(Object.keys(fieldLabels) as Field[]).filter((key) => (key !== 'status' || includeStatus) && (!visible || visible.includes(key))).map((key) =>
         <Button key={key} secondary expanded={key === field}
           title={fieldLabels[key] + ' · ' + (labels[key] || (key === 'assignee' ? fields.assignee?.name :
             key === 'priority' ? priorities[fields.priority as keyof typeof priorities] : fields[key]) ||
             (key === 'projectId' ? '无项目' : '默认'))}
           onPress={() => { setOffset(0); setField(field === key ? undefined : key); }} />)}
     </View>
-    {field && <View style={styles.field}>
+    {field && (!visible||visible.includes(field)) && <View style={styles.field}>
       {field === 'assignee' && <View style={styles.actions}>{(Object.keys(types) as Assignee['type'][]).map((kind) =>
         <Button key={kind} secondary title={(type === kind ? '已选 · ' : '') + types[kind]} onPress={() => setType(kind)} />)}</View>}
       <ReadStatus {...options} onRefresh={() => void options.refresh()} />

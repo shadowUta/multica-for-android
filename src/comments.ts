@@ -30,9 +30,16 @@ function readComments(response: unknown, workspace: Workspace, issueId: string) 
     if (row.issue_id !== issueId || (row.workspace_id !== undefined && row.workspace_id !== workspace.id) ||
         seen.has(id) || typeof row.content !== 'string') throw new AuthError('protocol');
     seen.add(id);
+    const files=row.deleted_at?[]:rows(row.attachments??[]).flatMap(a=>{
+      if(a.workspace_id!==workspace.id || a.comment_id!==id || (a.issue_id!=null && a.issue_id!==issueId) || a.chat_session_id) return [];
+      if(typeof a.size_bytes!=='number' || !Number.isSafeInteger(a.size_bytes) || a.size_bytes<0)throw new AuthError('protocol');
+      return [{id:pathId(a.id),name:requiredString(a.filename),mime:requiredString(a.content_type),size:a.size_bytes}];
+    });
     return {
       id, parentId: textField(row.parent_id), authorId: textField(row.author_id),
       authorType: textField(row.author_type), content: row.content,
+      ...(row.source_task_id!=null && {sourceTaskId:pathId(row.source_task_id)}),
+      ...(files.length>0 && {files}),
       createdAt: textField(row.created_at), deleted: !!row.deleted_at,
       ...(Number.isSafeInteger(row.revision) && Number(row.revision) > 0 && { revision: Number(row.revision) }),
       ...(!!row.resolved_at && { resolved: true }),

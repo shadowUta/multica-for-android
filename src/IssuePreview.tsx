@@ -17,6 +17,8 @@ import { restoreScreenReaderFocus } from './sidebarFocus';
 import { LocalStatusPreview } from './LocalStatusPreview';
 import { ConfirmStatusChange } from './IssueEditor';
 import { localStatusEnabled, type StatusDelivery } from './statusDelivery';
+import { steerableTurns } from './commentRunRouting';
+import { useCommentPreferences } from './IssueEditingPreferences';
 import type { Agent, Workspace, WorkspaceConnection } from './workspaces';
 
 export type PreviewAction = { kind: 'status' } | {
@@ -25,7 +27,8 @@ export type PreviewAction = { kind: 'status' } | {
 
 type Preview = { revision: number; target: string } & (
   { kind: 'status'; value: Awaited<ReturnType<typeof previewStatus>> } |
-  { kind: 'comment'; content: string; parentId: string | null; parent?: DiscussionComment; operation?: string; value: Awaited<ReturnType<typeof previewComment>> }
+  { kind: 'comment'; content: string; parentId: string | null; parent?: DiscussionComment; operation?: string; value: Awaited<ReturnType<typeof previewComment>>;
+    turns?:Awaited<ReturnType<typeof steerableTurns>>; steerTaskIds?:string[] }
 );
 
 function canPreview(role?: string) {
@@ -78,6 +81,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
   const { workspace, connection, userId, issue, agents, invalidation, refreshIssue, statusLabel } = scope;
   const { styles, colors } = useContext(ThemeContext);
   const local = usesLocalContract(delivery);
+  const replyPreference=useCommentPreferences().reply;
   const canSend = local || !!delivery?.submit;
   const [status, setStatus] = useState('');
   const parentId = action.kind === 'comment' ? action.parentId : undefined;
@@ -212,6 +216,12 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
             value: { agents: [], blocked: 0 } }
           : { kind: 'comment', revision, target: '', content: draft, parentId: parentId ?? null, parent: checkedParent,
             value: await previewComment(connection, workspace, issue.id, draft, parentId) };
+      if(!local && canSend && data.kind==='comment' && data.value.agents.length) {
+        try {
+          data.turns=await steerableTurns(connection,workspace,issue.id,data.value.agents,checkedParent);
+          data.steerTaskIds=data.turns.filter(t=>t.sameThread && replyPreference==='steer').map(t=>t.id);
+        } catch { /* Older servers can still accept a normal follow-up comment. */ }
+      }
       await verify();
       setResult(data);
     } catch (failure) {
@@ -264,6 +274,10 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
         }
         const latest = await previewComment(connection, workspace, issue.id, confirmed.content, parentId);
         if (!sameCommentPreview(confirmed.value, latest)) throw new AuthError('conflict');
+        if(confirmed.steerTaskIds?.length){
+          const active=await steerableTurns(connection,workspace,issue.id,latest.agents,currentParent);
+          if(!confirmed.steerTaskIds.every(id=>active.some(t=>t.id===id))) throw new AuthError('conflict');
+        }
         await verifyIssue();
         await verifyCommentMember(delivery);
       }, current, { operation: confirmed.operation, revision: confirmed.revision, draftVersion: confirmedVersion });
@@ -399,6 +413,11 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
             </> : <>
               <Text style={styles.label}>{result.value.agents.length ? '可能唤起的智能体' : '预计不会唤起智能体。'}</Text>
               {result.value.agents.map((agent) => <Text key={agent.id} style={styles.body}>{agent.name}</Text>)}
+              {result.turns?.map(t=>{
+                const selected=result.steerTaskIds?.includes(t.id);
+                return <Button secondary key={t.id} disabled={busy || sending} title={t.name+' · '+(selected?'补充到当前运行':'当前运行结束后跟进')}
+                  onPress={()=>setResult({...result,steerTaskIds:selected?result.steerTaskIds?.filter(id=>id!==t.id):[...(result.steerTaskIds??[]),t.id]})}/>;
+              })}
               {result.value.blocked > 0 && <Text style={styles.body}>服务标记了 {result.value.blocked} 个受限的提及目标。</Text>}
               {canSend && (attempts && !draftPending
                 ? <Button title={sending ? '正在发送…' : '确认发送'} disabled={!ready} onPress={() => void confirmComment()} />

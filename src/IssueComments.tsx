@@ -1,6 +1,7 @@
 import { ReadingBody } from './ReadingBody';
 import { MessageMetadata } from './MessageMetadata';
 import Reply from 'lucide-react-native/icons/reply';
+import { CommentAttachments } from './CommentAttachmentImages';
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View, type HostInstance } from 'react-native';
 import { AuthError } from './auth';
@@ -253,6 +254,8 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
               ref={anchor?.id === comment.id ? previewOpener : undefined}
               accessibilityLabel={`${replyLabel} · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
               onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} /> : undefined} />}
+          {!scopeUnavailable && !hideDiscussion && !snapshot.error && !!comment.files?.length && <CommentAttachments comment={comment} issueId={issueId}
+            workspace={workspace} connection={connection} verifyProject={verifyProject}/>}
           {!comment.deleted && onOpenIssue && canPreview && previewScope && <CommentIssueLinks scope={previewScope}
             content={comment.content} open={onOpenIssue} />}
           {!comment.deleted && actionStorage && canPreview && previewScope && !usesLocalContract(delivery) &&

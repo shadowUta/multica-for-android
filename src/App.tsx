@@ -7,6 +7,7 @@ import { AccountSettings } from './AccountSettings';
 import { AppearanceProvider } from './AppearanceSettings';
 import { ReadingPreferencesProvider } from './ReadingPreferences';
 import { KeyboardPreferencesProvider } from './KeyboardPreferences';
+import { CommentPreferencesProvider } from './IssueEditingPreferences';
 import { makeApi } from './auth';
 import { attachmentFileTransport } from './attachmentFileTransport';
 import { attachmentUploadTransport } from './attachmentSelection';
@@ -27,6 +28,7 @@ const session = new PreviewSession(makeApi(expoFetch, config.expo.version, attac
 const typographyStorage=storageFor('multica.appearance.typography');
 const paletteStorage=storageFor('multica.appearance.palette-library');
 const shortcutStorage=storageFor('multica.input.shortcuts');
+const commentStorage=storageFor('multica.issue.comment-preferences');
 // The Android Activity may recreate its React surface during the same authenticated session.
 let androidWorkspace: { origin: string; userId: string; navigation: WorkspaceNavigation } | undefined;
 session.subscribe(() => {
@@ -84,7 +86,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <AppearanceProvider><ThemeLibraryProvider storage={paletteStorage}><ReadingPreferencesProvider storage={typographyStorage}>
-        <KeyboardPreferencesProvider storage={shortcutStorage}><Preview /></KeyboardPreferencesProvider>
+        <KeyboardPreferencesProvider storage={shortcutStorage}><CommentPreferencesProvider storage={commentStorage}><Preview /></CommentPreferencesProvider></KeyboardPreferencesProvider>
       </ReadingPreferencesProvider></ThemeLibraryProvider></AppearanceProvider>
     </SafeAreaProvider>
   );

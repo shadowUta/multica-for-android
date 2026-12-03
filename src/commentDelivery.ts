@@ -25,7 +25,7 @@ export type CommentDelivery = {
 
 export function workspaceCommentSubmit(connection: WorkspaceConnection, workspace: Workspace, issueId: string) {
   return (draft: Draft, key: string) => connection.request(issuePath(issueId) + '/comments', 'POST',
-    workspace.slug, { content: draft.content, parent_id: draft.parentId }, undefined, key);
+    workspace.slug, { content: draft.content, parent_id: draft.parentId,...(draft.steerTaskIds?.length && {steer_task_ids:draft.steerTaskIds}) }, undefined, key);
 }
 
 const inFlight = new Set<string>();
@@ -116,6 +116,7 @@ export function sendComment(
       key: local && preview?.operation ? preview.operation : makeKey() };
     if (!operationId.test(attempt.key) || attempts.some((entry) => entry.key === attempt.key)) throw new AuthError('protocol');
     if (preview?.draftVersion) attempt.draftVersion = preview.draftVersion;
+    if(!local && draft.steerTaskIds?.length) attempt.steerTaskIds=[...new Set(draft.steerTaskIds)];
     if (local && preview) {
       attempt.previewRevision = preview.revision;
       attempt.draftVersion = preview.draftVersion ?? attempt.key;
@@ -142,7 +143,7 @@ export function sendComment(
 
     try {
       const id = local ? await localResult(scope, attempt, 'confirm') :
-        readReceipt(await submit!({ content: attempt.content, parentId: attempt.parentId }, attempt.key), scope, attempt);
+        readReceipt(await submit!({ content: attempt.content, parentId: attempt.parentId,...(attempt.steerTaskIds && {steerTaskIds:attempt.steerTaskIds}) }, attempt.key), scope, attempt);
       // Keep the operation until its view has reconciled the draft. A closed
       // view or killed process can still recover it through the original key.
       return { kind: 'sent', ...verifiedOutcome(scope, attempt, id) } as const;

@@ -16,6 +16,7 @@ import { AppearanceSettings } from './AppearanceSettings';
 import { ReadingPreferences } from './ReadingPreferences';
 import { KeyboardPreferences } from './KeyboardPreferences';
 import {ThemeLibrary} from './ThemeLibrary';
+import { IssueEditingPreferences } from './IssueEditingPreferences';
 
 export function AccountSettings({ user, state, session, storageFor, navigation }: {
   user: User; state: ReturnType<PreviewSession['snapshot']>; session: PreviewSession;
@@ -66,6 +67,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
             <ThemeLibrary connection={connection}/>
             <ReadingPreferences />
             <KeyboardPreferences />
+            <IssueEditingPreferences />
           </> : tokens ? <>
             <Button icon={ArrowLeft} secondary title="返回账号设置" onPress={() => setTokens(false)} />
             <PersonalTokenSettings key={origin + '/' + user.id} connection={connection} userId={user.id} />

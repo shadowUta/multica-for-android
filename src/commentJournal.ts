@@ -2,7 +2,7 @@ import { AuthError, httpsOrigin, object } from './auth.ts';
 import { allowsLocalCommentContract, operationId } from './commentDeployment.ts';
 import type { CommentDelivery } from './commentDelivery.ts';
 
-export type Draft = { content: string; parentId: string | null };
+export type Draft = { content: string; parentId: string | null; steerTaskIds?:string[] };
 export type SavedCommentDraft = Draft & { version: string };
 export type CommentAttempt = Draft & {
   scope: string; key: string; previewRevision?: number; draftVersion?: string; denied?: true;
@@ -36,6 +36,10 @@ export function sameCommentDraft(left: Draft, right: Draft) {
 function readAttempt(scope: CommentDelivery, value: unknown): CommentAttempt {
   const item = object(value);
   const attempt = { scope: item.scope, key: item.key, content: item.content, parentId: item.parentId } as CommentAttempt;
+  if(item.steerTaskIds!==undefined){
+    if(usesLocalContract(scope) || !Array.isArray(item.steerTaskIds) || !item.steerTaskIds.every(id=>typeof id==='string'&&/^[A-Za-z0-9_-]+$/.test(id)))throw new AuthError('storage');
+    attempt.steerTaskIds=item.steerTaskIds;
+  }
   if (item.scope !== scope.key || typeof item.key !== 'string' || !operationId.test(item.key) || !validDraft(attempt)) {
     throw new AuthError('storage');
   }
