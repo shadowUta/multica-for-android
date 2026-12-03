@@ -2,12 +2,15 @@ import { useContext, useState } from 'react';
 import { Keyboard, ScrollView, useWindowDimensions, View } from 'react-native';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import LogOut from 'lucide-react-native/icons/log-out';
+import KeyRound from 'lucide-react-native/icons/key-round';
+import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import UserRound from 'lucide-react-native/icons/user-round';
 import type { User } from './auth';
 import { Button, Text, ThemeContext, UiIcon } from './controls';
 import { ServiceCard, ServiceForm, SessionNotice } from './ServiceControls';
 import type { PreviewSession, SessionStorage } from './session';
 import { WorkspaceScreen, type WorkspaceNavigation } from './WorkspaceScreen';
+import { PersonalTokenSettings } from './PersonalTokenSettings';
 
 export function AccountSettings({ user, state, session, storageFor, navigation }: {
   user: User; state: ReturnType<PreviewSession['snapshot']>; session: PreviewSession;
@@ -19,6 +22,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
   const [connection] = useState(() => session.workspaceConnection());
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [tokens, setTokens] = useState(false);
 
   function cancelEdit() {
     Keyboard.dismiss();
@@ -37,8 +41,9 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
 
   const account = {
     notice: notice && notice !== 'address' ? <SessionNotice notice={notice} /> : undefined,
-    onLeave: cancelEdit,
+    onLeave: () => { cancelEdit(); setTokens(false); },
     onBack: () => {
+      if (tokens) { setTokens(false); return true; }
       if (!editing) return false;
       if (!busy) cancelEdit();
       return true;
@@ -47,7 +52,10 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
       <ScrollView style={styles.workspaceFrame} contentContainerStyle={[styles.page, width < 360 && styles.narrowPage]}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" scrollsChildToFocus>
         <View style={[styles.content, height < 520 && styles.shortContent]}>
-          {editing ? (
+          {tokens ? <>
+            <Button icon={ArrowLeft} secondary title="返回账号设置" onPress={() => setTokens(false)} />
+            <PersonalTokenSettings key={origin + '/' + user.id} connection={connection} userId={user.id} />
+          </> : editing ? (
             <>
               <View style={styles.heading}>
                 <Text accessibilityRole="header" style={styles.detailTitle}>更改服务地址</Text>
@@ -68,6 +76,7 @@ export function AccountSettings({ user, state, session, storageFor, navigation }
               <ServiceCard origin={origin} busy={busy} onEdit={() => setEditing(true)} />
               <View style={styles.form}>
                 <Button title="查看工作区" icon={ArrowRight} disabled={busy} onPress={openWorkspace} />
+                <Button title="个人 API Token" secondary icon={KeyRound} disabled={busy} onPress={() => setTokens(true)} />
                 {notice && notice !== 'address' && notice !== 'sessionChange' &&
                   <Button title="重试检查" secondary disabled={busy} onPress={() => { void session.refresh(true); }} />}
               </View>
