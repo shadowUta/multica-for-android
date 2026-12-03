@@ -79,7 +79,8 @@ function fingerprintBody(content: string, attachmentIds?: string[]) {
   return attachmentIds?.length ? JSON.stringify([content, [...attachmentIds].sort()]) : content;
 }
 
-export function makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }: ChatScope) {
+export function makeChatDelivery({ origin, workspace, userId, sessionId, connection, storageFor, onViewDenied }: ChatScope,
+  contentLimit = chatMessageLimit) {
   const key = 'chat.' + dispatchKey(origin, userId, workspace.id, sessionId);
   const storage = storageFor(key);
   const path = '/api/chat/sessions/' + sessionId + '/messages';
@@ -154,7 +155,7 @@ export function makeChatDelivery({ origin, workspace, userId, sessionId, connect
       const attempts = await load();
       if (attempts.some((attempt) => !attempt.fingerprint)) return 'legacyPending';
       if (attempts.length && (!newMessage || attempts.some((attempt) => !attempt.receiptMissing))) return 'pending';
-      if (!content.trim() || content.length > chatMessageLimit || content.includes('\0')) throw new AuthError('request');
+      if (!content.trim() || content.length > contentLimit || content.includes('\0')) throw new AuthError('request');
       if (attachmentIds && (!canAttach || !validIds(attachmentIds) || !attachmentIds.length)) throw new AuthError('request');
       const payload = fingerprintBody(content, attachmentIds);
       for (const attempt of attempts) {

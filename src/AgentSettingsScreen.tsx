@@ -1,4 +1,4 @@
-import { useCallback, useContext, useMemo } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import Plus from 'lucide-react-native/icons/plus';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
@@ -9,6 +9,8 @@ import {
   type AgentSettingsScope,
 } from './agentSettings';
 import { AgentSettingsEditor, agentFormFields, type CatalogRefresh } from './AgentSettingsEditor';
+import { AgentBuilderScreen } from './AgentBuilderScreen';
+import type { BuilderDraft } from './agentBuilderProtocol';
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { dispatchKey } from './dispatch';
 import type { SessionStorage } from './session';
@@ -47,6 +49,8 @@ export function AgentSettingsScreen({
   onCreated,
 }: Props) {
   const { styles } = useContext(ThemeContext);
+  const [builder, setBuilder] = useState<{ key: string; runtimeId: string; draft: BuilderDraft }>();
+  const scopeKey = JSON.stringify([origin, scope.workspace.id, scope.userId]);
   const read = useCallback(async () => {
     if (agentId) {
       const agent = await readAgentSettings(scope, agentId);
@@ -91,6 +95,8 @@ export function AgentSettingsScreen({
       )}
       {data &&
         (data.canEdit ? (
+          !agentId && builder?.key === scopeKey ? <AgentBuilderScreen key={scopeKey} scope={context} invalidation={invalidation}
+            seed={builder} onBack={() => setBuilder(undefined)} onCreated={id => { void refreshCatalog(); onCreated(id); }} /> :
           <AgentSettingsEditor
             key={JSON.stringify([origin, scope.workspace.id, scope.userId, agentId])}
             scope={context}
@@ -101,6 +107,7 @@ export function AgentSettingsScreen({
             refresh={access.refresh}
             refreshCatalog={refreshCatalog}
             onCreated={onCreated}
+            onBuilder={!agentId ? seed => setBuilder({ ...seed, key: scopeKey }) : undefined}
             denied={denied}
           />
         ) : data.agent ? (

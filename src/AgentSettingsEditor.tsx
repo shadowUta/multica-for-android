@@ -20,6 +20,7 @@ import type { Devices } from './workspaces';
 import { useForegroundRead } from './useForegroundRead';
 import { useWorkspaceForm } from './useWorkspaceForm';
 import { AgentModelFields } from './AgentModelFields';
+import { emptyBuilderDraft, type BuilderDraft } from './agentBuilderProtocol';
 
 export type CatalogRefresh = () => Promise<{ data: Devices } | { error: string } | undefined>;
 type FormValues = {
@@ -71,6 +72,7 @@ export function AgentSettingsEditor({
   refresh,
   refreshCatalog,
   onCreated,
+  onBuilder,
   denied,
 }: {
   scope: AgentSettingsScope & { origin: string; storageFor: (key: string) => SessionStorage };
@@ -81,6 +83,7 @@ export function AgentSettingsEditor({
   refresh: () => Promise<unknown>;
   refreshCatalog: CatalogRefresh;
   onCreated: (id: string) => void;
+  onBuilder?: (seed: { runtimeId: string; draft: BuilderDraft }) => void;
   denied: () => void;
 }) {
   const { styles, colors } = useContext(ThemeContext);
@@ -354,6 +357,16 @@ export function AgentSettingsEditor({
     );
   return (
     <View style={styles.form}>
+      {creating && onBuilder && <Button title="使用 AI 创建助手" secondary disabled={disabled} onPress={() => {
+        onBuilder({ runtimeId: values.runtimeId, draft: {
+          ...emptyBuilderDraft,
+          name: values.name,
+          description: values.description,
+          instructions: values.instructions,
+          model: values.model,
+          thinking_level: values.thinkingLevel,
+        } });
+      }} />}
       {creating && <Text style={styles.rowCaption}>新建智能体默认仅自己可调用。</Text>}
       {input('name', '智能体名称')}
       {input('description', '描述', true)}

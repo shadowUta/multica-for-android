@@ -1,4 +1,5 @@
 import { AuthError, object } from './auth.ts';
+import type { BuilderDraft } from './agentBuilderProtocol.ts';
 import { effortModel, readAgentModelCatalog, supportsServiceTier } from './agentModelCatalog.ts';
 import type { SessionStorage } from './session.ts';
 import { readPreviewMember } from './workflowPreviews.ts';
@@ -156,7 +157,8 @@ export async function saveAgentSettings(s: AgentSettingsScope, base: AgentSettin
   } finally { busy.delete(lock); }
 }
 
-type Pending = { key: string; user: string; workspace: string; name: string; fingerprint: string; id?: string };
+type Pending = { key: string; user: string; workspace: string; name: string; fingerprint: string;
+  extras?: string; explicitAvatar?: boolean; id?: string };
 async function pending(a: AgentCreationAttempt): Promise<Pending | null> {
   try {
     const raw = await a.storage.read();
@@ -165,8 +167,10 @@ async function pending(a: AgentCreationAttempt): Promise<Pending | null> {
     if (decoded === null) return null;
     const row = object(decoded);
     if (row.key !== a.key || typeof row.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(row.fingerprint)) throw new Error();
+    if (row.extras !== undefined && (typeof row.extras !== 'string' || !/^[a-f0-9]{64}$/.test(row.extras))) throw new Error();
     return { key: a.key, user: pathId(row.user), workspace: pathId(row.workspace), name: requiredString(row.name),
-      fingerprint: row.fingerprint, ...(row.id != null && { id: pathId(row.id) }) };
+      fingerprint: row.fingerprint, ...(row.extras && { extras: row.extras, explicitAvatar: row.explicitAvatar === true }),
+      ...(row.id != null && { id: pathId(row.id) }) };
   } catch { throw new AuthError('storage'); }
 }
 async function store(a: AgentCreationAttempt, p: Pending | null) {
@@ -175,9 +179,24 @@ async function store(a: AgentCreationAttempt, p: Pending | null) {
 export async function readAgentCreation(a: AgentCreationAttempt) { return !!(await pending(a)); }
 async function fingerprint(fields: AgentSettingsFields, a: AgentCreationAttempt, legacy = false) {
   const input = JSON.stringify(fieldNames.filter(key => !legacy || key !== 'thinkingLevel').map(key => fields[key]));
+  return hash(input, a);
+}
+async function hash(input: string, a: AgentCreationAttempt) {
   if (a.digest) return a.digest(input);
   const { digestStringAsync, CryptoDigestAlgorithm } = await import('expo-crypto');
   return digestStringAsync(CryptoDigestAlgorithm.SHA256, input);
+}
+function builderSettings(draft: BuilderDraft) {
+  const targets = draft.permission_scope === 'members'
+    ? [...draft.member_ids.map(id => ({ target_type: 'member', target_id: pathId(id) })),
+       ...draft.team_ids.map(id => ({ target_type: 'team', target_id: pathId(id) }))]
+    : draft.permission_scope === 'workspace' ? [{ target_type: 'workspace' }] : [];
+  return { template: 'agent_builder', permission_mode: draft.permission_scope === 'private' ? 'private' : 'public_to',
+    invocation_targets: targets, skill_ids: draft.skill_ids.map(pathId), conversation_starters: draft.conversation_starters,
+    ...(draft.avatar_url && { avatar_url: draft.avatar_url }), ...(draft.service_tier && { service_tier: draft.service_tier }) };
+}
+function extrasKey(visibility: string, targets: string[], skills: string[], starters: unknown, avatar: unknown, tier: unknown) {
+  return JSON.stringify([visibility, targets.sort(), skills.sort(), rows(starters ?? []).map(r => [r.label, r.prompt]), avatar || '', tier || '']);
 }
 async function byName(s: AgentSettingsScope, name: string) {
   const result = rows(await s.connection.request('/api/agents', 'GET', s.workspace.slug));
@@ -190,9 +209,18 @@ async function resolveCreation(s: AgentSettingsScope, a: AgentCreationAttempt, p
   const viewer = await requireMembership(s);
   const id = p.id || await byName(s, p.name);
   if (!id) return null;
-  const item = await getAgent(s, id, viewer);
+  const raw = object(await s.connection.request('/api/agents/' + pathId(id), 'GET', s.workspace.slug));
+  const item = parseAgent(raw, s, viewer);
+  if (item.id !== id) throw new AuthError('protocol');
   ensureCurrent(current);
-  if (item.ownerId !== s.userId || item.archived || item.name !== p.name || item.permissionMode !== 'private') return null;
+  if (item.ownerId !== s.userId || item.archived || item.name !== p.name) return null;
+  if (p.extras) {
+    const targets = item.invocationTargets.map(t => t.type === 'workspace' ? 'workspace' : t.type + '/' + t.id);
+    // A blank avatar asks the server to assign one. Only compare an avatar the user selected.
+    const key = extrasKey(item.permissionMode, targets, rows(raw.skills ?? []).map(v => pathId(v.id)),
+      raw.conversation_starters, p.explicitAvatar ? raw.avatar_url : null, raw.service_tier);
+    if (await hash(key, a) !== p.extras) return null;
+  } else if (item.permissionMode !== 'private') return null;
   if (await fingerprint(item, a) !== p.fingerprint &&
       (item.thinkingLevel !== '' || await fingerprint(item, a, true) !== p.fingerprint)) return null;
   return item;
@@ -233,21 +261,31 @@ export async function dismissAgentCreation(s: AgentSettingsScope, a: AgentCreati
     await store(a, null);
   });
 }
-export async function createConfiguredAgent(s: AgentSettingsScope, fields: Omit<AgentSettingsFields, 'thinkingLevel'> & {thinkingLevel?: string}, a: AgentCreationAttempt, current: () => boolean) {
+export async function createConfiguredAgent(s: AgentSettingsScope, fields: Omit<AgentSettingsFields, 'thinkingLevel'> & {thinkingLevel?: string},
+  a: AgentCreationAttempt, current: () => boolean, builder?: BuilderDraft) {
   return withAttempt(a, async () => {
     if (await pending(a)) throw new AgentWriteUncertain();
     const next = checked({ ...fields, thinkingLevel: fields.thinkingLevel ?? '' });
     const runtime = await checkRuntime(s, next.runtimeId);
     // A Qoder Cloud creation also requires a provider-specific agent binding.
     if (runtime.provider === 'qoder_cloud') throw new AuthError('request');
-    if (next.model || next.thinkingLevel) await validateModelOptions(s, next, runtime.provider, current, true);
+    if (next.model || next.thinkingLevel || builder?.service_tier) {
+      const invalidTier = await validateModelOptions(s, next, runtime.provider, current, true, builder?.service_tier);
+      if (invalidTier || (builder?.service_tier && !next.model)) throw new AuthError('request');
+    }
     if (await byName(s, next.name)) throw new AuthError('conflict');
     const record: Pending = { key: a.key, user: s.userId, workspace: s.workspace.id, name: next.name, fingerprint: await fingerprint(next, a) };
+    const extras = builder && builderSettings(builder);
+    if (extras) {
+      record.explicitAvatar = !!extras.avatar_url;
+      const targets = extras.invocation_targets.map(t => 'target_id' in t ? t.target_type + '/' + t.target_id : 'workspace');
+      record.extras = await hash(extrasKey(extras.permission_mode, targets, [...extras.skill_ids], extras.conversation_starters, extras.avatar_url, extras.service_tier), a);
+    }
     ensureCurrent(current); await store(a, record);
     if (!current()) { await store(a, null); throw new AuthError('sessionChange'); }
     try {
       const raw = object(await s.connection.request('/api/agents', 'POST', s.workspace.slug, {
-        ...Object.fromEntries(fieldNames.map(key => [wire[key], next[key]])), permission_mode: 'private',
+        ...Object.fromEntries(fieldNames.map(key => [wire[key], next[key]])), permission_mode: 'private', ...extras,
       }));
       assertWorkspace(raw, s.workspace);
       record.id = pathId(raw.id);
