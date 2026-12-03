@@ -17,6 +17,7 @@ import { useRead } from './useRead';
 import { useForegroundRead } from './useForegroundRead';
 import { objectGroupLabels, searchWorkspaceObjects, type SearchTarget } from './workspaceObjectSearch';
 import type { Workspace, WorkspaceConnection } from './workspaces';
+import { WorkspacePins } from './PinnedItemsPanel';
 
 export type SearchPosition = { query: string; offset: number };
 
@@ -54,6 +55,16 @@ export function WorkspaceSearch({ workspace, connection, position, onSearch, inv
         editable={!disabled} maxLength={240} {...inputStyle} />
       <Button title="搜索" onPress={submit} disabled={disabled || (!draft.trim() && !query)} />
     </View>
+    {userId && <WorkspacePins workspace={workspace} connection={connection} userId={userId} invalidation={invalidation}
+      disabled={disabled} candidates={[
+        ...(results?.issues.map(r => ({kind:'issue' as const, id:r.id, title:r.title})) ?? []),
+        ...(results?.projects.map(r => ({kind:'project' as const, id:r.id, title:r.title})) ?? []),
+        ...(objectResults?.items.filter(r => r.kind==='view').map(r => ({kind:'view' as const, id:r.id, title:r.title})) ?? []),
+      ]} openItem={(item,project) => {
+        if (item.kind==='issue') onIssue(item.id,project);
+        else if (item.kind==='project') onProject(item.id);
+        else onObject?.({kind:'view',id:item.id});
+      }} />}
     {!!query && <ReadStatus error={snapshot.error} loading={snapshot.loading || extra.loading} updated={results ? snapshot.updated : 0}
       label="搜索结果" onRefresh={() => {void snapshot.refresh();void extra.refresh();}} />}
     {!!query && !!extra.error && <Text style={styles.rowCaption}>团队、文档和会话目录暂时无法核对。</Text>}

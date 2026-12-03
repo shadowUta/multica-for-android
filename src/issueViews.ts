@@ -55,7 +55,7 @@ export async function listSavedViews(s: Scope, project: string) {
     throw new AuthError('protocol');
   return result;
 }
-async function viewById(s: Scope, id: string) {
+export async function viewById(s: Scope, id: string) {
   const view = viewRow(s, await s.connection.request(collection + '/' + pathId(id), 'GET', s.workspace.slug));
   if (view.id !== id || (view.visibility === 'private' && view.owner !== s.userId))
     throw new AuthError('forbidden');
