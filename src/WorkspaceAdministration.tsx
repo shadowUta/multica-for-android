@@ -9,6 +9,7 @@ import Building2 from 'lucide-react-native/icons/building-2';
 import Workflow from 'lucide-react-native/icons/workflow';
 import Blocks from 'lucide-react-native/icons/blocks';
 import Wallet from 'lucide-react-native/icons/wallet';
+import Monitor from 'lucide-react-native/icons/monitor';
 import Layers from 'lucide-react-native/icons/layers';
 import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import { ActionTile, TileGrid } from './ActionTiles';
@@ -23,13 +24,14 @@ import { WorkspaceDetailsPanel } from './WorkspaceDetailsPanel';
 import { WorkspaceWorkflowSettings } from './WorkspaceWorkflowSettings';
 import { WorkspaceIntegrations } from './WorkspaceIntegrations';
 import { BillingSettings } from './BillingSettings';
+import { WorkspaceRuntimeManagement } from './WorkspaceRuntimeManagement';
 import type { PanelHandle, PanelProps } from './AdminForm';
 
 export type AdministrationHandle = { back: () => boolean };
 type WorkspaceActions = { onSwitchWorkspace?: () => void; onAddWorkspace?: () => void };
 export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & { ref?: Ref<AdministrationHandle>; onChanged?:()=>void };
-const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流', integrations:'应用与集成', billing:'订阅与积分' } as const;
-const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow, integrations:Blocks, billing:Wallet };
+const panels = { details:'工作区资料', members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务', workflow:'标签、状态与工作流', integrations:'应用与集成', runtimes:'运行设备与执行配置', billing:'订阅与积分' } as const;
+const icons = { details:Building2, members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable, workflow:Workflow, integrations:Blocks, runtimes:Monitor, billing:Wallet };
 type Panel = keyof typeof panels;
 
 export function WorkspaceManagementTiles({ onSwitchWorkspace, onAddWorkspace, onPanel }: WorkspaceActions & { onPanel?: (panel: Panel) => void }) {
@@ -65,6 +67,9 @@ export function WorkspaceAdministration({ ref, onSwitchWorkspace, onAddWorkspace
   }
   if(panel==='integrations' && role && role!=='guest') {
     return <WorkspaceIntegrations {...props} ref={inner} onBack={()=>setPanel(undefined)} />;
+  }
+  if(panel==='runtimes' && role && role!=='guest') {
+    return <WorkspaceRuntimeManagement {...props} ref={inner} onBack={()=>setPanel(undefined)} />;
   }
   return <ScrollView key={JSON.stringify([props.origin, workspace.id, userId, panel])} contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled">
     {panel && <View style={styles.actions}>

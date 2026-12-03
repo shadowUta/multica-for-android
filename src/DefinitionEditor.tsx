@@ -16,7 +16,7 @@ export function Choice({label,value,items,onChange,disabled}:{label:string;value
     </ActionPressable>)}</View>}
   </View>;
 }
-function Field({label,value,onChange,multiline,max,editable=true}:{label:string;value:string;onChange:(v:string)=>void;multiline?:boolean;max?:number;editable?:boolean}) {
+export function Field({label,value,onChange,multiline,max,editable=true}:{label:string;value:string;onChange:(v:string)=>void;multiline?:boolean;max?:number;editable?:boolean}) {
   const {styles}=useContext(ThemeContext), style=useWorkspaceTextStyle(styles.input);
   return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput {...style} accessibilityLabel={label} value={value}
     editable={editable} onChangeText={onChange} multiline={multiline} maxLength={max} autoCapitalize="none" /></View>;

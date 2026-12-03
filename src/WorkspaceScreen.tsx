@@ -15,6 +15,7 @@ import { WorkspaceCreateScreen } from './WorkspaceCreateScreen';
 import { WorkspaceDocuments, type DocumentNavigation } from './WorkspaceDocuments';
 import { WorkspaceAutomations } from './WorkspaceAutomations';
 import { WorkspaceUsageDashboard } from './WorkspaceUsageDashboard';
+import { WorkspaceRuntimeManagement } from './WorkspaceRuntimeManagement';
 import { WorkspaceAdministration, WorkspaceManagementTiles, type AdministrationHandle } from './WorkspaceAdministration';
 import { CreateIssueScreen } from './CreateIssueScreen';
 import { workspaceCommentSubmit } from './commentDelivery';
@@ -129,6 +130,8 @@ function WorkspaceHub({
   const [team, setTeam] = useState<TeamVisit[]>(restored?.team ?? []);
   const teamVisit = team[team.length - 1];
   const teamPage = teamVisit?.page;
+  const [managedRuntime,setManagedRuntime]=useState('');
+  const runtimeManager=useRef<{back:()=>boolean}>(null);
   const [readingChoices] = useState(() => new Set<string>());
   const teamScroll = useRef<IssueDetailScroll>(null);
   const teamCatalogY = useRef(restored?.teamCatalogY ?? 0);
@@ -265,6 +268,10 @@ function WorkspaceHub({
     if (tab === 'docs' && documentNavigation.current?.back()) return true;
     if (tab === 'automations' && automationNavigation.current?.back()) return true;
     if (tab === 'administration' && adminNavigation.current?.back()) return true;
+    if (tab==='devices' && managedRuntime) {
+      if(!runtimeManager.current?.back())setManagedRuntime('');
+      return true;
+    }
     if (tab === 'memberChat') {
       if (memberNavigation.current?.back()) return true;
       if (memberConversation) { openMemberConversation(''); return true; }
@@ -310,7 +317,7 @@ function WorkspaceHub({
     } else if (tab !== 'home') setTab('home');
     else return false;
     return true;
-  }, [dispatching, createBusy, projectBusy, projectPanel, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, chatSession, memberConversation, openMemberConversation]);
+  }, [dispatching, createBusy, projectBusy, projectPanel, creating, runId, issueId, projectId, fromSearch, relatedBack, tab, team, managedRuntime, chatSession, memberConversation, openMemberConversation]);
 
   function browseIssues(nextProjectId: string, returnToSearch = false) {
     if (dispatching) return;
@@ -334,6 +341,7 @@ function WorkspaceHub({
 
   function navigate(next: WorkspaceTab) {
     if (dispatching || createBusy || projectBusy) return;
+    setManagedRuntime('');
     setProjectPanel(undefined); setProjectNotice('');
     if (creating) setCreating(false);
     if ((next === 'inbox' || next === 'chat') && !personalVisited[next]) {
@@ -630,7 +638,9 @@ function WorkspaceHub({
           workspace={workspace} connection={connection} userId={userId} origin={origin} storageFor={storageFor}
           invalidation={invalidation} fontScale={fontScale} conversationId={memberConversation}
           onOpen={openMemberConversation} onHeader={setMemberHeader} />}
-        {tab === 'devices' && (showingWorkspace || (teamPage?.kind !== 'agent-settings' && teamPage?.kind !== 'agent-create')) && (
+        {tab==='devices' && managedRuntime && showingWorkspace && <WorkspaceRuntimeManagement workspace={workspace} connection={connection} userId={userId}
+          initialRuntimeId={managedRuntime} ref={runtimeManager} origin={origin} invalidation={invalidation} onBack={()=>setManagedRuntime('')} />}
+        {tab === 'devices' && !managedRuntime && (showingWorkspace || (teamPage?.kind !== 'agent-settings' && teamPage?.kind !== 'agent-create')) && (
           <IssueDetailScroll ref={teamScroll} issueId={teamView}
             runId={teamPage?.kind === 'run' ? teamPage.target.id : ''} fontScale={fontScale}
             returnOffset={teamVisit?.y ?? teamCatalogY.current}
@@ -638,7 +648,7 @@ function WorkspaceHub({
             <TeamScreen key={teamView + (teamPage?.kind === 'run' ? ':' + teamPage.target.id : '')}
               workspace={workspace} connection={connection} userId={userId} catalog={devices}
               runJournal={runJournal} origin={origin} storageFor={storageFor}
-              invalidation={invalidation} page={teamPage} open={openTeam} changePage={changeTeamPage} />
+              invalidation={invalidation} page={teamPage} open={openTeam} changePage={changeTeamPage} onManageRuntime={setManagedRuntime} />
           </IssueDetailScroll>
         )}
       </View>

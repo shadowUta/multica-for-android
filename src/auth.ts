@@ -286,6 +286,23 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
         const taskCommand = method === 'POST' && /^\/api\/tasks\/[A-Za-z0-9_-]+\/(cancel|rerun)$/.test(path);
+        const runtimePlan = status === 409 && (
+          ((method === 'PATCH' || method === 'DELETE') && /^\/api\/runtimes\/[A-Za-z0-9_-]+$/.test(path)) ||
+          (method === 'POST' && /^\/api\/runtimes\/[A-Za-z0-9_-]+\/(unbind-agents-and-delete|revoke-workspace-access)$/.test(path))
+        );
+        if (runtimePlan) {
+          let plan: unknown;
+          try {
+            const value = object(JSON.parse(await response.text()));
+            const ids = (v: unknown) => Array.isArray(v) ? v.map(item => {
+              const agent = object(item);
+              return {id:agent.id, name:agent.name};
+            }) : undefined;
+            plan = {code:value.code, active_agents:ids(value.active_agents), nonowner_agents:ids(value.nonowner_agents),
+              active_task_ids:value.active_task_ids};
+          } catch { /* An incomplete plan cannot authorize a dependent operation. */ }
+          throw new AuthError(kind, {status,body:plan});
+        }
         if ((method === 'PUT' || (method === 'POST' && path === '/api/issues') || taskCommand ||
              threadNotFound || commentReceipt || commentPost || keyedAutopilot || localIssueRequest || chatSubmission || memberChat) &&
             status >= 400 && status < 500) {
