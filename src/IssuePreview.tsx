@@ -1,4 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { CollaborationIssuePicker } from './CollaborationIssuePicker';
+import { issueReference } from './issueCollaboration';
 import { AccessibilityInfo, AppState, Keyboard, Modal, ScrollView, TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -89,6 +91,7 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
   const draftValue = useRef('');
   const [deliveryNotice, setDeliveryNotice] = useState('');
   const [focused, setFocused] = useState(false);
+  const [pickReference,setPickReference] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -365,6 +368,15 @@ function WorkflowPreview({ action, scope, onClose, scopeUnavailable = false, ver
               {!!parentSummary && <Text style={styles.body}>{parentSummary}</Text>}
             </View>}
             {draftInput}
+            {!local && <Button title={pickReference ? '收起引用议题' : '引用其他议题'} secondary expanded={pickReference}
+              disabled={busy || draftState === 'loading' || draftState === 'loadError'} onPress={() => setPickReference(!pickReference)} />}
+            {!local && pickReference && <CollaborationIssuePicker scope={scope} exclude={scope.issue.id} disabled={busy}
+              select={target => {
+                const next = [draft.trimEnd(),issueReference(target)].filter(Boolean).join(' ');
+                if (next.length > 8000) { setError('评论超过 8000 字符，请精简后插入引用。'); return; }
+                editDraft(next);
+                setPickReference(false);
+              }}/>}
             {local && draftPending && <Text style={styles.notice}>此草稿已有待核对记录。请在讨论中按原编号核对。</Text>}
           </>}
           {deliveryNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{deliveryNotice}</Text>}

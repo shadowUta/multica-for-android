@@ -9,16 +9,21 @@ import { listComments, locateDiscussionComment, readReplyParent, type CommentCur
 import { Button, ReadStatus, Text, ThemeContext } from './controls';
 import { IssuePreview, type IssuePreviewScope } from './IssuePreview';
 import { FocusIssueContentContext } from './IssueDetailScroll';
+import { CommentCollaboration } from './CommentCollaboration';
+import type { IssueDraftStorage } from './IssueEditor';
+import { CommentIssueLinks } from './CommentIssueLinks';
 import { isAccessError, useRead } from './useRead';
 import type { Workspace, WorkspaceConnection } from './workspaces';
 
 export function IssueComments({ connection, workspace, issueId, invalidation, verifyProject, previewScope, previewView,
-  scopeUnavailable, hideDiscussion, discussionAnchor, notificationFocus, delivery }: {
+  scopeUnavailable, hideDiscussion, discussionAnchor, notificationFocus, delivery, actionStorage, onOpenIssue }: {
   connection: WorkspaceConnection; workspace: Workspace; issueId: string; invalidation: number;
   verifyProject?: () => Promise<void>; previewScope?: IssuePreviewScope; previewView: object;
   scopeUnavailable: boolean; hideDiscussion: boolean; discussionAnchor?: string;
   notificationFocus: { pending: boolean };
   delivery?: CommentDelivery;
+  actionStorage?: IssueDraftStorage;
+  onOpenIssue?:(id:string,projectId:string|null)=>void;
 }) {
   const { styles } = useContext(ThemeContext);
   const focusContent = useContext(FocusIssueContentContext);
@@ -248,6 +253,12 @@ export function IssueComments({ connection, workspace, issueId, invalidation, ve
               ref={anchor?.id === comment.id ? previewOpener : undefined}
               accessibilityLabel={`${replyLabel} · ${summary || (comment.parentId ? '回复 ' : '评论 ') + comment.id}`}
               onPress={() => { if (!recovery.current) setCompose({ view: previewView, parent: comment }); }} /> : undefined} />}
+          {!comment.deleted && onOpenIssue && canPreview && previewScope && <CommentIssueLinks scope={previewScope}
+            content={comment.content} open={onOpenIssue} />}
+          {!comment.deleted && actionStorage && canPreview && previewScope && !usesLocalContract(delivery) &&
+            <CommentCollaboration comment={comment} scope={{connection,workspace,userId:previewScope.userId,issueId,
+              projectId:previewScope.issue.projectId ?? null}} storage={actionStorage} invalidation={invalidation}
+              changed={() => { void refreshDiscussion(); previewScope.onRetry(); }} />}
         </View>;
       })}
       {!!comments && comments.length > visible && <Button title="显示本页更多评论" secondary

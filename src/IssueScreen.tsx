@@ -9,6 +9,7 @@ import type { CommentDelivery } from './commentDelivery';
 import type { StatusDelivery } from './statusDelivery';
 import { IssueResources } from './IssueResources';
 import { IssueTools } from './IssueTools';
+import { IssueCollaborationPanel } from './IssueCollaborationPanel';
 import { IssueEditor, type IssueDraftStorage } from './IssueEditor';
 import type { RunCommandJournal } from './runControls';
 import { ActionPressable, Button, EmptyState, ReadStatus, Text, ThemeContext, useWorkspaceTextStyle } from './controls';
@@ -261,6 +262,8 @@ export function IssueScreen({
       connection={connection} workspace={workspace} issueId={issueId} invalidation={invalidation}
       verifyProject={verifyProject} previewScope={previewScope} previewView={previewView}
       delivery={commentDelivery}
+      actionStorage={editDraftStorage}
+      onOpenIssue={resources?.onIssue}
       scopeUnavailable={scopeUnavailable} hideDiscussion={!!verifyProject && !!snapshot.error}
       discussionAnchor={discussionAnchor} notificationFocus={notificationFocus} />
   );
@@ -292,6 +295,9 @@ export function IssueScreen({
           if (updated.projectId !== issue.projectId) onIssueMoved?.(updated.projectId ?? null);
           onInvalidate();
         }} />}
+      {canOpenPreview && issue && editDraftStorage && <IssueCollaborationPanel key={issue.id + '/' + issueProjectId}
+        workspace={workspace} connection={connection} userId={userId} issueId={issue.id} projectId={issueProjectId}
+        invalidation={invalidation} invalidate={onInvalidate} openIssue={resources?.onIssue} />}
       {canOpenPreview && issue && <IssueTools key={issue.id + '/' + issue.projectId} workspace={workspace} connection={connection}
         issueId={issue.id} userId={userId} agents={devices?.agents} invalidation={invalidation} verify={verifyIssueProject} invalidate={onInvalidate} />}
       {canOpenPreview && previewScope && statusPreview === previewView && <IssuePreview action={{ kind: 'status' }}
