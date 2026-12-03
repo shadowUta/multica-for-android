@@ -4,6 +4,7 @@ import Users from 'lucide-react-native/icons/users';
 import Network from 'lucide-react-native/icons/network';
 import BookOpen from 'lucide-react-native/icons/book-open';
 import GitBranch from 'lucide-react-native/icons/git-branch';
+import Cable from 'lucide-react-native/icons/cable';
 import Layers from 'lucide-react-native/icons/layers';
 import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import { ActionTile, TileGrid } from './ActionTiles';
@@ -13,13 +14,14 @@ import { memberRole, members, type AdminScope } from './administrationApi';
 import { MemberAdministration } from './MemberAdministration';
 import { CatalogAdministration } from './CatalogAdministration';
 import { CodeIntegrations } from './CodeIntegrations';
+import { WorkspaceMcpSettings } from './WorkspaceMcpSettings';
 import type { PanelHandle, PanelProps } from './AdminForm';
 
 export type AdministrationHandle = { back: () => boolean };
 type WorkspaceActions = { onSwitchWorkspace?: () => void; onAddWorkspace?: () => void };
 export type AdministrationProps = AdminScope & Pick<PanelProps, 'origin' | 'invalidation' | 'storageFor'> & WorkspaceActions & { ref?: Ref<AdministrationHandle> };
-const panels = { members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成' } as const;
-const icons = { members: Users, squads: Network, skills: BookOpen, code: GitBranch };
+const panels = { members: '成员与角色', squads: '小队', skills: 'Skill', code: '代码集成', mcp: 'MCP 工具服务' } as const;
+const icons = { members: Users, squads: Network, skills: BookOpen, code: GitBranch, mcp: Cable };
 type Panel = keyof typeof panels;
 
 export function WorkspaceManagementTiles({ onSwitchWorkspace, onAddWorkspace, onPanel }: WorkspaceActions & { onPanel?: (panel: Panel) => void }) {
@@ -47,6 +49,9 @@ export function WorkspaceAdministration({ ref, onSwitchWorkspace, onAddWorkspace
     return true;
   } }), [panel]);
   const role = read.error ? undefined : read.data?.role;
+  if (panel === 'mcp' && role && role !== 'guest') {
+    return <WorkspaceMcpSettings {...props} ref={inner} onBack={() => setPanel(undefined)} />;
+  }
   return <ScrollView key={JSON.stringify([props.origin, workspace.id, userId, panel])} contentContainerStyle={[styles.paneContent, styles.widePane]} keyboardShouldPersistTaps="handled">
     {panel && <View style={styles.actions}>
       <Text accessibilityRole="header" style={styles.name}>{panels[panel]}</Text>
