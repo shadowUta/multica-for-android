@@ -17,10 +17,10 @@ function unique<T extends { id: string }>(items: T[]) {
   return items;
 }
 
-function readNotification(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string) {
+export function readNotification(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string, archived = false) {
   assertWorkspace(row, workspace);
   if (row.recipient_type !== 'member' || row.recipient_id !== userId || typeof row.read !== 'boolean' ||
-      row.archived !== false) throw new AuthError('protocol');
+      row.archived !== archived) throw new AuthError('protocol');
   const details = row.details == null ? {} : object(row.details);
   return {
     id: resourceId(row.id), title: requiredString(row.title), read: row.read,
@@ -68,19 +68,22 @@ export async function markNotificationRead(
   return changed;
 }
 
-function readSession(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string) {
+export function readSession(row: Record<string, unknown>, workspace: WorkspaceScope, userId: string) {
   assertWorkspace(row, workspace);
   if (row.creator_id !== userId) throw new AuthError('protocol');
   return {
     id: resourceId(row.id), title: textField(row.title).trim() || '未命名会话',
     updatedAt: requiredString(row.updated_at), unread: count(row.unread_count),
-    active: row.status === 'active', archived: row.status === 'archived',
+    active: row.status === 'active', archived: row.status === 'archived', pinned: row.pinned === true,
+    projectId: row.project_id == null ? undefined : resourceId(row.project_id),
   };
 }
 
-export async function listChatSessions(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string) {
-  return unique(rows(await connection.request('/api/chat/sessions', 'GET', workspace.slug))
+export async function listChatSessions(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string, archived = false) {
+  const path = archived ? '/api/chat/sessions?status=all' : '/api/chat/sessions';
+  const sessions = unique(rows(await connection.request(path, 'GET', workspace.slug))
     .map((row) => readSession(row, workspace, userId)));
+  return archived ? sessions.filter(session => session.archived) : sessions;
 }
 
 export async function listChatAgents(connection: WorkspaceConnection, workspace: WorkspaceScope, userId: string) {
