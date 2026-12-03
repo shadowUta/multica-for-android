@@ -218,9 +218,9 @@ class AttachmentDocumentsModule : Module() {
       val resolver = requireNotNull(appContext.reactContext).contentResolver
       try {
         withContext(Dispatchers.IO) {
-          check(!closed && skillDestinations.containsKey(id))
-          requireNotNull(resolver.openOutputStream(uri, "wt")).use { output ->
-            writeSkillZip(output, files) { !closed && skillDestinations.containsKey(id) }
+          val active = { !closed && skillDestinations[id] == uri }
+          writeNewDocument(resolver, uri, active) { output ->
+            writeSkillZip(output, files, active)
           }
         }
       } finally {
