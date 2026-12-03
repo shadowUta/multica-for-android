@@ -273,6 +273,14 @@ export function makeApi(transport: Transport, version: string, fileTransport?: A
       if (!response.ok) {
         const { status } = response;
         const kind = httpFailure(status);
+        if (method === 'GET' && path === '/api/apps' && status === 403) {
+          try {
+            const raw = await response.text();
+            const code = raw.length <= 8192 ? object(JSON.parse(raw)).code : undefined;
+            if (code === 'apps_not_configured') throw new AuthError(kind, {status, body: {code}});
+          } catch (error) { if (error instanceof AuthError && error.http) throw error; }
+          throw new AuthError(kind);
+        }
         const threadNotFound = method === 'GET' && status === 404 &&
           /^\/api\/issues\/[A-Za-z0-9_-]+\/comments\?thread=/.test(path);
         const taskCommand = method === 'POST' && /^\/api\/tasks\/[A-Za-z0-9_-]+\/(cancel|rerun)$/.test(path);
